@@ -151,6 +151,12 @@ public sealed record SettingsChangedEvent(DateTimeOffset Timestamp) : GuiderEven
 
 public sealed record StartCalibrationEvent(DateTimeOffset Timestamp, string Mount) : GuiderEvent(Timestamp)
 {
+    /// <summary>Calibration pulse duration in use, ms: the automatic step when one applies. 0 when not given.</summary>
+    public int StepMs { get; init; }
+
+    /// <summary>Calibration distance in use, px. 0 when not given.</summary>
+    public int DistancePx { get; init; }
+
     public override string Phd2Name => "StartCalibration";
 }
 

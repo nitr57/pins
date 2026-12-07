@@ -154,7 +154,7 @@ namespace NINA.Equipment.Equipment.MyFocuser {
                         // Ambient probe not connected
                         return double.NaN;
                     } else {
-                        return status.temperatureExt / 100.0;
+                        return FilterTemperature(status.temperatureExt / 100.0);
                     }
                 } else {
                     if (err == AOReturn.AO_ERROR_COMMUNICATION) {
@@ -166,6 +166,25 @@ namespace NINA.Equipment.Equipment.MyFocuser {
                     return double.NaN;
                 }
             }
+        }
+
+        // pins: the probe has reported a single 16.00 C between readings of -0.2 and 0.0 C (2026-12-06); that value
+        // became the reference of the temperature compensation. A missing reading (no probe, read error) does not go
+        // through the filter: the 30 s a jump has to stay run on while the probe is away, so that a probe that drops
+        // out now and then cannot keep a real change back for good
+        private readonly TemperatureOutlierFilter temperatureFilter = new TemperatureOutlierFilter();
+
+        private double FilterTemperature(double reading) {
+            double previous = temperatureFilter.Accepted;
+            double filtered = temperatureFilter.Filter(reading, out var change);
+
+            if (change == TemperatureOutlierChange.HoldStarted) {
+                Logger.Warning($"Oasis: ambient temperature jumped from {previous:0.00} to {reading:0.00} C; keeping {previous:0.00} C until the new value has stayed for {TemperatureOutlierFilter.DefaultConfirmAfter.TotalSeconds:0} s");
+            } else if (change == TemperatureOutlierChange.JumpConfirmed) {
+                Logger.Info($"Oasis: ambient temperature stayed at {reading:0.00} C after the jump from {previous:0.00} C; using it");
+            }
+
+            return filtered;
         }
 
         public string Id { get; private set; }
@@ -368,6 +387,7 @@ namespace NINA.Equipment.Equipment.MyFocuser {
 
             _ = FocuserClose(id);
             this.Connected = false;
+            temperatureFilter.Reset();
         }
 
         public void Halt() {

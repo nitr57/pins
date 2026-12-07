@@ -55,9 +55,9 @@ public sealed class GuideLogBridge : IDisposable
     {
         switch (e)
         {
-            case StartCalibrationEvent:
+            case StartCalibrationEvent sc:
                 calibrating = true;
-                log.StartCalibration(BuildHeader());
+                log.StartCalibration(BuildHeader(sc));
                 break;
             case CalibratingEvent c when calibrating && Enum.TryParse<GuideLogCalibrationDirection>(c.Direction, out var dir):
                 log.CalibrationStep(new GuideLogCalibrationStep(dir, c.Step, c.Dx, c.Dy, c.Position.X, c.Position.Y, c.Distance));
@@ -158,10 +158,14 @@ public sealed class GuideLogBridge : IDisposable
         }
     }
 
-    private GuideLogHeader BuildHeader()
+    private GuideLogHeader BuildHeader(StartCalibrationEvent? calibrationStart = null)
     {
         var ctx = context();
         var s = guider.Settings;
+
+        // the settings hold the configured step; with the automatic step the calibration runs with another one
+        int calibrationStepMs = calibrationStart is { StepMs: > 0 } ? calibrationStart.StepMs : s.Calibration.StepMs;
+        int calibrationDistancePx = calibrationStart is { DistancePx: > 0 } ? calibrationStart.DistancePx : s.Calibration.DistancePx;
         MountSnapshot? snap = null;
         try
         {
@@ -222,7 +226,7 @@ public sealed class GuideLogBridge : IDisposable
                 RaGuideSpeedArcsecPerSec = speedRa,
                 DecGuideSpeedArcsecPerSec = speedDec,
             },
-            CalibrationSettings = new GuideLogCalibrationSettings(s.Calibration.StepMs, s.Calibration.DistancePx, s.Calibration.AssumeOrthogonal),
+            CalibrationSettings = new GuideLogCalibrationSettings(calibrationStepMs, calibrationDistancePx, s.Calibration.AssumeOrthogonal),
             Pointing = new GuideLogPointing
             {
                 RaHours = snap?.RightAscensionHours,

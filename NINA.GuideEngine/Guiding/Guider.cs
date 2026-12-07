@@ -1275,8 +1275,14 @@ public sealed partial class Guider : IAsyncDisposable
         calibrationProcess = new CalibrationProcess(cal, new CalibrationContext { Optics = optics, PreviousCalibration = calibration, Clock = clock });
         calibrationLostFrames = 0;
         SetState(GuiderState.Calibrating);
-        Emit(new StartCalibrationEvent(now, MountName));
+
+        // Begin may still refine the step and the distance: the event carries what the calibration runs with
         var u = calibrationProcess.Begin(starPosition, snapshot);
+        Emit(new StartCalibrationEvent(now, MountName)
+        {
+            StepMs = calibrationProcess.StepMs,
+            DistancePx = calibrationProcess.DistancePx,
+        });
         pulses = HandleCalibrationUpdate(u, starPosition, snapshot, now);
     }
 

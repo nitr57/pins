@@ -1468,6 +1468,41 @@ public class ClosedLoopTests
     }
 
     [Test]
+    public async Task The_guide_log_names_the_calibration_step_in_use_not_the_configured_one()
+    {
+        // the automatic step and distance replace the configured ones; the header used to print the configured ones
+        const int configuredStepMs = 3000;
+        const int configuredDistancePx = 77;
+        var h = new Harness(
+            SimulatorScenario.GoodMount,
+            s => s with { Calibration = s.Calibration with { StepMs = configuredStepMs, DistancePx = configuredDistancePx } });
+        var sw = new StringWriter();
+        var log = new GuideEngine.Logging.GuidingLog(sw, h.Clock);
+        log.EnableLogging();
+        using var bridge = new GuideEngine.Logging.GuideLogBridge(h.Guider, log, h.Sim.Mount, () => new GuideEngine.Logging.GuideLogContext
+        {
+            CameraName = "Simulator", MountName = "Simulated mount", SensorWidth = 1936, SensorHeight = 1216, PixelSizeUm = 5.86,
+        });
+
+        _ = h.Guider.StartGuidingAsync(Settle);
+        await h.RunFor(TimeSpan.FromMinutes(6));
+        log.Close();
+
+        h.Guider.Settings.AutoCalibrationStep.Should().BeTrue("the scenario needs the automatic step");
+        var calibration = h.Guider.Calibration;
+        calibration.Should().NotBeNull();
+        int stepInUse = calibration!.CalibrationStepMs;
+        stepInUse.Should().BePositive().And.NotBe(configuredStepMs, "the automatic step has to differ from the configured one for this test to tell them apart");
+
+        var start = h.Events.OfType<StartCalibrationEvent>().Single();
+        int distanceInUse = calibration.CalibrationDistancePx;
+        distanceInUse.Should().BePositive().And.NotBe(configuredDistancePx, "the automatic distance has to differ from the configured one for this test to tell them apart");
+        start.StepMs.Should().Be(stepInUse);
+        start.DistancePx.Should().Be(distanceInUse);
+        sw.ToString().Should().Contain($"Calibration Step = {stepInUse} ms, Calibration Distance = {distanceInUse} px");
+    }
+
+    [Test]
     public async Task Keeps_searching_after_the_lost_star_timeout_and_recovers()
     {
         var scenario = SimulatorScenario.GoodMount with
