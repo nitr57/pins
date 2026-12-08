@@ -373,6 +373,47 @@ public sealed record IncidentDeletedEvent(DateTimeOffset Timestamp, string Id) :
 }
 
 /// <summary>
+/// A guide cycle took a second longer than its exposure and pulses. Carries what the runtime says about the two usual
+/// causes inside the process: the garbage collector's pause time during the cycle, and the thread pool's queue and
+/// thread count when the cycle ended. Hosts log it. The first three slow cycles of a loop are reported each, later
+/// ones at most once in five minutes: <see cref="LeftOut"/> counts those without a report of their own since the last
+/// one. Not part of PHD2's event set.
+/// </summary>
+/// <param name="Cycle">The cycle's parts.</param>
+/// <param name="GcPauseMs">Time the garbage collector held the process during the cycle.</param>
+/// <param name="PoolQueueLength">Work items waiting in the thread pool when the cycle ended.</param>
+/// <param name="PoolThreads">Thread pool threads when the cycle ended.</param>
+/// <param name="Count">Slow cycles since the loop started, this one included.</param>
+/// <param name="LeftOut">Slow cycles before this one that were not reported since the last report.</param>
+/// <param name="LongestLeftOutMs">The longest of them, the whole cycle in ms; 0 without one.</param>
+public sealed record SlowCycleEvent(
+    DateTimeOffset Timestamp,
+    CycleTimes Cycle,
+    double GcPauseMs,
+    long PoolQueueLength,
+    int PoolThreads,
+    int Count,
+    int LeftOut = 0,
+    double LongestLeftOutMs = 0)
+    : GuiderEvent(Timestamp)
+{
+    public override string Phd2Name => "SlowCycle";
+}
+
+/// <summary>
+/// The loop ended with slow cycles no <see cref="SlowCycleEvent"/> had counted yet. Hosts log it. Not part of PHD2's
+/// event set.
+/// </summary>
+/// <param name="Count">Slow cycles since the loop started.</param>
+/// <param name="LeftOut">Those not reported since the last report.</param>
+/// <param name="LongestLeftOutMs">The longest of them, the whole cycle in ms.</param>
+public sealed record SlowCyclesLeftOutEvent(DateTimeOffset Timestamp, int Count, int LeftOut, double LongestLeftOutMs)
+    : GuiderEvent(Timestamp)
+{
+    public override string Phd2Name => "SlowCyclesLeftOut";
+}
+
+/// <summary>
 /// An engine component failed and the guider carried on without it (the flight recorder, the incident diagnosis, a
 /// Coach callback): <see cref="Source"/> names the component, <see cref="Message"/> the exception. At most one per source
 /// and minute; <see cref="Suppressed"/> counts the faults of that source left out since its last report. A crash of the

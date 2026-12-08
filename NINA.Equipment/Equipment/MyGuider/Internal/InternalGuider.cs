@@ -95,6 +95,11 @@ public sealed class InternalGuider : BaseINPC, IAdvancedGuider, IGuidingCoach, I
 
     private static readonly CultureInfo Inv = CultureInfo.InvariantCulture;
 
+    // The capture loop runs on a thread of its own, so guide frames do not wait behind the image processing on the
+    // thread pool. PINS_GUIDE_LOOP=pool keeps it on the thread pool, to compare the two on a box.
+    private static readonly bool LoopOnThreadPool =
+        string.Equals(Environment.GetEnvironmentVariable("PINS_GUIDE_LOOP"), "pool", StringComparison.OrdinalIgnoreCase);
+
     private readonly IProfileService profileService;
     private readonly ITelescopeMediator telescopeMediator;
     private readonly IGuideCameraMediator guideCameraMediator;
@@ -477,7 +482,13 @@ public sealed class InternalGuider : BaseINPC, IAdvancedGuider, IGuidingCoach, I
             }
         }
 
-        var g = new Guider(camera, output, mount, SystemClock.Instance, settings);
+        var g = new Guider(camera, output, mount, SystemClock.Instance, settings)
+        {
+            LoopRunner = LoopOnThreadPool ? null : RunOnLoopThread,
+        };
+        Logger.Info(LoopOnThreadPool
+            ? "InternalGuider: the guide loop runs on the thread pool (PINS_GUIDE_LOOP=pool)"
+            : "InternalGuider: the guide loop runs on its own thread");
         g.EventRaised += OnEngineEvent;
         g.SetIncidentStore(incidents, IncidentTagsNow);
         g.LiveHints.SetSuppressed(options.DismissedHints);
@@ -1566,6 +1577,9 @@ public sealed class InternalGuider : BaseINPC, IAdvancedGuider, IGuidingCoach, I
 
     #region engine events
 
+    private static Task RunOnLoopThread(Func<Task> loop) =>
+        LoopThread.Run(loop, "PINS guide loop", ex => Logger.Error($"InternalGuider: a callback on the guide loop thread failed: {ex}"));
+
     // internal for the tests
     internal void OnEngineEvent(object? sender, GuiderEvent e)
     {
@@ -1603,6 +1617,19 @@ public sealed class InternalGuider : BaseINPC, IAdvancedGuider, IGuidingCoach, I
                     {
                         Logger.Error($"InternalGuider: engine fault in {f.Source}, guiding continues: {f.Details ?? f.Message} ({f.Suppressed} more since the last report)");
                     }
+                    break;
+                case SlowCycleEvent slow:
+                    string leftOut = slow.LeftOut == 0
+                        ? string.Empty
+                        : string.Create(Inv, $", {slow.LeftOut} of them without a line since the last one (the longest {slow.LongestLeftOutMs:F0} ms)");
+                    Logger.Info(string.Create(
+                        Inv,
+                        $"InternalGuider: slow guide cycle {slow.Cycle.CycleMs:F0} ms (exposure {slow.Cycle.ExposureMs:F0}, camera {slow.Cycle.CameraMs:F0}, processing {slow.Cycle.ProcessingMs:F0}, pulses {slow.Cycle.PulseMs:F0}, other {slow.Cycle.OtherMs:F0}); garbage collection {slow.GcPauseMs:F0} ms, thread pool queue {slow.PoolQueueLength}, thread pool threads {slow.PoolThreads}; slow cycle {slow.Count} since the loop started{leftOut}"));
+                    break;
+                case SlowCyclesLeftOutEvent rest:
+                    Logger.Info(string.Create(
+                        Inv,
+                        $"InternalGuider: the guide loop stopped after {rest.Count} slow guide cycles, {rest.LeftOut} of them without a line since the last one (the longest {rest.LongestLeftOutMs:F0} ms)"));
                     break;
                 case DecDirectionNoteEvent d:
                     Logger.Debug($"InternalGuider: Dec direction {d.Kind.ToString().ToLowerInvariant()}: {d.Message}");

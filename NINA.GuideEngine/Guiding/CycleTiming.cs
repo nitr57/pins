@@ -34,6 +34,73 @@ public sealed record CycleTimes(
 public sealed record GuideTiming(CycleTimes Last, CycleTimes Median, double FramesPerSecond, int Cycles);
 
 /// <summary>
+/// Which cycles count as slow, and which of them are reported: the first <see cref="InFull"/> of a loop each, later
+/// ones at most once per <see cref="Interval"/>, with how many were left out since the last report and the longest of
+/// them. A camera or a frame processing that is slow on every frame would otherwise report every cycle of a night.
+/// Used by the guide loop only, so it has no lock.
+/// </summary>
+internal sealed class SlowCycleReports
+{
+    /// <summary>A cycle is slow when it takes this much longer than its exposure and pulses, ms.</summary>
+    public const double OverheadMs = 1000;
+
+    /// <summary>Slow cycles of a loop that are reported each.</summary>
+    public const int InFull = 3;
+
+    /// <summary>After the first ones: the shortest time between two reports.</summary>
+    public static readonly TimeSpan Interval = TimeSpan.FromMinutes(5);
+
+    private long lastReportMs;
+
+    /// <summary>Slow cycles since the loop started.</summary>
+    public int Count { get; private set; }
+
+    /// <summary>Slow cycles not reported since the last report.</summary>
+    public int LeftOut { get; private set; }
+
+    /// <summary>The longest cycle among <see cref="LeftOut"/>, ms; 0 without one.</summary>
+    public double LongestLeftOutMs { get; private set; }
+
+    public static bool IsSlow(CycleTimes cycle) => cycle.CycleMs - cycle.ExposureMs - cycle.PulseMs >= OverheadMs;
+
+    /// <summary>A loop starts.</summary>
+    public void Reset()
+    {
+        Count = 0;
+        LeftOut = 0;
+        LongestLeftOutMs = 0;
+        lastReportMs = 0;
+    }
+
+    /// <summary>
+    /// Counts a slow cycle. True when it is to be reported: <see cref="LeftOut"/> and <see cref="LongestLeftOutMs"/>
+    /// then belong into the report, and <see cref="Reported"/> clears them.
+    /// </summary>
+    /// <param name="cycle">The slow cycle.</param>
+    /// <param name="nowMs">The clock's <see cref="NINA.GuideEngine.Core.IClock.ElapsedMs"/>.</param>
+    public bool Note(CycleTimes cycle, long nowMs)
+    {
+        Count++;
+        if (Count <= InFull || nowMs - lastReportMs >= Interval.TotalMilliseconds)
+        {
+            lastReportMs = nowMs;
+            return true;
+        }
+
+        LeftOut++;
+        LongestLeftOutMs = Math.Max(LongestLeftOutMs, cycle.CycleMs);
+        return false;
+    }
+
+    /// <summary>The cycles left out went into a report.</summary>
+    public void Reported()
+    {
+        LeftOut = 0;
+        LongestLeftOutMs = 0;
+    }
+}
+
+/// <summary>
 /// Measures the guide loop from timestamps the loop sets: a cycle is complete when the next capture starts. A cycle
 /// broken off (a failed capture, a pause, the loop stopping) is dropped, so it never shows as one long cycle.
 /// </summary>
@@ -63,19 +130,24 @@ internal sealed class CycleTimer
         }
     }
 
-    /// <summary>A capture starts: completes the cycle before it, if it got as far as a frame.</summary>
-    public void CaptureStarting(DateTimeOffset now, double requestedExposureMs)
+    /// <summary>
+    /// A capture starts: completes the cycle before it, if it got as far as a frame, and returns that cycle (null
+    /// when there was none to complete).
+    /// </summary>
+    public CycleTimes? CaptureStarting(DateTimeOffset now, double requestedExposureMs)
     {
         lock (sync)
         {
+            CycleTimes? completed = null;
             if (captureStart is { } start && frameReady is { } ready)
             {
-                Complete(start, ready, now);
+                completed = Complete(start, ready, now);
             }
 
             captureStart = now;
             exposureMs = requestedExposureMs;
             frameReady = processed = pulsesStart = pulsesDone = null;
+            return completed;
         }
     }
 
@@ -108,7 +180,7 @@ internal sealed class CycleTimer
     }
 
     // Caller holds sync.
-    private void Complete(DateTimeOffset start, DateTimeOffset ready, DateTimeOffset next)
+    private CycleTimes Complete(DateTimeOffset start, DateTimeOffset ready, DateTimeOffset next)
     {
         var processedAt = processed ?? ready;
         double cycle = Ms(next - start);
@@ -136,6 +208,7 @@ internal sealed class CycleTimer
             Median(recent.Where(t => t.FrameToPulseMs is not null).Select(t => t.PulseMs).DefaultIfEmpty(0)),
             Median(recent.Select(t => t.OtherMs)));
         timing = new GuideTiming(times, median, median.CycleMs > 0 ? 1000.0 / median.CycleMs : 0, recent.Count);
+        return times;
     }
 
     private static double Ms(TimeSpan span) => span.TotalMilliseconds;

@@ -62,6 +62,15 @@ Examples from the code:
   frames from the guide camera slot (`IGuideCameraMediator`). One instance, created through DI and listed by the
   guider chooser; its files keep their author's layout (own `.editorconfig`). See
   [`NINA.GuideEngine/ARCHITECTURE.md`](../NINA.GuideEngine/ARCHITECTURE.md#host-boundary).
+  The guide loop runs on a thread of its own (`LoopThread`; `PINS_GUIDE_LOOP=pool` in the environment puts it back on
+  the thread pool), and so does everything between a frame and the end of its pulses. `GuideCameraSource` keeps the
+  context across the capture. `MountPulseOutput` and `CameraSt4PulseOutput` (`MountAdapters.cs`) write the pulse to an
+  INDI mount, to the native OnStepX driver or to an INDI camera's ST4 port on the calling thread (a synchronous write
+  that returns once the command is out) and wait for its end through `IClock`, on that thread. The pulse's own time
+  and the limit of the wait for its end run on the monotonic clock; whether the pulse has ended is still judged on the
+  date (`PulseGuideTracker`, the OnStepX driver's pulse end). Sending an INDI pulse on the loop thread relies on the INDI receive loops having threads of their own: with the
+  receive loop on the thread pool, the end of a pulse could arrive late enough to be taken for the answer to the next
+  one. An ASCOM or Alpaca mount is called on the thread pool, as its call can block for the whole pulse.
 - `Interfaces/IAdvancedGuider.cs`, `IGuidingCoach.cs`, `IGuideIncidentRecorder.cs`, `IGuideLogArchive.cs` and `Equipment/MyGuider/Advanced/`
   pins-only: optional extensions of `IGuider` for the internal guider, through which UIs read live frames, guide steps,
   calibration, statistics, alerts and settings, run the Guiding Coach and the incident recorder, and read the guide logs. UIs find them with

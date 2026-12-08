@@ -223,8 +223,15 @@ internal sealed class NinaMountState(ITelescopeMediator telescope, Func<bool>? p
 /// Pulse guiding through the connected NINA mount (any driver type). NINA's PulseGuide returns immediately for INDI
 /// mounts, so completion is awaited here: the nominal duration, then the driver's IsPulseGuiding flag. A pulse an INDI
 /// driver rejected throws <see cref="PulseRejectedException"/> once it is over.
+/// <para>
+/// To an INDI mount and to pins' native OnStepX driver the pulse is written on the calling thread, which is the guide
+/// loop's own: both are a synchronous write (to the INDI server, to the serial port) that returns once the command is
+/// out, so the pulse does not wait for a thread pool thread. The waits for its end keep that thread as well. An ASCOM
+/// or Alpaca mount is called on the thread pool, as its call can block for the whole pulse.
+/// </para>
 /// </summary>
-internal sealed class MountPulseOutput(ITelescopeMediator telescope) : IPulseOutput
+/// <param name="clock">Time for the waits (tests pass their own). Monotonic: the boxes have no clock chip, so the date can jump.</param>
+internal sealed class MountPulseOutput(ITelescopeMediator telescope, IClock? clock = null) : IPulseOutput
 {
     /// <summary>
     /// Shortest wait for the driver's pulse-guiding flag after the nominal duration (otherwise half the pulse): drivers
@@ -241,6 +248,8 @@ internal sealed class MountPulseOutput(ITelescopeMediator telescope) : IPulseOut
     /// or an HTTP request.
     /// </summary>
     internal static readonly TimeSpan IndiBusyPollInterval = TimeSpan.FromMilliseconds(5);
+
+    private readonly IClock clock = clock ?? SystemClock.Instance;
 
     public string Name => "Mount";
 
@@ -284,33 +293,35 @@ internal sealed class MountPulseOutput(ITelescopeMediator telescope) : IPulseOut
             _ => GuideDirections.guideWest,
         };
 
-        var started = DateTime.UtcNow;
+        ct.ThrowIfCancellationRequested();
+
+        var started = clock.ElapsedMs;
         if (telescope.GetDevice() is IndiTelescope indiMount)
         {
             // a driver error reaches the guider (IndiTelescope.PulseGuide only logged it and notified for every pulse)
-            await Task.Run(() => indiMount.PulseGuideForGuider(dir, durationMs), ct).ConfigureAwait(false);
+            indiMount.PulseGuideForGuider(dir, durationMs);
         }
         else if (telescope.GetDevice() is OnStepXTelescope onStepX)
         {
             // a refused or unsent pulse reaches the guider (OnStepXTelescope.PulseGuide only logs it for other callers)
-            await Task.Run(() => onStepX.PulseGuideForGuider(dir, durationMs), ct).ConfigureAwait(false);
+            onStepX.PulseGuideForGuider(dir, durationMs);
         }
         else
         {
-            await Task.Run(() => telescope.PulseGuide(dir, durationMs), ct).ConfigureAwait(false);
+            await Task.Run(() => telescope.PulseGuide(dir, durationMs), ct).ConfigureAwait(true);
         }
 
         // wait for the pulse to complete: nominal duration, then the driver's busy flag (bounded)
-        var remaining = TimeSpan.FromMilliseconds(durationMs) - (DateTime.UtcNow - started);
-        if (remaining > TimeSpan.Zero)
+        var remainingMs = durationMs - (clock.ElapsedMs - started);
+        if (remainingMs > 0)
         {
-            await Task.Delay(remaining, ct).ConfigureAwait(false);
+            await clock.Delay(TimeSpan.FromMilliseconds(remainingMs), ct).ConfigureAwait(true);
         }
 
-        var deadline = DateTime.UtcNow + TimeSpan.FromMilliseconds(Math.Max(MinCompletionWaitMs, durationMs / 2));
+        var deadline = clock.ElapsedMs + Math.Max(MinCompletionWaitMs, durationMs / 2);
         var device = telescope.GetDevice() as ITelescope;
         var pollInterval = device is IndiTelescope or OnStepXTelescope ? IndiBusyPollInterval : BusyPollInterval;
-        while (device is not null && DateTime.UtcNow < deadline)
+        while (device is not null && clock.ElapsedMs < deadline)
         {
             bool busy;
             try
@@ -327,7 +338,7 @@ internal sealed class MountPulseOutput(ITelescopeMediator telescope) : IPulseOut
                 break;
             }
 
-            await Task.Delay(pollInterval, ct).ConfigureAwait(false);
+            await clock.Delay(pollInterval, ct).ConfigureAwait(true);
         }
 
         if (device is IndiTelescope indi && indi.TakeRejectedPulse(dir) is { } reason)
@@ -341,12 +352,16 @@ internal sealed class MountPulseOutput(ITelescopeMediator telescope) : IPulseOut
 /// Pulse guiding through the guide camera's ST4 port (INDI TELESCOPE_TIMED_GUIDE_* on the camera device), awaited like
 /// <see cref="MountPulseOutput"/>: the nominal duration, then the driver's end of the pulse (bounded). A pulse the camera
 /// rejected (Alert) throws an output failure, which the guider counts towards its limit: a port that cannot guide stops
-/// guiding instead of "correcting" into nothing.
+/// guiding instead of "correcting" into nothing. The pulse is written on the calling thread and the waits keep it, as
+/// for an INDI mount.
 /// </summary>
-internal sealed class CameraSt4PulseOutput(Func<IndiCamera?> guideCamera) : IPulseOutput
+/// <param name="clock">Time for the waits (tests pass their own); monotonic.</param>
+internal sealed class CameraSt4PulseOutput(Func<IndiCamera?> guideCamera, IClock? clock = null) : IPulseOutput
 {
     /// <summary>Shortest wait for the end of a pulse after its nominal duration (otherwise half the pulse).</summary>
     private const int MinCompletionWaitMs = 1000;
+
+    private readonly IClock clock = clock ?? SystemClock.Instance;
 
     public string Name => "Camera ST4";
 
@@ -370,19 +385,21 @@ internal sealed class CameraSt4PulseOutput(Func<IndiCamera?> guideCamera) : IPul
             _ => GuideDirections.guideWest,
         };
 
-        var started = DateTime.UtcNow;
-        await Task.Run(() => camera.St4PulseGuide(dir, durationMs), ct).ConfigureAwait(false);
+        ct.ThrowIfCancellationRequested();
 
-        var remaining = TimeSpan.FromMilliseconds(durationMs) - (DateTime.UtcNow - started);
-        if (remaining > TimeSpan.Zero)
+        var started = clock.ElapsedMs;
+        camera.St4PulseGuide(dir, durationMs);
+
+        var remainingMs = durationMs - (clock.ElapsedMs - started);
+        if (remainingMs > 0)
         {
-            await Task.Delay(remaining, ct).ConfigureAwait(false);
+            await clock.Delay(TimeSpan.FromMilliseconds(remainingMs), ct).ConfigureAwait(true);
         }
 
-        var deadline = DateTime.UtcNow + TimeSpan.FromMilliseconds(Math.Max(MinCompletionWaitMs, durationMs / 2));
-        while (camera.IsSt4PulseGuiding && DateTime.UtcNow < deadline)
+        var deadline = clock.ElapsedMs + Math.Max(MinCompletionWaitMs, durationMs / 2);
+        while (camera.IsSt4PulseGuiding && clock.ElapsedMs < deadline)
         {
-            await Task.Delay(MountPulseOutput.IndiBusyPollInterval, ct).ConfigureAwait(false);
+            await clock.Delay(MountPulseOutput.IndiBusyPollInterval, ct).ConfigureAwait(true);
         }
 
         if (camera.TakeRejectedSt4Pulse(dir) is { } reason)

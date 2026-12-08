@@ -60,6 +60,10 @@ namespace NINA.INDI {
         private TcpClient _tcpClient;
         private NetworkStream _stream;
         private Task _receiveTask;
+        // On a receive thread (StartReceiveThread): the task that completes when this thread ends. A wait for it on
+        // the thread itself cannot succeed and times out by design, so that one is not reported.
+        [ThreadStatic]
+        private static Task _ownReceiveThreadEnded;
         private CancellationTokenSource _cts;
         private TaskCompletionSource<bool> _driverTcs;
         // The driver exec name LoadDriver is currently waiting on. Guards _driverTcs completion
@@ -284,9 +288,9 @@ namespace NINA.INDI {
                 var stream = _stream;
                 var session = _cts;
                 var token = session.Token;
-                _receiveTask = Task.Run(async () => {
+                _receiveTask = StartReceiveThread("INDI receive", () => {
                     // A lost session is cancelled first, so it applies no element it still has buffered
-                    await ReceiveLoop(stream, token, xml => {
+                    ReceiveLoop(stream, token, xml => {
                         if (!token.IsCancellationRequested) {
                             ProcessMainElement(xml, token);
                         }
@@ -366,7 +370,9 @@ namespace NINA.INDI {
                 _receiveTask = null;
                 if (receiveTask != null && !receiveTask.IsCompleted) {
                     try {
-                        receiveTask.Wait(TimeSpan.FromSeconds(2));
+                        if (!receiveTask.Wait(TimeSpan.FromSeconds(2)) && receiveTask != _ownReceiveThreadEnded) {
+                            Logger.Warning("INDI: the receive thread of the main connection did not end within 2 s after its connection was closed");
+                        }
                     } catch (AggregateException) {
                         // Faulted or cancelled — either way it has exited, which is all we need.
                     }
@@ -731,8 +737,8 @@ namespace NINA.INDI {
                 };
                 var token = connection.Cts.Token;
                 _blobConnections[deviceName] = connection;
-                connection.Loop = Task.Run(async () => {
-                    await ReceiveLoop(stream, token, ProcessBlobElement, $"image connection of '{deviceName}'");
+                connection.Loop = StartReceiveThread($"INDI image {deviceName}", () => {
+                    ReceiveLoop(stream, token, ProcessBlobElement, $"image connection of '{deviceName}'");
                     OnBlobConnectionEnded(connection);
                 });
                 Logger.Info($"INDI: receiving the images of '{deviceName}' on a dedicated connection");
@@ -804,7 +810,9 @@ namespace NINA.INDI {
             // Bounded, like the main loop: a loop may be applying an image right now.
             foreach (var connection in connections) {
                 try {
-                    connection.Loop?.Wait(TimeSpan.FromSeconds(2));
+                    if (connection.Loop?.Wait(TimeSpan.FromSeconds(2)) == false && connection.Loop != _ownReceiveThreadEnded) {
+                        Logger.Warning($"INDI: the receive thread of the image connection of '{connection.Device}' did not end within 2 s after its connection was closed");
+                    }
                 } catch (AggregateException) {
                     // Faulted or cancelled — either way it has exited.
                 }
@@ -865,12 +873,38 @@ namespace NINA.INDI {
             public int PendingBigTagSearchFrom;
         }
 
+        // Runs the receive loop of one connection on a background thread of its own, so property updates
+        // (the end of a guide pulse, a guide frame) are applied without waiting for a thread pool thread
+        // behind whatever else the process queued there. The returned task completes when the thread
+        // ends and never faults: an exception that left a thread would end the process, so it is logged here.
+        // On Linux the name shows cut to 15 characters (top -H, /proc).
+        private static Task StartReceiveThread(string name, Action receive) {
+            var ended = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var thread = new Thread(() => {
+                _ownReceiveThreadEnded = ended.Task;
+                try {
+                    receive();
+                } catch (Exception ex) {
+                    Logger.Error($"INDI: the thread '{name}' failed: {ex}");
+                } finally {
+                    ended.TrySetResult();
+                }
+            }) {
+                IsBackground = true,
+                Name = name
+            };
+            thread.Start();
+            return ended.Task;
+        }
+
         // The stream is a parameter on purpose: this loop must only ever read the stream it
         // was started with. Re-reading the _stream field would let a loop from a previous
         // session pick up (and corrupt) the NEW session's stream after a fast
         // Disconnect→Connect cycle. <paramref name="handleElement"/> receives every complete
         // top-level element, in wire order.
-        private async Task ReceiveLoop(NetworkStream stream, CancellationToken ct, Action<string> handleElement, string connectionName) {
+        // The read blocks its thread (see StartReceiveThread) and takes no token: closing the
+        // connection ends it, which every path that cancels the token does right after.
+        private void ReceiveLoop(NetworkStream stream, CancellationToken ct, Action<string> handleElement, string connectionName) {
             if (stream == null) return;
 
             // Fresh per connection, like the xmlBuffer: a previous connection that died
@@ -890,7 +924,7 @@ namespace NINA.INDI {
 
             while (!ct.IsCancellationRequested) {
                 try {
-                    var bytesRead = await stream.ReadAsync(buffer, ct);
+                    var bytesRead = stream.Read(buffer, 0, buffer.Length);
                     if (bytesRead == 0) {
                         Logger.Error($"INDI server closed the {connectionName}");
                         break;

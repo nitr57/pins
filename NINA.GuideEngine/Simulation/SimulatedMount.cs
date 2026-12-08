@@ -284,7 +284,8 @@ public sealed class SimulatedMount : IPulseOutput, IMountState
 
         try
         {
-            await clock.Delay(TimeSpan.FromMilliseconds(durationMs), ct).ConfigureAwait(false);
+            // keeps the context: on the guide loop's thread the end of the pulse does not wait for the thread pool
+            await clock.Delay(TimeSpan.FromMilliseconds(durationMs), ct).ConfigureAwait(true);
         }
         catch (OperationCanceledException) when (axis != null)
         {

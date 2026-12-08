@@ -831,6 +831,31 @@ namespace NINA.Test.Equipment.OnStepX {
         }
 
         [Test]
+        public async Task InternalGuider_Pulse_IsWrittenOnTheGuideLoopsThread() {
+            // the guide loop pulses from its own thread: the write must not wait for a thread pool thread
+            var (telescope, port) = await Connected(FakeOnStepXPort.Umi17S());
+            var mediator = new Mock<NINA.Equipment.Interfaces.Mediator.ITelescopeMediator>();
+            mediator.Setup(m => m.GetInfo()).Returns(new TelescopeInfo { Connected = true, CanPulseGuide = true });
+            mediator.Setup(m => m.GetDevice()).Returns(telescope);
+            var output = new NINA.Equipment.Equipment.MyGuider.Internal.MountPulseOutput(mediator.Object);
+            Thread? loopThread = null;
+            Thread? continuedOn = null;
+
+            await NINA.GuideEngine.Core.LoopThread.Run(
+                async () => {
+                    loopThread = Thread.CurrentThread;
+                    await output.PulseAsync(NINA.GuideEngine.Core.GuideDirection.North, 100, CancellationToken.None).ConfigureAwait(true);
+                    continuedOn = Thread.CurrentThread;
+                },
+                "test guide loop");
+
+            Assert.That(port.WrittenOn.TryGetValue(":Mgn0100#", out var writtenOn), Is.True, "the pulse was sent");
+            Assert.That(writtenOn, Is.SameAs(loopThread));
+            Assert.That(continuedOn, Is.SameAs(loopThread), "the waits for the end of the pulse keep the thread");
+            mediator.Verify(m => m.PulseGuide(It.IsAny<GuideDirections>(), It.IsAny<int>()), Times.Never);
+        }
+
+        [Test]
         public async Task InternalGuider_RefusedPulse_ReachesTheGuider() {
             // the internal guider pulses through PulseGuideForGuider, so a refusal counts as an output failure
             var (telescope, port) = await Connected(FakeOnStepXPort.Umi17S());

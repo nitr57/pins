@@ -23,7 +23,8 @@ Build shape from `NINA.GuideEngine.csproj`:
 
 - `Core/`
   Value types shared by everything (`GuideFrame`, `GuidePoint`, directions, `PulseCommand`, optics, sidereal time) and
-  the host contracts in `Hardware.cs` and `IClock.cs` (see Host Boundary).
+  the host contracts in `Hardware.cs` and `IClock.cs` (see Host Boundary). `LoopThread.cs` is the guide loop's own
+  thread (see Host Boundary).
 - `Imaging/`
   Frame preprocessing: dark library, defect map, noise reduction, binning (`FramePreprocessor`, `ImageMath`), and a
   FITS writer for incident frames.
@@ -72,7 +73,25 @@ The engine is host-agnostic and deterministic under test. Everything outside it 
   of the rotator (mechanical angle, moving, turning).
 - `IClock`: time, so tests and the simulator run on a virtual clock.
 
-The engine reports through `GuiderEvents`, which use PHD2's event names and fields. Persistence (calibrations, periodic
+The host chooses where the loop runs through `Guider.LoopRunner`. pins passes `LoopThread.Run`: a background thread with a
+single-threaded synchronization context, so the loop does not wait for a thread pool thread behind whatever else the
+process queues there (image processing, an autofocus analysis). The awaits on the loop path keep the context, and what
+the host implements has to keep it too, or the loop leaves its thread (the guider reports that as an engine fault):
+
+- A camera source or pulse output awaits with the context kept, or completes its task from any thread and lets the
+  loop's await bring it back.
+- An `IClock.Delay` in real time fires on the loop thread when it is called there: `SystemClock` uses
+  `LoopThread.Delay`, which the thread times and completes itself. `Task.Delay` would complete on a thread pool timer
+  callback, which a busy pool delays by seconds.
+- Subscribers of `EventRaised` are called on the loop thread without its context: what they await goes on on the
+  thread pool, and they must not block.
+- What the host's camera source or pulse output calls synchronously runs on the loop thread with its context. In pins
+  that is the guide camera's device-info broadcast (`CameraVM.BroadcastCameraInfo`, several times per frame): a
+  consumer of it that awaits continues on the guide loop's thread, so it must not block there or do long work after
+  an await.
+
+The engine reports through `GuiderEvents`, which use PHD2's event names and fields (`EngineFault`, `SlowCycle` and
+`SlowCyclesLeftOut` are pins' own). Persistence (calibrations, periodic
 error, pulse model, darks, incidents, coach reports) goes through stores whose location the host chooses.
 
 The host, `InternalGuider` in `NINA.Equipment`, implements them with pins' equipment:

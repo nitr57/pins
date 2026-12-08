@@ -144,6 +144,12 @@ public sealed partial class Guider : IAsyncDisposable
     private GuideErrorInfo? lastError;
     private GuidingStatsSnapshot? lastStats;
     private readonly CycleTimer cycleTimer = new();
+
+    // true keeps the context of the caller: on a loop thread the continuation runs there, on the thread pool
+    // (no context) it makes no difference
+    private const bool OnLoopThread = true;
+    private readonly SlowCycleReports slowCycles = new();
+    private TimeSpan gcPauseAtCycleStart;
     private GuidePoint lastStarPosition = GuidePoint.Invalid;
 
     public Guider(ICameraSource camera, IPulseOutput output, IMountState mount, IClock? clock = null, GuiderSettings? settings = null,
@@ -213,6 +219,13 @@ public sealed partial class Guider : IAsyncDisposable
     /// guider in virtual time set this to false, queue commands, then call <see cref="StartLooping"/>.
     /// </summary>
     public bool AutoStartLoop { get; set; } = true;
+
+    /// <summary>
+    /// Runs the capture loop; null (default) runs it on the thread pool. A host passes
+    /// <see cref="LoopThread.Run"/> to give the loop a thread of its own, so that guide frames do not wait behind
+    /// other work of the process. The runner must not run the loop on the calling thread.
+    /// </summary>
+    public Func<Func<Task>, Task>? LoopRunner { get; init; }
 
     public bool IsLoopRunning
     {
@@ -704,7 +717,7 @@ public sealed partial class Guider : IAsyncDisposable
             loopCts?.Dispose();
             loopCts = externalToken.CanBeCanceled ? CancellationTokenSource.CreateLinkedTokenSource(externalToken) : new CancellationTokenSource();
             var ct = loopCts.Token;
-            var task = Task.Run(() => LoopAsync(ct), CancellationToken.None);
+            var task = LoopRunner is { } runner ? runner(() => LoopAsync(ct)) : Task.Run(() => LoopAsync(ct), CancellationToken.None);
             loopTask = task;
 
             // commands posted while the loop was finishing would otherwise wait for the next start
@@ -749,10 +762,22 @@ public sealed partial class Guider : IAsyncDisposable
 
     private async Task LoopAsync(CancellationToken ct)
     {
+        // with a loop thread as runner: every await below keeps its context, so the loop stays on that thread
+        bool ownThread = SynchronizationContext.Current is LoopThread;
+        bool leftThreadNoted = false;
+        slowCycles.Reset();
+        gcPauseAtCycleStart = GC.GetTotalPauseDuration();
         try
         {
             while (!ct.IsCancellationRequested)
             {
+                if (ownThread && !leftThreadNoted && SynchronizationContext.Current is not LoopThread)
+                {
+                    // an await on the loop path dropped the context: from here on the loop is back on the thread pool
+                    leftThreadNoted = true;
+                    Emit(new EngineFaultEvent(clock.UtcNow, "Guider.Loop", "The guide loop left its own thread and runs on the thread pool again."));
+                }
+
                 DrainCommands();
                 lock (loopLock)
                 {
@@ -768,7 +793,7 @@ public sealed partial class Guider : IAsyncDisposable
                 if (fullPause && state == GuiderState.Paused)
                 {
                     cycleTimer.Discard();
-                    await clock.Delay(TimeSpan.FromMilliseconds(500), ct).ConfigureAwait(false);
+                    await clock.Delay(TimeSpan.FromMilliseconds(500), ct).ConfigureAwait(OnLoopThread);
                     continue;
                 }
 
@@ -780,12 +805,12 @@ public sealed partial class Guider : IAsyncDisposable
                 }
 
                 GuideFrame raw;
-                cycleTimer.CaptureStarting(clock.UtcNow, settings.ExposureMs);
+                NoteSlowCycle(cycleTimer.CaptureStarting(clock.UtcNow, settings.ExposureMs));
                 double requestedSec = clock.NowSeconds();
                 try
                 {
                     raw = await camera.CaptureAsync(new CaptureRequest(settings.ExposureMs, settings.Binning, default, settings.Gain, settings.Offset), ct)
-                        .ConfigureAwait(false);
+                        .ConfigureAwait(OnLoopThread);
                     cycleTimer.FrameReady(clock.UtcNow);
                     frameRequestedSec = requestedSec;
                     frameArrivedSec = clock.NowSeconds();
@@ -798,7 +823,7 @@ public sealed partial class Guider : IAsyncDisposable
                 catch (Exception ex)
                 {
                     cycleTimer.Discard();
-                    if (!await HandleCameraFailureAsync(ex, ct).ConfigureAwait(false))
+                    if (!await HandleCameraFailureAsync(ex, ct).ConfigureAwait(OnLoopThread))
                     {
                         break;
                     }
@@ -813,7 +838,7 @@ public sealed partial class Guider : IAsyncDisposable
                 frameHeight = frame.Height;
 
                 DrainCommands();
-                await ProcessFrameAsync(frame, snapshot, sw, ct).ConfigureAwait(false);
+                await ProcessFrameAsync(frame, snapshot, sw, ct).ConfigureAwait(OnLoopThread);
             }
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
@@ -853,9 +878,55 @@ public sealed partial class Guider : IAsyncDisposable
             CompletePending(SettleResult.Failed(state == GuiderState.Failed ? lastError?.Code ?? GuideErrorCode.Internal : GuideErrorCode.None, "guiding stopped"));
             OnLoopEndedForCoach(ct.IsCancellationRequested);
             FlushEvents();
+            ReportSlowCyclesLeftOut();
             Emit(new LoopingExposuresStoppedEvent(clock.UtcNow));
             DrainPublishedEvents();
         }
+    }
+
+    /// <summary>
+    /// A cycle that took a second longer than its exposure and pulses: tells the host, with what the runtime says
+    /// about the two usual causes inside the process (a garbage collection, a thread pool that is behind). Not every
+    /// one is reported (<see cref="SlowCycleReports"/>).
+    /// </summary>
+    private void NoteSlowCycle(CycleTimes? completed)
+    {
+        var gcPause = GC.GetTotalPauseDuration();
+        double gcPauseMs = (gcPause - gcPauseAtCycleStart).TotalMilliseconds;
+        gcPauseAtCycleStart = gcPause;
+
+        if (completed is not { } cycle || !SlowCycleReports.IsSlow(cycle))
+        {
+            return;
+        }
+
+        if (!slowCycles.Note(cycle, clock.ElapsedMs))
+        {
+            return;
+        }
+
+        Emit(new SlowCycleEvent(
+            clock.UtcNow,
+            cycle,
+            gcPauseMs,
+            ThreadPool.PendingWorkItemCount,
+            ThreadPool.ThreadCount,
+            slowCycles.Count,
+            slowCycles.LeftOut,
+            slowCycles.LongestLeftOutMs));
+        slowCycles.Reported();
+    }
+
+    /// <summary>The loop ends: the slow cycles no report has counted yet.</summary>
+    private void ReportSlowCyclesLeftOut()
+    {
+        if (slowCycles.LeftOut == 0)
+        {
+            return;
+        }
+
+        Emit(new SlowCyclesLeftOutEvent(clock.UtcNow, slowCycles.Count, slowCycles.LeftOut, slowCycles.LongestLeftOutMs));
+        slowCycles.Reported();
     }
 
     private MountSnapshot SafeSnapshot()
@@ -881,7 +952,7 @@ public sealed partial class Guider : IAsyncDisposable
                 Alert(GuideErrorCode.CameraReconnecting, ex.Message);
                 try
                 {
-                    await camera.ReconnectAsync(ct).ConfigureAwait(false);
+                    await camera.ReconnectAsync(ct).ConfigureAwait(OnLoopThread);
                 }
                 catch (OperationCanceledException) when (ct.IsCancellationRequested)
                 {
@@ -908,7 +979,7 @@ public sealed partial class Guider : IAsyncDisposable
         bool processed = false;
         try
         {
-            await ProcessFrameCoreAsync(frame, snapshot, sw, ct).ConfigureAwait(false);
+            await ProcessFrameCoreAsync(frame, snapshot, sw, ct).ConfigureAwait(OnLoopThread);
             processed = true;
         }
         finally
@@ -984,7 +1055,7 @@ public sealed partial class Guider : IAsyncDisposable
 
             framePulses = pulses;
             cycleTimer.PulsesStarting(clock.UtcNow);
-            var sent = await IssuePulsesAsync(pulses, ct).ConfigureAwait(false);
+            var sent = await IssuePulsesAsync(pulses, ct).ConfigureAwait(OnLoopThread);
             cycleTimer.PulsesDone(clock.UtcNow);
 
             // per axis: a rejected RA pulse leaves the Dec pulse sent, its correction applied and the Dec gear tracked
@@ -2190,13 +2261,13 @@ public sealed partial class Guider : IAsyncDisposable
         var errors = new Exception?[pulses.Count];
         if (settings.SimultaneousPulses && output.SupportsSimultaneousPulses && pulses.Count > 1)
         {
-            errors = await Task.WhenAll(pulses.Select(p => TryPulseAsync(p, ct))).ConfigureAwait(false);
+            errors = await Task.WhenAll(pulses.Select(p => TryPulseAsync(p, ct))).ConfigureAwait(OnLoopThread);
         }
         else
         {
             for (int i = 0; i < pulses.Count; i++)
             {
-                errors[i] = await TryPulseAsync(pulses[i], ct).ConfigureAwait(false);
+                errors[i] = await TryPulseAsync(pulses[i], ct).ConfigureAwait(OnLoopThread);
                 if (errors[i] is { } error && error is not PulseRejectedException)
                 {
                     // the output failed: the pulses after it are not sent either
@@ -2246,7 +2317,7 @@ public sealed partial class Guider : IAsyncDisposable
     {
         try
         {
-            await output.PulseAsync(pulse.Direction, pulse.DurationMs, ct).ConfigureAwait(false);
+            await output.PulseAsync(pulse.Direction, pulse.DurationMs, ct).ConfigureAwait(OnLoopThread);
             return null;
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
@@ -2642,19 +2713,38 @@ public sealed partial class Guider : IAsyncDisposable
             return;
         }
 
-        // each subscriber on its own: one that throws (the guide log on a full disk) must not keep the event from the
-        // ones after it (the Guiding Coach)
-        foreach (EventHandler<GuiderEvent> handler in handlers.GetInvocationList())
+        // subscribers do not see the loop thread's context: what they await goes on on the thread pool as before,
+        // not on the guide loop's thread
+        var context = SynchronizationContext.Current;
+        bool onLoopThread = context is LoopThread;
+        if (onLoopThread)
         {
-            try
+            SynchronizationContext.SetSynchronizationContext(null);
+        }
+
+        try
+        {
+            // each subscriber on its own: one that throws (the guide log on a full disk) must not keep the event from
+            // the ones after it (the Guiding Coach)
+            foreach (EventHandler<GuiderEvent> handler in handlers.GetInvocationList())
             {
-                handler(this, e);
+                try
+                {
+                    handler(this, e);
+                }
+                catch (Exception ex)
+                {
+                    // a faulty subscriber must never break the guide loop (rate-limited per subscriber: a subscriber
+                    // that fails on the fault event too ends there, and does not hide another subscriber's fault)
+                    ReportFault("Guider.EventSubscriber." + (handler.Method.DeclaringType?.FullName ?? handler.Method.Name), ex);
+                }
             }
-            catch (Exception ex)
+        }
+        finally
+        {
+            if (onLoopThread)
             {
-                // a faulty subscriber must never break the guide loop (rate-limited per subscriber: a subscriber that
-                // fails on the fault event too ends there, and does not hide another subscriber's fault)
-                ReportFault("Guider.EventSubscriber." + (handler.Method.DeclaringType?.FullName ?? handler.Method.Name), ex);
+                SynchronizationContext.SetSynchronizationContext(context);
             }
         }
     }

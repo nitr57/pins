@@ -174,9 +174,12 @@ public sealed class SimulatedCamera : ICameraSource, IGainRange
         Volatile.Write(ref currentGain, gain);
         long frameNo = Interlocked.Increment(ref frameCounter);
         var startTime = clock.UtcNow;
+
+        // the waits keep the context: called by the guide loop on its own thread, the capture stays there, as a real
+        // camera's capture does, and does not wait for the thread pool
         if (Config.StartDelayJitterMs > 0)
         {
-            await clock.Delay(TimeSpan.FromMilliseconds(Jitter(frameNo, 0x57A7UL, Config.StartDelayJitterMs)), ct).ConfigureAwait(false);
+            await clock.Delay(TimeSpan.FromMilliseconds(Jitter(frameNo, 0x57A7UL, Config.StartDelayJitterMs)), ct).ConfigureAwait(true);
         }
 
         double t0 = clock.NowSeconds();
@@ -189,11 +192,11 @@ public sealed class SimulatedCamera : ICameraSource, IGainRange
         {
             if (fault == CaptureFault.Timeout)
             {
-                await clock.Delay(TimeSpan.FromMilliseconds(expMs + Config.TimeoutMs), cts.Token).ConfigureAwait(false);
+                await clock.Delay(TimeSpan.FromMilliseconds(expMs + Config.TimeoutMs), cts.Token).ConfigureAwait(true);
                 throw new GuideCameraException("simulated exposure timed out");
             }
 
-            await clock.Delay(TimeSpan.FromMilliseconds(expMs), cts.Token).ConfigureAwait(false);
+            await clock.Delay(TimeSpan.FromMilliseconds(expMs), cts.Token).ConfigureAwait(true);
             if (fault == CaptureFault.Failure) throw new GuideCameraException("simulated exposure failed");
             if (fault == CaptureFault.Disconnect)
             {
@@ -204,7 +207,7 @@ public sealed class SimulatedCamera : ICameraSource, IGainRange
             var frame = Render(t0, expMs, bin, request.Subframe, frameNo, request.Offset, gain);
             frame.StartTime = startTime;
             double downloadMs = Config.DownloadMs + (Config.DownloadJitterMs > 0 ? Jitter(frameNo, 0xD0A1UL, Config.DownloadJitterMs) : 0);
-            await clock.Delay(TimeSpan.FromMilliseconds(downloadMs), cts.Token).ConfigureAwait(false);
+            await clock.Delay(TimeSpan.FromMilliseconds(downloadMs), cts.Token).ConfigureAwait(true);
             return frame;
         }
         catch (OperationCanceledException) when (!ct.IsCancellationRequested)
@@ -479,6 +482,9 @@ public sealed class SimulatedCamera : ICameraSource, IGainRange
         var table = GaussianTable.Values;
         ulong seed = (ulong)Config.NoiseSeed;
 
+        // Called on the guide loop's own thread, this waits for the parts of the loop it queued to the thread pool: with
+        // the pool busy a simulated frame takes seconds (measured 2026-12-07). Accepted for the simulator; a real camera
+        // has no such wait, so the simulator does not show whether guiding stalls under load.
         Parallel.For(roi.Top, roi.Bottom + 1, y =>
         {
             var rng = new SimRng(Hash.Combine(seed, (ulong)frameNumber, (ulong)y));

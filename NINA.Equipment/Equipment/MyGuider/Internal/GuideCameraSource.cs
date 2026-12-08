@@ -133,8 +133,10 @@ internal sealed class GuideCameraSource(IGuideCameraMediator camera) : ICameraSo
         timeoutCts.CancelAfter(timeout);
         try
         {
-            await camera.Capture(sequence, timeoutCts.Token, NoProgress.Instance).ConfigureAwait(false);
-            var exposure = await camera.Download(timeoutCts.Token).ConfigureAwait(false);
+            // these awaits keep the caller's context: on the guider's loop thread the camera's "image ready" continues
+            // there and needs no thread pool worker (CameraVM.Capture and the drivers keep it too)
+            await camera.Capture(sequence, timeoutCts.Token, NoProgress.Instance).ConfigureAwait(true);
+            var exposure = await camera.Download(timeoutCts.Token).ConfigureAwait(true);
             if (exposure is null)
             {
                 // an INDI camera answers a cancelled download with no image: that is the stop or the timeout, not a camera fault
@@ -142,7 +144,7 @@ internal sealed class GuideCameraSource(IGuideCameraMediator camera) : ICameraSo
                 throw new GuideCameraException("The guide camera returned no image.");
             }
 
-            var image = await exposure.ToImageData(NoProgress.Instance, timeoutCts.Token).ConfigureAwait(false);
+            var image = await exposure.ToImageData(NoProgress.Instance, timeoutCts.Token).ConfigureAwait(true);
             var pixels = image.Data.FlatArray ?? throw new GuideCameraException("The guide camera returned no pixel data.");
             // a copy: the engine works on the frame while the image data may still be in use elsewhere
             return new GuideFrame(image.Properties.Width, image.Properties.Height, (ushort[])pixels.Clone())
@@ -155,17 +157,17 @@ internal sealed class GuideCameraSource(IGuideCameraMediator camera) : ICameraSo
         }
         catch (OperationCanceledException) when (!ct.IsCancellationRequested)
         {
-            await AbortAsync().ConfigureAwait(false);
+            await AbortAsync().ConfigureAwait(true);
             throw new GuideCameraException($"The guide exposure timed out after {timeout.TotalSeconds:F0} s.");
         }
         catch (OperationCanceledException)
         {
-            await AbortAsync().ConfigureAwait(false);
+            await AbortAsync().ConfigureAwait(true);
             throw;
         }
         catch (Exception ex) when (ex is not GuideCameraException)
         {
-            await AbortAsync().ConfigureAwait(false);
+            await AbortAsync().ConfigureAwait(true);
             throw new GuideCameraException($"The guide exposure failed: {ex.Message}", ex);
         }
     }

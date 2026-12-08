@@ -163,6 +163,64 @@ namespace NINA.Test.INDI {
             Assert.That(await Task.WhenAny(images.Closed, Task.Delay(Timeout)), Is.SameAs(images.Closed));
         }
 
+        [Test]
+        [Platform("Linux")]
+        public async Task TheMainConnection_IsReadOnAThreadOfItsOwn_ThatEndsWithDisconnect() {
+            // the connection is idle, so the thread sits in its read: only closing the connection ends it
+            int before = ThreadsNamed("INDI receive");
+            Assert.That(before, Is.GreaterThanOrEqualTo(1), "the receive loop does not run on the thread pool");
+
+            client.Disconnect();
+
+            await WaitUntilAsync(() => ThreadsNamed("INDI receive") < before, "the receive thread ends with the connection");
+        }
+
+        [Test]
+        [Platform("Linux")]
+        public async Task AnImageConnection_IsReadOnAThreadOfItsOwn_ThatEndsWithDisconnect() {
+            // Linux shows 15 characters of the thread's name, "INDI image CCD Simulator"
+            const string name = "INDI image CCD ";
+            int before = ThreadsNamed(name);
+            client.EnableBLOB(Camera);
+            var images = await server.NextConnectionAsync(Timeout);
+            await images.WaitForAsync("Only", Timeout);
+            Assert.That(ThreadsNamed(name), Is.EqualTo(before + 1));
+
+            client.Disconnect();
+
+            await WaitUntilAsync(() => ThreadsNamed(name) <= before, "the image thread ends with its connection");
+        }
+
+        [Test]
+        [Platform("Linux")]
+        public async Task ConnectingAgainAndAgain_LeavesNoReceiveThreadBehind() {
+            int before = ThreadsNamed("INDI receive");
+
+            for (int i = 0; i < 5; i++) {
+                client.Disconnect();
+                Assert.That(await client.Connect(), Is.True);
+                main = await server.NextConnectionAsync(Timeout);
+            }
+
+            await WaitUntilAsync(() => ThreadsNamed("INDI receive") <= before, "every session's thread ended with its connection");
+        }
+
+        // The threads of this process with that name, as the kernel shows it (cut to 15 characters).
+        private static int ThreadsNamed(string name) {
+            int count = 0;
+            foreach (var thread in System.IO.Directory.GetDirectories("/proc/self/task")) {
+                try {
+                    if (System.IO.File.ReadAllText(System.IO.Path.Combine(thread, "comm")).TrimEnd('\n') == name) {
+                        count++;
+                    }
+                } catch (System.IO.IOException) {
+                    // the thread ended while the list was read
+                }
+            }
+
+            return count;
+        }
+
         private async Task<INDIDevice> RegisterCameraAsync() {
             var create = Task.Run(() => new INDIDevice(new INDIDeviceInfo { Id = Camera, Name = Camera, Interface = DeviceInterface.CCD_INTERFACE }));
             // The new device asks for its properties and waits for CONNECTION.

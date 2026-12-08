@@ -31,6 +31,9 @@ namespace NINA.Test.Equipment.OnStepX {
 
         public List<string> Written { get; } = [];
 
+        /// <summary>The thread that last wrote each command.</summary>
+        public System.Collections.Concurrent.ConcurrentDictionary<string, Thread> WrittenOn { get; } = new();
+
         public string PortName => "/dev/fake";
 
         public bool IsOpen { get; private set; }
@@ -122,6 +125,7 @@ namespace NINA.Test.Equipment.OnStepX {
             }
 
             Written.Add(text);
+            WrittenOn[text] = Thread.CurrentThread;
             string? reply = IsBlind(text) ? null : DefaultReply;
             if (replies.TryGetValue(text, out var sequence)) {
                 reply = sequence.Count > 1 ? sequence.Dequeue() : sequence.Peek();
