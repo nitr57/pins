@@ -34,6 +34,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Touch-N-Stars: the sky atlas survey download created a waiting task for every missing tile at once (about 196,000 at order 7), which held tens of MB on a Raspberry Pi for the hours of the download, and a cancel or an abort after 25 failures in a row then ended all of them at once; it now creates them as it downloads (TNS 55d1e2c)
 - Touch-N-Stars: adding or duplicating a sequence item no longer writes one to three lines ("DEBUG CloneSequenceItem …") to the log at info level; they are debug lines now (TNS 55d1e2c)
 - Advanced API: when a switch didn't reach the value set from the app (the driver refused it or didn't answer), no error came back and NINA reported no timeout if another switch was set within the next seconds (4 × the device polling interval); the answer said the change had been replaced by a newer one. Only a newer value for the same switch ends that wait now (ninaAPI 7db88c0)
+- INDI: the indiserver FIFO moved from `/tmp/indiFIFO` to `~/.local/share/NINA/indiFIFO`. On new Debian 13 based installs `systemd-tmpfiles` deletes files in `/tmp` older than 10 days, and a Pi without RTC that boots with an old date and then gets the time by NTP made the FIFO look that old: it was deleted while indiserver ran, and drivers could no longer be started until pins was restarted, or indiserver ended.
 
 ## 1.2.0 - 2026-11-16
 ### Added
