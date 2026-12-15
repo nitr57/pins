@@ -28,6 +28,7 @@
   </ItemGroup>
   <ItemGroup>
     <Compile Remove="View\Plugins\PluginImage.cs" />
+    <Compile Remove="Utility\DispatcherUnhandledExceptionCoordinator.cs" />
   </ItemGroup>
   <ItemGroup>
     <Content Include="Database\Initial\initial_data.sql">

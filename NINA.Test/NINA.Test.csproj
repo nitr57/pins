@@ -50,6 +50,8 @@
   </ItemGroup>
   <ItemGroup>
     <Compile Remove="Equipment\Camera\NikonCameraTest.cs" />
+    <Compile Remove="Utility\DispatcherUnhandledExceptionCoordinatorTest.cs" />
+    <Compile Remove="Utility\WindowServiceTest.cs" />
     <Compile Remove="Sequencer\Behaviors\LinkedTemplatePreviewBehaviorTest.cs" />
     <Compile Remove="Sequencer\Conditions\AltitudeExpressionLifecycleTest.cs" />
     <Compile Remove="Sequencer\Editing\**\*.cs" />

@@ -21,6 +21,7 @@ using System.Linq;
 using System.Runtime.CompilerServices;
 using System.Security;
 using System.Text.RegularExpressions;
+using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Input;
@@ -55,6 +56,9 @@ namespace NINA.Core.Utility.WindowService {
             _instanceId = System.Threading.Interlocked.Increment(ref _instanceCounter);
         }
 
+        private int showRequestId;
+        private int closedRequestId;
+
         public void Show(object content, string title = "", ResizeMode resizeMode = ResizeMode.NoResize, WindowStyle windowStyle = WindowStyle.None) {
             // Check if running in headless mode
             if (System.Windows.DialogService.IsHeadless()) {
@@ -62,28 +66,47 @@ namespace NINA.Core.Utility.WindowService {
                 return;
             }
 
-            dispatcher.Invoke(DispatcherPriority.Normal, new Action(() => {
+            int requestId = Interlocked.Increment(ref showRequestId);
+
+            void ShowOnDispatcher() {
                 try {
+                    if (Volatile.Read(ref closedRequestId) >= requestId) {
+                        return;
+                    }
+
                     window = GenerateWindow(content, title, resizeMode, windowStyle, null);
                     window.Show();
                 } catch (Exception ex) {
                     Logger.Error(ex);
                 }
-            }));
+            }
+
+            if (dispatcher.CheckAccess()) {
+                ShowOnDispatcher();
+            } else {
+                dispatcher.BeginInvoke(DispatcherPriority.Normal, new Action(ShowOnDispatcher));
+            }
         }
 
         public void DelayedClose(TimeSpan t) {
+            int targetRequestId = Volatile.Read(ref showRequestId);
+
             _ = Task.Run(async () => {
                 try {
                     await CoreUtil.Wait(t);
-                    await this.Close();
+                    await CloseRequest(targetRequestId);
                 } catch (Exception ex) {
                     Logger.Error(ex);
                 }
             });
         }
 
-        public async Task Close() {
+        public Task Close() {
+            return CloseRequest(Volatile.Read(ref showRequestId));
+        }
+
+        // Close and DelayedClose both end here, so the headless dialog closes for either
+        private async Task CloseRequest(int targetRequestId) {
             // In headless mode, we need to close via DialogService
             if (System.Windows.DialogService.IsHeadless()) {
                 // Close only the specific dialog owned by this WindowService instance
@@ -95,13 +118,29 @@ namespace NINA.Core.Utility.WindowService {
                 return;
             }
 
+            MarkClosedUpTo(targetRequestId);
+
             await dispatcher.BeginInvoke(DispatcherPriority.Normal, new Action(() => {
                 try {
+                    if (Volatile.Read(ref showRequestId) > targetRequestId) {
+                        return;
+                    }
+
                     window?.Close();
                 } catch (Exception e) {
                     Logger.Error(e);
                 }
             }));
+        }
+
+        private void MarkClosedUpTo(int targetRequestId) {
+            int current;
+            do {
+                current = Volatile.Read(ref closedRequestId);
+                if (current >= targetRequestId) {
+                    return;
+                }
+            } while (Interlocked.CompareExchange(ref closedRequestId, targetRequestId, current) != current);
         }
 
         private CustomWindow GenerateWindow(object content, string title, ResizeMode resizeMode, WindowStyle windowStyle, ICommand closeCommand) {
@@ -151,8 +190,14 @@ namespace NINA.Core.Utility.WindowService {
                 return new HeadlessDispatcherOperationWrapper(dispatcher, tcs.Task);
             }
 
+            int requestId = Interlocked.Increment(ref showRequestId);
+
             return new DispatcherOperationWrapper(dispatcher.BeginInvoke(DispatcherPriority.Normal, new Action(() => {
                 try {
+                    if (Volatile.Read(ref closedRequestId) >= requestId) {
+                        return;
+                    }
+
                     window = GenerateWindow(content, title, resizeMode, windowStyle, closeCommand);
 
                     Application.Current.MainWindow.Opacity = 0.8;

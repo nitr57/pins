@@ -22,6 +22,7 @@ This allows you to safely return to a stable release if needed.
 - The application now runs on .NET 10, bringing performance improvements and access to the latest runtime features.
 
 ## Bugfixes
+- Autofocus duration estimation now uses the configured autofocus filter's exposure time when filter offsets are enabled, preventing false meridian flip proximity blocks on filters with longer autofocus exposure times.
 - Copying a sequence now preserves relative or absolute mode in Move Focuser by Temp.
 - Copied Sequential, Parallel, Deep Sky Object and Linked Template instruction sets now retain their retry count and error behavior.
 - Fixed successful autofocus runs being reported as failures when HFR History was cleared with a specific filter selected.
@@ -62,6 +63,7 @@ This allows you to safely return to a stable release if needed.
 - Canceling a native Nikon automatic shutter exposure no longer sends an unsupported Bulb termination command that could terminate N.I.N.A.
 
 ## Improvements
+- XISF images with ZLIB compression are saved 3 to 5 times faster at the same compression level, using the zlib built into .NET for saving and reading. The file format does not change.
 - Plugins can now provide primary and blind plate solvers, including optional embedded settings. Profiles retain unavailable plugin selections and report an error only when those solvers are used.
 - **Equipment hubs**
     - Combine multiple Safety Monitor, Switch or Weather devices by selecting a N.I.N.A. hub in the driver list. Choose its devices through the gear button and see their connection status and any errors on the equipment screen.
@@ -92,6 +94,7 @@ This allows you to safely return to a stable release if needed.
 - Sky brightness readings in the Weather device windows have been increased from 2 decimal places to 5 so that measurements obtained in low light conditions are adequately displayed.
 - Improved Sky Atlas search performance.
 - The Sky Atlas minimum altitude filter can now be selected in 5° steps up to 85°, instead of 10° steps up to 80°, allowing finer control over which targets a search returns.
+- The Sky Atlas apparent size filter now offers 2°, 3° and 4° entries, which previously jumped straight from 1° to 5°. These sizes cover the field of view of many long focal length refractor and camera combinations.
 - Added a Utility sequencer instruction that loads a saved Imaging tab layout during a sequence.
 - **Offline framing sky map improvements**
     - All map layers and camera framing rectangles now refresh continuously while dragging, with substantially lower rendering overhead, fewer temporary allocations and bounded decoded-image memory use.
