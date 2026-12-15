@@ -1740,7 +1740,14 @@ namespace NINA.INDI {
         // Cached server info (read from the indiserver stdout or process metadata)
         private string _serverVersionString = string.Empty;
         private Version _serverPlatformVersion = null;
-        private const string _fifoPath = "/tmp/indiFIFO";
+
+        // Not in /tmp: on new installs of Debian 13 based systems systemd-tmpfiles deletes files in /tmp whose atime,
+        // mtime and ctime are all older than 10 days. A Pi without RTC boots with an old date, creates the FIFO and
+        // then jumps forward with NTP, so the FIFO looks old and is deleted under the running indiserver. Every driver
+        // start then fails, and as indiserver opens the path again after every command, it ends when the path is gone
+        // at that moment.
+        // Read per instance, not statically: tests point CoreUtil.APPLICATIONTEMPPATH at temporary folders.
+        private readonly string _fifoPath = Path.Combine(CoreUtil.APPLICATIONTEMPPATH, "indiFIFO");
 
         // Starts indiserver and connects to it; true once connected. The caller completes _serverReadyTcs:
         // the initial start, or a recovery once it has started the drivers again too.
@@ -1758,7 +1765,18 @@ namespace NINA.INDI {
                 // server itself.
                 var startInfo = new ProcessStartInfo {
                     FileName = "setsid",
-                    Arguments = $"indiserver -v -p {_port} -m 1000 -f {_fifoPath}",
+
+                    // A list, not one string: the path is under $HOME and may contain spaces
+                    ArgumentList = {
+                        "indiserver",
+                        "-v",
+                        "-p",
+                        _port.ToString(CultureInfo.InvariantCulture),
+                        "-m",
+                        "1000",
+                        "-f",
+                        _fifoPath
+                    },
                     UseShellExecute = false,
                     CreateNoWindow = true,
                     RedirectStandardOutput = true,
@@ -2160,10 +2178,12 @@ namespace NINA.INDI {
                     return;
                 }
 
+                Directory.CreateDirectory(Path.GetDirectoryName(fifoPath));
+
                 // Create FIFO using mkfifo command
                 var mkfifoStartInfo = new ProcessStartInfo {
                     FileName = "mkfifo",
-                    Arguments = fifoPath,
+                    ArgumentList = { fifoPath },
                     UseShellExecute = false,
                     CreateNoWindow = true,
                     RedirectStandardOutput = true,

@@ -31,7 +31,8 @@ This project is pins-specific; it does not exist in upstream NINA. It is consume
 
 `INDIClient` manages a local `indiserver` started in **FIFO mode**, which is what makes drivers loadable/unloadable at runtime:
 
-- On construction it runs `StartServerInFifoMode()`: `pkill -9 indiserver`, `mkfifo /tmp/indiFIFO`, then launches `indiserver -v -p 7624 -m 1000 -f /tmp/indiFIFO`.
+- On construction it runs `StartServerInFifoMode()`: `pkill -9 indiserver`, `mkfifo ~/.local/share/NINA/indiFIFO` (`CoreUtil.APPLICATIONTEMPPATH`), then launches `indiserver -v -p 7624 -m 1000 -f` with that path.
+- The FIFO is not in `/tmp`: on new installs of Debian 13 based systems `systemd-tmpfiles` deletes files there whose atime, mtime and ctime are all older than 10 days. A Pi without RTC boots with an old date and jumps forward with NTP after creating the FIFO, so it was deleted under the running server: driver starts failed, and indiserver, which opens the path again after every command, exits when it is gone.
 - Drivers are started/stopped by writing `start <driver>` / `stop <driver>` lines into the FIFO.
 - Readiness is exposed through `WaitForServerReadyAsync`; callers (e.g. device enumeration) wait on it with a bounded timeout so a missing/broken server never hangs the app.
 - `Dispose` / `CleanupServer` kill the server process and remove the FIFO.

@@ -4,6 +4,10 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## Unreleased
+### Fixed
+- INDI: the indiserver FIFO moved from `/tmp/indiFIFO` to `~/.local/share/NINA/indiFIFO`. On new Debian 13 based installs `systemd-tmpfiles` deletes files in `/tmp` older than 10 days, and a Pi without RTC that boots with an old date and then gets the time by NTP made the FIFO look that old: it was deleted while indiserver ran, and drivers could no longer be started until pins was restarted, or indiserver ended.
+
 ## 1.2.0 - 2026-11-16
 ### Added
 - Advanced API: the entries of the image history (`image-history`) and the `IMAGE-SAVE` event carry `FocuserTemperature`, the temperature of the focuser's sensor in °C when the image was taken, for a focuser temperature curve next to the camera's `Temperature`. It is left out (null in the event) without a focuser or without a temperature sensor (ninaAPI f2c62bc)
