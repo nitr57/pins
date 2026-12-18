@@ -15,6 +15,7 @@ using System;
 using System.Collections.Generic;
 using System.Collections.Immutable;
 using System.ComponentModel.Composition;
+using System.Runtime.Serialization;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -62,6 +63,15 @@ namespace NINA.Sequencer.Trigger.SafetyMonitor {
             IsExpanded = cloneMe.IsExpanded;
         }
 
+        [OnDeserialized]
+        public void OnDeserialized(StreamingContext context) {
+            // Converted legacy triggers can store the runner as a reference to an instruction set.
+            // Execute adds the instruction sets to the runner, so a shared container would contain itself.
+            if (ReferenceEquals(TriggerRunner, BeforeWaitForSafe) || ReferenceEquals(TriggerRunner, AfterWaitForSafe)) {
+                Logger.Warning("Trigger On Unsafe was saved with its runner pointing at an instruction set. Using a separate runner.");
+                TriggerRunner = new SequentialContainer();
+            }
+        }
 
         public bool Validate() {
             List<string> i = new List<string>();
@@ -315,6 +325,7 @@ namespace NINA.Sequencer.Trigger.SafetyMonitor {
 
             if (!ItemUtility.IsInRootContainer(Parent)) {
                 SequenceBlockTeardown();
+                ReleaseArming();
             } else if (Parent.Status == SequenceEntityStatus.RUNNING) {
                 SequenceBlockInitialize();
             }
@@ -326,13 +337,45 @@ namespace NINA.Sequencer.Trigger.SafetyMonitor {
             AfterWaitForSafe.AttachNewParent(instructionSetParent);
         }
 
+        public override void Initialize() {
+            // A disconnect only counts as unsafe once the monitor was connected during the current sequence run.
+            // Arming listens for the whole run, so connections outside this trigger's instruction set count too.
+            ReleaseArming();
+
+            lock (triggerLock) {
+                hasSeenConnected = safetyMonitorMediator.GetInfo().Connected;
+            }
+
+            safetyMonitorMediator.Connected += SafetyMonitorMediator_Armed;
+        }
+
+        public override void Teardown() {
+            ReleaseArming();
+        }
+
+        private void ReleaseArming() {
+            safetyMonitorMediator.Connected -= SafetyMonitorMediator_Armed;
+
+            lock (triggerLock) {
+                hasSeenConnected = false;
+            }
+        }
+
+        private Task SafetyMonitorMediator_Armed(object sender, EventArgs e) {
+            lock (triggerLock) {
+                hasSeenConnected = true;
+            }
+
+            return Task.CompletedTask;
+        }
+
         public override void SequenceBlockInitialize() {
             SequenceBlockTeardown();
 
             lock (triggerLock) {
                 shouldTrigger = false;
                 triggerIsRunning = false;
-                hasSeenConnected = safetyMonitorMediator.GetInfo().Connected;
+                hasSeenConnected |= safetyMonitorMediator.GetInfo().Connected;
             }
 
             safetyMonitorMediator.Connected += SafetyMonitorMediator_Connected;
@@ -350,7 +393,6 @@ namespace NINA.Sequencer.Trigger.SafetyMonitor {
             lock (triggerLock) {
                 shouldTrigger = false;
                 triggerIsRunning = false;
-                hasSeenConnected = false;
             }
         }
 
