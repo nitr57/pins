@@ -161,6 +161,29 @@ namespace NINA.Test.SystemWindowsCompat {
             Assert.That(call.ThreadId, Is.EqualTo(Environment.CurrentManagedThreadId));
         }
 
+        /// <summary>
+        /// The banded path is chosen by the full name of NINA.Image's <c>ColorRemappingGeneral</c>. A rename would
+        /// switch it off without changing a byte of the result, so the choice itself is pinned here.
+        /// </summary>
+        [TestCase(DrawingPixelFormat.Format16bppGrayScale)]
+        [TestCase(DrawingPixelFormat.Format48bppRgb)]
+        public void ApplyInPlace_ColorRemappingGeneral_RemapsALargeBitmapInBands(DrawingPixelFormat format) {
+            int height = CompatTestPixels.LargeHeight(DrawingBitmapFormats.BytesPerPixel(format));
+            using var bitmap = new Bitmap(CompatTestPixels.LargeWidth, height, format);
+            bool gray = format == DrawingPixelFormat.Format16bppGrayScale;
+            var filter = gray ? new ColorRemappingGeneral(GrayMap) : new ColorRemappingGeneral(RedMap, GreenMap, BlueMap);
+            var subclass = gray ? new LegacyColorRemapping(GrayMap) : new LegacyColorRemapping(RedMap, GreenMap, BlueMap);
+
+            var data = bitmap.LockBits(new Rectangle(0, 0, bitmap.Width, bitmap.Height), System.Drawing.Imaging.ImageLockMode.ReadWrite, format);
+
+            try {
+                Assert.That(filter.CanProcessInBands(data), Is.True);
+                Assert.That(subclass.CanProcessInBands(data), Is.False, "a subclass gets the single call");
+            } finally {
+                bitmap.UnlockBits(data);
+            }
+        }
+
         [Test]
         public void ApplyInPlace_WritesTheBitmapsOwnBuffer() {
             using var bitmap = new Bitmap(6, 4, DrawingPixelFormat.Format16bppGrayScale);

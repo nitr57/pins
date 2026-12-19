@@ -419,8 +419,9 @@ namespace Accord.Imaging.Filters {
         /// ColorRemappingGeneral is known to map every sample on its own without changing state. Its ProcessFilter
         /// walks width × height samples from the first one and ignores the stride, so the buffer must be packed and
         /// in a format the filter declares; anything else, subclasses included, gets the single call as before.
+        /// Internal for the test that pins the type name.
         /// </summary>
-        private bool CanProcessInBands(System.Drawing.Imaging.BitmapData data) {
+        internal bool CanProcessInBands(System.Drawing.Imaging.BitmapData data) {
             int bytesPerPixel = data.PixelFormat switch {
                 System.Drawing.Imaging.PixelFormat.Format16bppGrayScale => 2,
                 System.Drawing.Imaging.PixelFormat.Format48bppRgb => 6,
