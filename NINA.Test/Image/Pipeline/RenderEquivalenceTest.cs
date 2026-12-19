@@ -207,6 +207,7 @@ namespace NINA.Test.Image.Pipeline {
                 return (Stretched: BitmapSnapshot.Of(stretched.Image), Original: BitmapSnapshot.Of(rendered.Image));
             }, PipelineStage.Statistics, PipelineStage.Render, PipelineStage.Stretch);
 
+            BitmapSnapshot.AssertEqual(upstream.Original, pins.Original, "rendered image");
             BitmapSnapshot.AssertEqual(upstream.Stretched, pins.Stretched, "stretched image");
             Assert.That(upstream.Stretched.Pixels, Is.Not.EqualTo(upstream.Original.Pixels), "the reference stretch changes the image");
         }
@@ -257,6 +258,8 @@ namespace NINA.Test.Image.Pipeline {
             } else {
                 BitmapSnapshot.AssertEqual(upstream.Stretched, pins.Stretched, "stretched colour image");
             }
+
+            BitmapSnapshot.AssertEqual(upstream.Linked, pins.Linked, "linked stretch");
 
             DebayeredPlanesSnapshot.AssertEqual(upstream.Planes, pins.Planes, "planes kept after the stretch", width);
             Assert.That(pins.IsDebayered, Is.EqualTo(upstream.IsDebayered), "the stretched image is still debayered");
