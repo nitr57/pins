@@ -17,6 +17,7 @@ using NINA.Core.Enum;
 using NINA.Image.ImageAnalysis;
 using OpenCvSharp;
 using System;
+using System.Runtime.ExceptionServices;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Media.Imaging;
@@ -80,8 +81,11 @@ namespace NINA.Performance.StarDetection {
                         return buffers;
                     },
                     buffers => buffers.Dispose());
-            } catch {
+            } catch (AggregateException e) {
                 result.Dispose();
+
+                // Upstream converts on one thread, so its exceptions arrive unwrapped
+                ExceptionDispatchInfo.Throw(e.InnerExceptions[0]);
                 throw;
             }
 

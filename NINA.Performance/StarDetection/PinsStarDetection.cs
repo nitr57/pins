@@ -41,7 +41,15 @@ namespace NINA.Performance.StarDetection {
         public new string ContentId => typeof(UpstreamStarDetection).FullName;
 
         public new async Task<StarDetectionResult> Detect(IRenderedImage image, PixelFormat pf, StarDetectionParams p, IProgress<ApplicationStatus> progress, CancellationToken token) {
-            if (!ImagePipeline.Optimized || !FastStarDetection.Supports(image, pf)) {
+            bool supported;
+            try {
+                supported = ImagePipeline.Optimized && FastStarDetection.Supports(image, pf);
+            } catch (Exception) {
+                // An unusable image, such as a disposed one, fails in the upstream code with its own exception and progress reports
+                supported = false;
+            }
+
+            if (!supported) {
                 return await base.Detect(image, pf, p, progress, token);
             }
 

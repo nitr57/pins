@@ -99,9 +99,15 @@ namespace NINA.Performance.StarDetection {
             int largeRectXPos = Math.Max(rect.X - rect.Width, 0);
             int largeRectYPos = Math.Max(rect.Y - rect.Height, 0);
             int largeRectWidth = rect.Width * 3;
-            if (largeRectXPos + largeRectWidth > state.Width) { largeRectWidth = state.Width - largeRectXPos; }
+            if (largeRectXPos + largeRectWidth > state.Width) {
+                largeRectWidth = state.Width - largeRectXPos;
+            }
+
             int largeRectHeight = rect.Height * 3;
-            if (largeRectYPos + largeRectHeight > state.Height) { largeRectHeight = state.Height - largeRectYPos; }
+            if (largeRectYPos + largeRectHeight > state.Height) {
+                largeRectHeight = state.Height - largeRectYPos;
+            }
+
             var largeRect = new Rectangle(largeRectXPos, largeRectYPos, largeRectWidth, largeRectHeight);
 
             //Star is circle
