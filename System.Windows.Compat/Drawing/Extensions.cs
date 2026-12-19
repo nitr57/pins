@@ -86,8 +86,8 @@ namespace System.Drawing
         {
             _createdFormat = format;
             _mat = new Mat(height, width, ToMatType(format));
-            // Initialize to zero
-            _mat.SetTo(OpenCvSharp.Scalar.All(0));
+            // Initialize to zero, a large image on several threads
+            System.Windows.Media.Imaging.PixelMemory.Clear(_mat);
         }
 
         /// <summary>

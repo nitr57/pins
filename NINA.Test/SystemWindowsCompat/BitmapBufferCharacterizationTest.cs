@@ -157,6 +157,7 @@ namespace NINA.Test.SystemWindowsCompat {
             var pixels = CompatTestPixels.RandomBytes(sourceStride * height, seed: width + height);
             using var source = BitmapSource.Create(width, height, 96, 96, sourceFormat, null, pixels, sourceStride);
             byte[] expected = LegacyBitmapFromSource(source, target);
+            CompatTestPixels.PoisonHeap(height, width, DrawingBitmapFormats.MatTypeOf(target));
 
             using var bitmap = ImageUtility.BitmapFromSource(source, target);
 
