@@ -82,28 +82,27 @@ namespace NINA.Test.Image {
         }
 
         [Test]
-        public async Task CreateImageArrayExposureDataFromBitmapSource_Bgr565_IsReadAsGray16() {
-            // A CV_16UC1 Mat reports Gray16, so the Bgr565 words pass through unchanged. The 16-bit path sizes its
-            // array in bytes (as upstream), so the array ends in as many zeros as there are pixels.
+        public async Task CreateImageArrayExposureDataFromBitmapSource_Bgr565_IsNotSupported() {
+            // As upstream. The Mat type alone reported it as Gray16, and the Bgr565 words passed through as gray values.
             BitmapSource source = BitmapSource.Create(2, 1, 96, 96, PixelFormats.Bgr565, null, new ushort[] { 0x1234, 0xF800 }, 4);
-            ImageDataFactoryTestUtility factories = new ImageDataFactoryTestUtility();
-
-            IExposureData exposure = await factories.ExposureDataFactory.CreateImageArrayExposureDataFromBitmapSource(source);
-            IImageData image = await exposure.ToImageData();
-
-            image.Data.FlatArray.Should().Equal((ushort)0x1234, (ushort)0xF800, (ushort)0, (ushort)0);
-            image.Properties.BitDepth.Should().Be(16);
-        }
-
-        [Test]
-        public async Task CreateImageArrayExposureDataFromBitmapSource_Pbgra32RenderTargetBitmap_IsNotSupported() {
-            // The simulator camera's sky survey mosaic: a CV_8UC4 Mat reports Bgra32, which is not supported.
-            BitmapSource source = new RenderTargetBitmap(2, 1, 96, 96, PixelFormats.Pbgra32);
             ImageDataFactoryTestUtility factories = new ImageDataFactoryTestUtility();
 
             Func<Task> create = () => factories.ExposureDataFactory.CreateImageArrayExposureDataFromBitmapSource(source);
 
             await create.Should().ThrowAsync<FormatException>();
+        }
+
+        [Test]
+        public async Task CreateImageArrayExposureDataFromBitmapSource_Pbgra32RenderTargetBitmap_ConvertsToGray8() {
+            // The simulator camera's sky survey mosaic. The Mat type alone reported it as Bgra32, which is not supported.
+            BitmapSource source = new RenderTargetBitmap(2, 1, 96, 96, PixelFormats.Pbgra32);
+            ImageDataFactoryTestUtility factories = new ImageDataFactoryTestUtility();
+
+            IExposureData exposure = await factories.ExposureDataFactory.CreateImageArrayExposureDataFromBitmapSource(source);
+            IImageData image = await exposure.ToImageData();
+
+            image.Data.FlatArray.Should().Equal((ushort)0, (ushort)0);
+            image.Properties.BitDepth.Should().Be(32);
         }
 
         [Test]

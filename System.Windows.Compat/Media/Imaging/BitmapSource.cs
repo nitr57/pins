@@ -110,7 +110,35 @@ namespace System.Windows.Media.Imaging {
         public override double Width => _mat.Width;
         public override double Height => _mat.Height;
 
+        /// <summary>
+        /// The format this bitmap was created with, or took over from the bitmap it copies; null when it was made
+        /// from a Mat or decoded. Several formats share a Mat layout (Bgra32, Bgr32 and Pbgra32; Gray8 and Indexed8;
+        /// Gray16 and Bgr565), so the Mat alone cannot tell them apart.
+        /// </summary>
+        internal System.Windows.Media.PixelFormat CreatedFormat { get; set; }
+
+        /// <summary>
+        /// The created format while the Mat still has its layout, otherwise <see cref="LayoutFormat"/>. Only the name
+        /// can differ from LayoutFormat, never the layout: the pixel bytes are the same either way.
+        /// </summary>
         public System.Windows.Media.PixelFormat Format {
+            get {
+                if (CreatedFormat != null && !_mat.Empty() && _mat.Type() == (MatType)CreatedFormat) {
+                    return CreatedFormat;
+                }
+
+                return LayoutFormat;
+            }
+            set {
+                // Optionally handle setting format (convert the Mat to the desired format)
+                // This is rarely used in practice but may be needed for compatibility
+            }
+        }
+
+        /// <summary>
+        /// The format the Mat layout implies: of the formats that share a layout, the first one.
+        /// </summary>
+        internal System.Windows.Media.PixelFormat LayoutFormat {
             get {
                 // Map OpenCV MatType to WPF PixelFormat
                 if (_mat.Empty()) return System.Windows.Media.PixelFormats.Bgr24;
@@ -128,10 +156,6 @@ namespace System.Windows.Media.Imaging {
                     return System.Windows.Media.PixelFormats.Rgb48;
                 else
                     return System.Windows.Media.PixelFormats.Bgr24;
-            }
-            set {
-                // Optionally handle setting format (convert the Mat to the desired format)
-                // This is rarely used in practice but may be needed for compatibility
             }
         }
 
@@ -175,7 +199,7 @@ namespace System.Windows.Media.Imaging {
         /// An unfrozen deep copy, as in WPF.
         /// </summary>
         public BitmapSource Clone() {
-            return new BitmapSource(_mat.Clone(), foreignMat: false) { DpiX = DpiX, DpiY = DpiY };
+            return new BitmapSource(_mat.Clone(), foreignMat: false) { DpiX = DpiX, DpiY = DpiY, CreatedFormat = CreatedFormat };
         }
 
         public override void Freeze() {
@@ -350,7 +374,7 @@ namespace System.Windows.Media.Imaging {
                 }
             }
 
-            return new BitmapSource(mat, foreignMat: false);
+            return new BitmapSource(mat, foreignMat: false) { CreatedFormat = pixelFormat };
         }
 
         public static BitmapSource Create(int pixelWidth, int pixelHeight, double dpiX, double dpiY,
@@ -369,7 +393,7 @@ namespace System.Windows.Media.Imaging {
                 throw;
             }
 
-            return new BitmapSource(mat, foreignMat: false);
+            return new BitmapSource(mat, foreignMat: false) { CreatedFormat = pixelFormat };
         }
 
         /// <summary>
@@ -463,6 +487,7 @@ namespace System.Windows.Media.Imaging {
             MatType matType = pixelFormat;
             _mat.Dispose(); // the empty Mat base() created
             _mat = new Mat(pixelHeight, pixelWidth, matType);
+            CreatedFormat = pixelFormat;
             AddMemoryPressure();
         }
 
@@ -489,6 +514,7 @@ namespace System.Windows.Media.Imaging {
         public WriteableBitmap(BitmapSource source) : base() {
             // Implicit operator already clones — take ownership directly
             if (source != null) {
+                CreatedFormat = source.CreatedFormat;
                 Mat sourceMat = (Mat)source;
                 if (sourceMat != null && !sourceMat.Empty()) {
                     _mat.Dispose(); // the empty Mat base() created
@@ -630,6 +656,7 @@ namespace System.Windows.Media.Imaging {
             } else {
                 _mat.SetTo(OpenCvSharp.Scalar.All(0)); // Black
             }
+            CreatedFormat = pixelFormat;
             AddMemoryPressure();
         }
 

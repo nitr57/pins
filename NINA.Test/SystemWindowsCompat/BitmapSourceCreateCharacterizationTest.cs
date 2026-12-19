@@ -244,25 +244,27 @@ namespace NINA.Test.SystemWindowsCompat {
         }
 
         /// <summary>
-        /// The reported format comes from the Mat type, so formats that share a layout report the first one. This
-        /// is why <c>ImageArrayExposureData.FromBitmapSource</c> rejects a Bgr32 or Pbgra32 source as Bgra32.
+        /// The reported format is the one the bitmap was created with, also where formats share a Mat layout
+        /// (Bgra32, Bgr32 and Pbgra32; Gray8 and Indexed8; Gray16 and Bgr565). The Mat type alone used to report the
+        /// first of them, so <c>ImageArrayExposureData.FromBitmapSource</c> rejected a Bgr32 or Pbgra32 source as
+        /// Bgra32.
         /// </summary>
-        [TestCase("Bgra32", "Bgra32")]
-        [TestCase("Bgr32", "Bgra32")]
-        [TestCase("Pbgra32", "Bgra32")]
-        [TestCase("Gray8", "Gray8")]
-        [TestCase("Indexed8", "Gray8")]
-        [TestCase("Gray16", "Gray16")]
-        [TestCase("Bgr565", "Gray16")]
-        [TestCase("Bgr24", "Bgr24")]
-        [TestCase("Rgb48", "Rgb48")]
-        public void Format_IsDerivedFromTheMatType(string createdAs, string reported) {
+        [TestCase("Bgra32")]
+        [TestCase("Bgr32")]
+        [TestCase("Pbgra32")]
+        [TestCase("Gray8")]
+        [TestCase("Indexed8")]
+        [TestCase("Gray16")]
+        [TestCase("Bgr565")]
+        [TestCase("Bgr24")]
+        [TestCase("Rgb48")]
+        public void Format_IsTheFormatTheBitmapWasCreatedWith(string createdAs) {
             MediaPixelFormat format = BitmapBufferCharacterizationTest.MediaFormat(createdAs);
             int stride = 2 * format.BitsPerPixel / 8;
 
             using var source = BitmapSource.Create(2, 2, 96, 96, format, null, new byte[stride * 2], stride);
 
-            Assert.That(source.Format.ToString(), Is.EqualTo(reported));
+            Assert.That(source.Format.ToString(), Is.EqualTo(createdAs));
         }
 
         private static IEnumerable<TestCaseData> NewBitmapCases() {

@@ -163,7 +163,9 @@ namespace NINA.Test.SystemWindowsCompat {
                 ("WriteableBitmap", source => new WriteableBitmap(source)),
                 ("CroppedBitmap", source => new CroppedBitmap(source, new Int32Rect(0, 0, 1, 1))),
                 ("TransformedBitmap", source => new TransformedBitmap(source, new ScaleTransform(2, 2))),
-                ("BitmapFrame", source => BitmapFrame.Create(source))
+                ("TransformedBitmap through EndInit", TransformThroughEndInit),
+                ("BitmapFrame", source => BitmapFrame.Create(source)),
+                ("BitmapFrame with metadata", source => BitmapFrame.Create(source, null, null, null))
             };
 
             foreach (var format in AllFormats) {
@@ -183,18 +185,49 @@ namespace NINA.Test.SystemWindowsCompat {
             Assert.That(result.Format.ToString(), Is.EqualTo(source.Format.ToString()));
         }
 
-        [TestCase("Gray8", "Gray8")]
-        [TestCase("Gray16", "Gray16")]
-        [TestCase("Bgr24", "Bgr24")]
-        [TestCase("Bgra32", "Bgra32")]
-        [TestCase("Bgr32", "Bgra32")]
-        [TestCase("Pbgra32", "Bgra32")]
-        public void FormatConverted_ReportsTheLayoutOfTheDestination(string destinationName, string reported) {
+        private static BitmapSource TransformThroughEndInit(BitmapSource source) {
+            var transformed = new TransformedBitmap();
+            transformed.BeginInit();
+            transformed.Source = source;
+            transformed.Transform = new ScaleTransform(2, 2);
+            transformed.EndInit();
+
+            return transformed;
+        }
+
+        [Test]
+        public void Format_OfAnEmptyBitmap_IsBgr24WhateverItWasCreatedWith() {
+            using var source = BitmapSource.Create(0, 0, 96, 96, PixelFormats.Pbgra32, null, new byte[0], 0);
+
+            Assert.That(source.Format == PixelFormats.Bgr24, Is.True);
+        }
+
+        [Test]
+        public void FormatConverted_ThroughEndInit_ReportsTheDestinationFormat() {
+            // As ImageUtility.Convert16BppTo8BppSource and BaseImageData build their conversions
+            using var source = CreateRandom("Bgra32", 2, 2);
+            using var converted = new FormatConvertedBitmap();
+
+            converted.BeginInit();
+            converted.Source = source;
+            converted.DestinationFormat = PixelFormats.Pbgra32;
+            converted.EndInit();
+
+            Assert.That(converted.Format == PixelFormats.Pbgra32, Is.True);
+        }
+
+        [TestCase("Gray8")]
+        [TestCase("Gray16")]
+        [TestCase("Bgr24")]
+        [TestCase("Bgra32")]
+        [TestCase("Bgr32")]
+        [TestCase("Pbgra32")]
+        public void FormatConverted_ReportsTheDestinationFormat(string destinationName) {
             using var source = CreateRandom("Bgra32", 2, 2);
 
             using var converted = new FormatConvertedBitmap(source, BitmapBufferCharacterizationTest.MediaFormat(destinationName), null, 0);
 
-            Assert.That(converted.Format.ToString(), Is.EqualTo(reported));
+            Assert.That(converted.Format.ToString(), Is.EqualTo(destinationName));
         }
 
         /// <summary>
@@ -277,6 +310,7 @@ namespace NINA.Test.SystemWindowsCompat {
             using (source)
             using (var straight = new FormatConvertedBitmap(source, PixelFormats.Bgra32, null, 0))
             using (var opaque = new FormatConvertedBitmap(source, PixelFormats.Bgr24, null, 0)) {
+                Assert.That(source.Format == PixelFormats.Pbgra32, Is.True);
                 Assert.That(ReadBytes(source), Is.EqualTo(new byte[] { 50, 100, 200, 128, 25, 50, 100, 128 }));
                 Assert.That(ReadBytes(straight), Is.EqualTo(new byte[] { 50, 100, 200, 128, 25, 50, 100, 128 }));
                 Assert.That(ReadBytes(opaque), Is.EqualTo(new byte[] { 50, 100, 200, 25, 50, 100 }));
