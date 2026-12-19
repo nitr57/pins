@@ -19,6 +19,7 @@ using NINA.Core.Model;
 using NINA.Image.ImageAnalysis;
 using NINA.Image.ImageData;
 using NINA.Image.Interfaces;
+using NINA.Performance;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 
@@ -42,14 +43,21 @@ namespace NINA.Test.Image.Pipeline {
         private const int SmallWidth = 1280;
         private const int SmallHeight = 960;
 
+        // Neither the row length nor the pixel count is a multiple of a SIMD width, so vectorised code has tails
+        private const int OddWidth = 1922;
+        private const int OddHeight = 1202;
+
         private static readonly Lazy<ushort[]> MonoFrame = new(() => SyntheticFrames.Mono(Width, Height, 16, seed: 101));
         private static readonly Lazy<ushort[]> SmallMonoFrame = new(() => SyntheticFrames.Mono(SmallWidth, SmallHeight, 16, seed: 102));
         private static readonly Lazy<ushort[]> ColourFrame = new(() => SyntheticFrames.Bayer(Width, Height, SensorType.RGGB, 16, seed: 103));
+        private static readonly Lazy<ushort[]> OddMonoFrame = new(() => SyntheticFrames.Mono(OddWidth, OddHeight, 16, seed: 104));
+        private static readonly Lazy<ushort[]> OddColourFrame = new(() => SyntheticFrames.Bayer(OddWidth, OddHeight, SensorType.RGGB, 16, seed: 105));
 
         public sealed record Scenario(
             string Name,
             bool Colour = false,
             bool Small = false,
+            bool OddSize = false,
             StarSensitivityEnum Sensitivity = StarSensitivityEnum.Normal,
             NoiseReductionEnum NoiseReduction = NoiseReductionEnum.None,
             double ArcsecPerPixel = 1.2,
@@ -87,6 +95,11 @@ namespace NINA.Test.Image.Pipeline {
             yield return Case(new Scenario("debayered without saved planes", Colour: true, SaveColorChannels: false, SaveLumChannel: false));
             yield return Case(new Scenario("debayered with colour planes only", Colour: true, SaveLumChannel: false));
             yield return Case(new Scenario("debayered High at 1.0 arcsec per px", Colour: true, Sensitivity: StarSensitivityEnum.High, ArcsecPerPixel: 1.0));
+
+            foreach (var (sensitivity, noiseReduction) in new[] { (StarSensitivityEnum.Normal, NoiseReductionEnum.None), (StarSensitivityEnum.Highest, NoiseReductionEnum.Normal) }) {
+                yield return Case(new Scenario($"mono {OddWidth} x {OddHeight} {sensitivity} {noiseReduction}", OddSize: true, Sensitivity: sensitivity, NoiseReduction: noiseReduction));
+                yield return Case(new Scenario($"debayered {OddWidth} x {OddHeight} {sensitivity} {noiseReduction}", Colour: true, OddSize: true, Sensitivity: sensitivity, NoiseReduction: noiseReduction));
+            }
 
             yield return Case(new Scenario("ROI inner 0.5", Profile: new PipelineProfile { InnerCropRatio = 0.5 }));
             yield return Case(new Scenario("ROI donut 0.3 to 0.8", Profile: new PipelineProfile { InnerCropRatio = 0.3, OuterCropRatio = 0.8 }));
@@ -143,7 +156,7 @@ namespace NINA.Test.Image.Pipeline {
 
         /// <summary>
         /// Autofocus calls the detection directly: the first exposure picks the brightest stars, later ones follow
-        /// those positions.
+        /// those positions. The detection is the one the application registers for injection.
         /// </summary>
         [TestCase(false)]
         [TestCase(true)]
@@ -151,7 +164,7 @@ namespace NINA.Test.Image.Pipeline {
             var scenario = new Scenario("autofocus", Colour: colour);
 
             var (upstream, pins) = await Equivalence.RunBothAsync(async () => {
-                var environment = new PipelineTestEnvironment();
+                var environment = new PipelineTestEnvironment(starDetection: PerformanceModule.CreateStarDetection());
                 var rendered = Render(environment, scenario);
                 var first = await environment.StarDetection.Detect(rendered, rendered.Image.Format, AutofocusParams(matchStarPositions: null), null, CancellationToken.None);
 
@@ -165,6 +178,19 @@ namespace NINA.Test.Image.Pipeline {
             StarDetectionComparison.AssertEquivalent(upstream.Following, pins.Following, "following autofocus exposure");
             Assert.That(upstream.First.BrightestStarPositions, Has.Count.EqualTo(8), "the reference picks the brightest stars");
             Assert.That(upstream.Following.Stars, Has.Count.EqualTo(8), "the reference follows the picked stars");
+        }
+
+        /// <summary>
+        /// Profiles store the selected star detection by its ContentId, and the options list it by name.
+        /// </summary>
+        [Test]
+        public void RegisteredStarDetection_KeepsTheUpstreamIdentity() {
+            IStarDetection registered = PerformanceModule.CreateStarDetection();
+            IStarDetection reference = new StarDetection();
+
+            Assert.That(registered.ContentId, Is.EqualTo(reference.ContentId));
+            Assert.That(registered.ContentId, Is.EqualTo(typeof(StarDetection).FullName));
+            Assert.That(registered.Name, Is.EqualTo(reference.Name));
         }
 
         /// <summary>
@@ -231,12 +257,17 @@ namespace NINA.Test.Image.Pipeline {
 
         private static IRenderedImage Render(PipelineTestEnvironment environment, Scenario scenario) {
             if (scenario.Colour) {
-                var imageData = environment.CreateImageData(ColourFrame.Value, Width, Height, 16, isBayered: true, TestMetaData.Create(scenario.ArcsecPerPixel, SensorType.RGGB));
+                var (mosaic, mosaicWidth, mosaicHeight) = scenario.OddSize ? (OddColourFrame.Value, OddWidth, OddHeight) : (ColourFrame.Value, Width, Height);
+                var imageData = environment.CreateImageData(mosaic, mosaicWidth, mosaicHeight, 16, isBayered: true, TestMetaData.Create(scenario.ArcsecPerPixel, SensorType.RGGB));
 
                 return imageData.RenderImage().Debayer(scenario.SaveColorChannels, scenario.SaveLumChannel, SensorType.RGGB);
             }
 
-            var (pixels, width, height) = scenario.Small ? (SmallMonoFrame.Value, SmallWidth, SmallHeight) : (MonoFrame.Value, Width, Height);
+            var (pixels, width, height) = scenario switch {
+                { Small: true } => (SmallMonoFrame.Value, SmallWidth, SmallHeight),
+                { OddSize: true } => (OddMonoFrame.Value, OddWidth, OddHeight),
+                _ => (MonoFrame.Value, Width, Height)
+            };
 
             return environment.CreateImageData(pixels, width, height, 16, isBayered: false, TestMetaData.Create(scenario.ArcsecPerPixel)).RenderImage();
         }
