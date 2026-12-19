@@ -197,7 +197,8 @@ namespace NINA.Test.Image.Pipeline {
 
         /// <summary>
         /// Unlinked stretching measures each saved colour plane; without saved planes upstream falls back to a
-        /// linked stretch.
+        /// linked stretch. With only the luminance plane saved, upstream measures empty colour planes and the
+        /// unlinked result is a white image; the pins pipeline has to match that too.
         /// </summary>
         [TestCaseSource(nameof(ColourStretchCases))]
         public async Task Stretch_Debayered_IsIdentical(SensorType pattern, int bitDepth, bool saveColorChannels, bool saveLumChannel, bool unlinked, double factor, double blackClipping) {
@@ -205,7 +206,7 @@ namespace NINA.Test.Image.Pipeline {
             const int height = 241;
             var mosaic = SyntheticFrames.Bayer(width, height, pattern, bitDepth, seed: 41);
 
-            var (upstream, pins) = await Equivalence.RunBothCapturingAsync(async () => {
+            var (upstream, pins) = await Equivalence.RunBothAsync(async () => {
                 var rendered = new PipelineTestEnvironment().CreateImageData(mosaic, width, height, bitDepth, isBayered: true).RenderImage();
                 var debayered = rendered.Debayer(saveColorChannels, saveLumChannel, pattern);
                 var stretched = await debayered.Stretch(factor, blackClipping, unlinked);
@@ -216,11 +217,9 @@ namespace NINA.Test.Image.Pipeline {
                     IsDebayered: stretched is IDebayeredImage);
             });
 
-            Assert.That(upstream.Error, Is.Null, $"the reference stretch failed: {upstream.Error}");
-            Assert.That(pins.Error, Is.Null, $"the pins stretch failed: {pins.Error}");
-            BitmapSnapshot.AssertEqual(upstream.Value.Stretched, pins.Value.Stretched, "stretched colour image");
-            DebayeredPlanesSnapshot.AssertEqual(upstream.Value.Planes, pins.Value.Planes, "planes kept after the stretch", width);
-            Assert.That(pins.Value.IsDebayered, Is.EqualTo(upstream.Value.IsDebayered), "the stretched image is still debayered");
+            BitmapSnapshot.AssertEqual(upstream.Stretched, pins.Stretched, "stretched colour image");
+            DebayeredPlanesSnapshot.AssertEqual(upstream.Planes, pins.Planes, "planes kept after the stretch", width);
+            Assert.That(pins.IsDebayered, Is.EqualTo(upstream.IsDebayered), "the stretched image is still debayered");
         }
 
         /// <summary>

@@ -63,6 +63,16 @@ The general pattern in this project is:
 
 `INDI/FakeIndiServer.cs` is a loopback stand-in for `indiserver`: it records what the client sends and sends raw INDI XML, so INDI device adapters can be tested on the wire. `INDI/INDITelescopePulseGuideTest.cs` shows the setup and teardown; see the `NINA.INDI` architecture notes for why the test client must never be swapped back to null. A test client never writes driver start/stop commands to the machine's FIFO; `INDIClientDriverSharingTest.cs` receives them through `FifoCommandsForTests` and answers like indiserver.
 
+### Image Pipeline Equivalence
+
+`Image/Pipeline/` runs every image pipeline entry point (exposure data, statistics, render, debayer, stretch, star detection, FITS/XISF/TIFF save and load) once under `ImagePipeline.Use(false)` (the upstream code) and once under `ImagePipeline.Use(true)` (the pins pipeline) and requires identical results: pixel bytes, every statistic, every detected star and the saved file bytes with only the write timestamps masked.
+
+- A scenario builds its `PipelineTestEnvironment`, image data and rendered images inside the scope and returns a plain snapshot. Instances cache results and keep the pipeline they were created with, so sharing one between the two runs compares a cache with itself.
+- Inputs come from `SyntheticFrames`, a seeded star field and Bayer mosaic generator. Star detection frames are wider than 1552 px, because only then does the detection resize, reduce noise and read the image scale.
+- Star detection is compared through `StarDetectionTolerance.Current`, which is exact. Relax a named tolerance there only for an intended algorithm change, with the justification next to it.
+- `EquivalenceHarnessTest` changes the input on the pins side and checks that every snapshot reports it; the other tests pass trivially while both settings run the same code.
+- The 24 MP cases carry `[Category("Slow")]`; skip them with `--filter "FullyQualifiedName~NINA.Test.Image.Pipeline&TestCategory!=Slow"`.
+
 ## Test Performance
 
 Review cases above 100 ms using test-result timings, including setup and teardown. Retain actual timing, persistence, native concurrency and compiled-view coverage where those paths are the behavior under test. Prefer completion signals over fixed sleeps and small controlled inputs for orchestration tests.
