@@ -36,7 +36,7 @@ namespace NINA.Benchmark.StarFields {
         private const int PsfOversampling = 5;
         private const int PsfRays = 20000;
 
-        private static readonly ConcurrentDictionary<int, Lazy<Pupil>> Pupils = new();
+        private static readonly ConcurrentDictionary<(int Rays, double Diameter), Lazy<Pupil>> Pupils = new();
         private static readonly ConcurrentDictionary<int, Lazy<(double[] Re, double[] Im)>> PixelKernels = new();
         private static readonly ConcurrentDictionary<int, Lazy<(double[] Re, double[] Im)>> FineKernels = new();
 
@@ -367,7 +367,7 @@ namespace NINA.Benchmark.StarFields {
 
         // Ray positions of one star in pixels; rays lost to obstruction or vignetting are dropped
         private static (double[] Xs, double[] Ys, int Count, int Total) TraceRays(Newtonian scope, SensorSpec sensor, double[] q, int rays) {
-            var pupil = Pupils.GetOrAdd(rays, n => new Lazy<Pupil>(() => Pupil.Sunflower(scope.Sc.D / 2 * 0.9999, n))).Value;
+            var pupil = Pupils.GetOrAdd((rays, scope.Sc.D), key => new Lazy<Pupil>(() => Pupil.Sunflower(key.Diameter / 2 * 0.9999, key.Rays))).Value;
             var trace = scope.TraceStar(scope.DirectionFor(q), pupil);
             var pix = sensor.Pix * 1e-3;
             var xs = new double[trace.N];

@@ -22,6 +22,7 @@ namespace NINA.Benchmark.StarFields {
         public const string ValidateArgument = "--validate-starfields";
 
         private const int DefaultThreads = 6;
+        private const int MaxThreads = 256;
 
         private const string Usage = """
             Usage:
@@ -32,7 +33,7 @@ namespace NINA.Benchmark.StarFields {
 
         /// <summary>Generates the frames; arguments follow the command name. Returns the process exit code.</summary>
         public static int Generate(string[] args) {
-            if (args.Length == 0 || args[0].StartsWith("--", StringComparison.Ordinal) || args.Length % 2 == 0) {
+            if (args.Length == 0 || args[0].Length == 0 || args[0].StartsWith('-') || args.Length % 2 == 0) {
                 return Fail("The output directory is required, and every option needs a value.");
             }
 
@@ -44,9 +45,13 @@ namespace NINA.Benchmark.StarFields {
             for (var i = 1; i < args.Length; i += 2) {
                 var values = args[i + 1].Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
 
+                if (values.Length == 0) {
+                    return Fail($"Option '{args[i]}' needs a value.");
+                }
+
                 switch (args[i]) {
                     case "--sizes":
-                        if (!values.All(v => int.TryParse(v, NumberStyles.None, CultureInfo.InvariantCulture, out var mp) && sizes.Contains(mp))) {
+                        if (!values.All(v => int.TryParse(v, NumberStyles.None, CultureInfo.InvariantCulture, out var mp) && StarFieldGenerator.Sensors.Any(s => s.Mp == mp))) {
                             return Fail($"Sizes are {string.Join(",", StarFieldGenerator.Sensors.Select(s => s.Mp))}.");
                         }
 
@@ -70,8 +75,8 @@ namespace NINA.Benchmark.StarFields {
                         break;
 
                     case "--threads":
-                        if (!int.TryParse(args[i + 1], NumberStyles.None, CultureInfo.InvariantCulture, out threads) || threads < 1) {
-                            return Fail("Threads must be a positive integer.");
+                        if (!int.TryParse(args[i + 1], NumberStyles.None, CultureInfo.InvariantCulture, out threads) || threads < 1 || threads > MaxThreads) {
+                            return Fail($"Threads must be an integer from 1 to {MaxThreads}.");
                         }
 
                         break;
@@ -81,7 +86,15 @@ namespace NINA.Benchmark.StarFields {
                 }
             }
 
-            StarFieldGenerator.Generate(Path.GetFullPath(args[0]), sizes, variants, types, threads);
+            var output = Path.GetFullPath(args[0]);
+
+            try {
+                StarFieldGenerator.Generate(output, sizes, variants, types, threads);
+            } catch (Exception e) when (e is IOException or UnauthorizedAccessException) {
+                Console.Error.WriteLine($"Cannot write to '{output}': {e.Message}");
+
+                return 1;
+            }
 
             return 0;
         }

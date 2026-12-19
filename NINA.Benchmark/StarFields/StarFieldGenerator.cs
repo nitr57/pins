@@ -282,9 +282,11 @@ namespace NINA.Benchmark.StarFields {
 
                     // Coma-free point offset C (mm)
                     var want = ComaShift * h * rho;
-                    Newtonian Tilt(double k) => new(
-                        sc with { CcResidComa = rho },
-                        new MisalignmentState { PTiltX = k * ComaDirection[0], PTiltY = k * ComaDirection[1] });
+                    Newtonian Tilt(double k) {
+                        return new(
+                            sc with { CcResidComa = rho },
+                            new MisalignmentState { PTiltX = k * ComaDirection[0], PTiltY = k * ComaDirection[1] });
+                    }
 
                     // C is linear in the tilt
                     var c0 = Tilt(1e-3).ComaFreePoint();
@@ -311,10 +313,12 @@ namespace NINA.Benchmark.StarFields {
                     var want = TiltBlurPx * pixMM * fRatio;
 
                     // Gradient perpendicular to the TR-BL diagonal, so TR and BL get the same focus
-                    Newtonian Make(double th, double su, double sv) => new(sc, new MisalignmentState {
-                        CamOwnU = su * th * sensor.H * pixMM / diagonal,
-                        CamOwnV = sv * th * sensor.W * pixMM / diagonal,
-                    });
+                    Newtonian Make(double th, double su, double sv) {
+                        return new(sc, new MisalignmentState {
+                            CamOwnU = su * th * sensor.H * pixMM / diagonal,
+                            CamOwnV = sv * th * sensor.W * pixMM / diagonal,
+                        });
+                    }
 
                     // Pick the sign combination that tilts the focal plane along the TL-BR diagonal
                     (double Su, double Sv, double D)? best = null;

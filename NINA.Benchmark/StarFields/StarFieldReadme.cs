@@ -29,7 +29,7 @@ namespace NINA.Benchmark.StarFields {
             var text = new StringBuilder(reader.ReadToEnd().TrimEnd()).Append("\n\n## Generated files\n\n");
 
             // The JavaScript generator sorted with localeCompare; for these ASCII names that is the ordinal order
-            var sidecars = Directory.EnumerateFiles(directory, "*.json")
+            var sidecars = Directory.EnumerateFiles(directory, "*mp_*_*_*.json")
                 .Select(Path.GetFileName)
                 .OfType<string>()
                 .OrderBy(LeadingNumber)

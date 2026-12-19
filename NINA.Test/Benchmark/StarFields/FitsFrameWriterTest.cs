@@ -105,6 +105,35 @@ namespace NINA.Test.Benchmark.StarFields {
         }
 
         [Test]
+        public void Write_AppliesDefectsAcrossBandsIndependentlyOfTheThreadCount() {
+            // 4 bands of 64 rows
+            var sensor = new SensorSpec(1, "BANDS", 1024, 256, 3.76, Synthetic: true);
+            var defects = SensorDefects.Create(sensor, 0, skyAdu: 600);
+
+            var bytes = WriteTwice(sensor, new float[sensor.W * sensor.H], defects);
+
+            defects.Overrides.Should().NotBeEmpty();
+            defects.Overrides.Should().Contain(o => o.Index >= 64 * sensor.W, "an override lies beyond the first band");
+
+            foreach (var (index, value) in defects.Overrides) {
+                Decode(bytes, index).Should().Be(value);
+            }
+        }
+
+        [Test]
+        public void Write_KeepsTheRandomSequenceAcrossBandsAndThePoissonBranch() {
+            // Rows 60 to 69 expect 10 e- and take the Poisson branch; they straddle the first band boundary
+            var sensor = new SensorSpec(1, "BANDS", 1024, 256, 3.76, Synthetic: true);
+            var image = new float[sensor.W * sensor.H];
+            Array.Fill(image, -440f, 60 * sensor.W, 10 * sensor.W);
+
+            var bytes = WriteTwice(sensor, image, defects: null);
+
+            var poissonRows = Enumerable.Range(60 * sensor.W, 10 * sensor.W).Select(i => (double)Decode(bytes, i));
+            poissonRows.Average().Should().BeApproximately(300 + 10 / 0.75, 1, "10 e- over the 300 ADU offset");
+        }
+
+                [Test]
         public async Task Write_ReadsBackThroughNinaFits() {
             FitsFrameWriter.Write(path, Sensor, mono: true, new float[W * H], seed: 5, MinimalHeader(), defects: null, Threads(1));
             var factory = new ImageDataFactoryTestUtility().ImageDataFactory;
@@ -126,6 +155,28 @@ namespace NINA.Test.Benchmark.StarFields {
                 FitsFrameWriter.Card("BZERO", 32768),
                 FitsFrameWriter.Card("BSCALE", 1),
             ]);
+        }
+
+        // Writes the frame with 1 and with 4 threads, checks that the files are identical and returns the bytes
+        private byte[] WriteTwice(SensorSpec sensor, float[] image, SensorDefects? defects) {
+            var header = FitsFrameWriter.Header([FitsFrameWriter.Card("SIMPLE", true)]);
+            var other = path + ".parallel";
+
+            try {
+                FitsFrameWriter.Write(path, sensor, mono: true, image, seed: 3, header, defects, Threads(1));
+                FitsFrameWriter.Write(other, sensor, mono: true, image, seed: 3, header, defects, Threads(4));
+
+                var bytes = File.ReadAllBytes(path);
+                File.ReadAllBytes(other).Should().Equal(bytes);
+
+                return bytes;
+            } finally {
+                File.Delete(other);
+            }
+        }
+
+        private static int Decode(byte[] bytes, long index) {
+            return ((bytes[2880 + 2 * index] << 8) | bytes[2880 + 2 * index + 1]) ^ 0x8000;
         }
 
         private static ushort[] Decode(byte[] bytes) {

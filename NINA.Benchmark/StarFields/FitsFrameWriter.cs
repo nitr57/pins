@@ -24,7 +24,7 @@ namespace NINA.Benchmark.StarFields {
         private const int BlockSize = 2880;
         private const int BandRows = 64;
 
-        // Box-Muller half a pixel draws: the cosine of a new (u, v) pair, its sine, or a finished value (Poisson branch)
+        // What a pixel takes from Box-Muller: the cosine of a new (u, v) pair, the sine of the previous pair, or nothing because its value is final (Poisson branch)
         private const byte Cosine = 0;
         private const byte Sine = 1;
         private const byte Finished = 2;

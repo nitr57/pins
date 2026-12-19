@@ -34,9 +34,19 @@ namespace NINA.Benchmark.StarFields {
         /// <summary>Validates every .fits file of the directory in ordinal name order; returns the number of failed checks.</summary>
         public static int ValidateDirectory(string directory) {
             var validator = new StarFieldValidator();
+            var paths = Directory.EnumerateFiles(directory, "*.fits").Order(StringComparer.Ordinal).ToArray();
 
-            foreach (var path in Directory.EnumerateFiles(directory, "*.fits").Order(StringComparer.Ordinal)) {
-                validator.Validate(path);
+            if (paths.Length == 0) {
+                validator.Check(false, $"no .fits files in {directory}");
+            }
+
+            foreach (var path in paths) {
+                try {
+                    validator.Validate(path);
+                } catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException or KeyNotFoundException or InvalidOperationException or FormatException) {
+                    // A missing or malformed sidecar, or a sidecar field of the wrong type
+                    validator.Check(false, $"cannot validate: {e.Message}");
+                }
             }
 
             Console.WriteLine($"FAILURES: {validator.failures}");
@@ -57,16 +67,22 @@ namespace NINA.Benchmark.StarFields {
 
             using var document = JsonDocument.Parse(File.ReadAllBytes(path[..^5] + ".json"));
             var truth = document.RootElement;
-            var raw = File.ReadAllBytes(path);
-            var (cards, comments, headerLength) = ReadHeader(raw);
+            using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, 1 << 20);
+            var fileLength = stream.Length;
+            var (cards, comments, headerLength, hasEnd) = ReadHeader(stream);
             int w = truth.GetProperty("width").GetInt32(), h = truth.GetProperty("height").GetInt32();
             var sensor = truth.GetProperty("sensor");
             var osc = sensor.GetProperty("type").GetString() == "osc";
             var camera = truth.GetProperty("camera");
             var variant = truth.GetProperty("variant").GetString()!;
 
-            string? Card(string key) => cards.GetValueOrDefault(key);
-            double Number(string key) => double.TryParse(Card(key), NumberStyles.Float, CultureInfo.InvariantCulture, out var v) ? v : double.NaN;
+            string? Card(string key) {
+                return cards.GetValueOrDefault(key);
+            }
+
+            double Number(string key) {
+                return double.TryParse(Card(key), NumberStyles.Float, CultureInfo.InvariantCulture, out var v) ? v : double.NaN;
+            }
 
             // Header
             Check(Card("SIMPLE") == "T" && Card("BITPIX") == "16" && Card("NAXIS") == "2", "SIMPLE/BITPIX/NAXIS");
@@ -78,26 +94,22 @@ namespace NINA.Benchmark.StarFields {
             Check(Card("INSTRUME") == sensor.GetProperty("name").GetString(), $"INSTRUME {Card("INSTRUME") ?? "None"}");
             Check(osc ? Card("BAYERPAT") == "RGGB" : !cards.ContainsKey("BAYERPAT"), $"BAYERPAT {Card("BAYERPAT") ?? "None"}");
             var noiseSeed = truth.GetProperty("seeds").GetProperty("noise").ToString();
-            Check(comments.Any(c => c.Contains(variant, StringComparison.Ordinal)) && comments.Any(c => c.Contains(noiseSeed, StringComparison.Ordinal)), "COMMENT names variant and seed");
-            Check(headerLength % 2880 == 0, $"header {headerLength} bytes");
+            Check(
+                comments.Any(c => c.Contains(variant, StringComparison.Ordinal)) && comments.Any(c => c.Contains(noiseSeed, StringComparison.Ordinal)),
+                "COMMENT names variant and seed");
+            Check(hasEnd && headerLength % 2880 == 0, $"header {headerLength} bytes");
 
             // Length and padding
             var dataLength = (long)w * h * 2;
             var padded = (dataLength + 2879) / 2880 * 2880;
-            Check(raw.LongLength == headerLength + padded, $"file length {raw.LongLength} = header + padded data");
-            Check(raw.AsSpan((int)Math.Min(raw.LongLength, headerLength + dataLength)).IndexOfAnyExcept((byte)0) < 0, "data padding is zero");
+            Check(fileLength == headerLength + padded, $"file length {fileLength} = header + padded data");
+            Check(IsZeroFrom(stream, Math.Min(fileLength, headerLength + dataLength)), "data padding is zero");
 
-            if (raw.LongLength < headerLength + dataLength) {
+            if (fileLength < headerLength + dataLength) {
                 return;
             }
 
-            var image = new ushort[w * h];
-
-            for (var i = 0; i < image.Length; i++) {
-                image[i] = (ushort)(((raw[headerLength + 2 * i] << 8) | raw[headerLength + 2 * i + 1]) ^ 0x8000);
-            }
-
-            raw = [];
+            var image = ReadImage(stream, headerLength, w * h);
             int min = image.Min(), max = image.Max();
             Check(min == camera.GetProperty("pixelMin").GetInt32() && max == camera.GetProperty("pixelMax").GetInt32(), $"min/max {min}/{max} match JSON");
 
@@ -165,7 +177,17 @@ namespace NINA.Benchmark.StarFields {
 
         // Bright, unsaturated, isolated stars away from the edges and from defects: centroid, flux, HFR and Bayer phase.
         // Returns false when there is no reference star.
-        private bool CheckStars(ushort[] image, int w, int h, bool osc, SidecarStar[] stars, JsonElement? defects, double gain, double readNoise, double[] sky) {
+        private bool CheckStars(
+            ushort[] image,
+            int w,
+            int h,
+            bool osc,
+            SidecarStar[] stars,
+            JsonElement? defects,
+            double gain,
+            double readNoise,
+            double[] sky) {
+
             var bad = new List<(int X, int Y)>();
 
             if (defects is JsonElement d) {
@@ -177,7 +199,7 @@ namespace NINA.Benchmark.StarFields {
             var fluxMax = stars.Where(s => !s.Saturated).Max(s => s.Flux);
             var picks = new List<(SidecarStar Star, int R)>();
 
-            // Brightest first; equal fluxes keep their sidecar order
+            // Brightest first; equal fluxes keep their sidecar order, where numpy's argsort guarantees no order
             foreach (var i in Enumerable.Range(0, stars.Length).OrderByDescending(i => stars[i].Flux)) {
                 var s = stars[i];
                 var r = Math.Max(8, (int)reach[i]);
@@ -186,7 +208,9 @@ namespace NINA.Benchmark.StarFields {
                     break;
                 }
 
-                if (s.Saturated || !(r + 10 < s.X && s.X < w - r - 11 && r + 10 < s.Y && s.Y < h - r - 11)) {
+                var inside = r + 10 < s.X && s.X < w - r - 11 && r + 10 < s.Y && s.Y < h - r - 11;
+
+                if (s.Saturated || !inside) {
                     continue;
                 }
 
@@ -201,7 +225,10 @@ namespace NINA.Benchmark.StarFields {
                     continue;
                 }
 
-                if (defects != null && (Math.Abs(s.X - hotColumn) < r + 10 || bad.Any(p => Math.Abs(p.X - s.X) < r + 10 && Math.Abs(p.Y - s.Y) < r + 10))) {
+                var nearDefect = defects != null
+                    && (Math.Abs(s.X - hotColumn) < r + 10 || bad.Any(p => Math.Abs(p.X - s.X) < r + 10 && Math.Abs(p.Y - s.Y) < r + 10));
+
+                if (nearDefect) {
                     continue;
                 }
 
@@ -376,7 +403,9 @@ namespace NINA.Benchmark.StarFields {
 
             return true;
 
-            int Channel(int x, int y) => (x & 1) + (y & 1);
+            static int Channel(int x, int y) {
+                return (x & 1) + (y & 1);
+            }
 
             // Total of the star in the normalised image: mosaic e- divided by the reference star's colour
             static double Weight(SidecarStar star, double[]? reference) {
@@ -437,18 +466,21 @@ namespace NINA.Benchmark.StarFields {
                 .Concat(defects.GetProperty("coldPixels").EnumerateArray().Select(Pixel));
         }
 
-        private static (Dictionary<string, string> Cards, List<string> Comments, long HeaderLength) ReadHeader(byte[] raw) {
+        private static (Dictionary<string, string> Cards, List<string> Comments, long HeaderLength, bool HasEnd) ReadHeader(Stream stream) {
             var cards = new Dictionary<string, string>();
             var comments = new List<string>();
-            var position = 0;
+            var buffer = new byte[80];
+            long position = 0;
+            var hasEnd = false;
 
-            while (position + 80 <= raw.Length) {
-                var card = Encoding.ASCII.GetString(raw, position, 80);
+            while (stream.ReadAtLeast(buffer, 80, throwOnEndOfStream: false) == 80) {
+                var card = Encoding.ASCII.GetString(buffer);
                 position += 80;
 
                 var key = card[..8].Trim();
 
                 if (key == "END") {
+                    hasEnd = true;
                     break;
                 }
 
@@ -462,10 +494,43 @@ namespace NINA.Benchmark.StarFields {
                 }
             }
 
-            return (cards, comments, (position + 2879L) / 2880 * 2880);
+            return (cards, comments, (position + 2879L) / 2880 * 2880, hasEnd);
         }
 
-        // Curve-of-growth HFR around (cx, cy) as validate.py computes it: sorted radii, cumulative sum, numpy's left binary search
+        // Big-endian 16-bit data with BZERO 32768, read in chunks so the file is never held in memory as a whole
+        private static ushort[] ReadImage(Stream stream, long offset, int count) {
+            var image = new ushort[count];
+            var buffer = new byte[1 << 20];
+            stream.Position = offset;
+
+            for (var start = 0; start < count; start += buffer.Length / 2) {
+                var n = Math.Min(buffer.Length / 2, count - start);
+                stream.ReadExactly(buffer, 0, 2 * n);
+
+                for (var i = 0; i < n; i++) {
+                    image[start + i] = (ushort)(((buffer[2 * i] << 8) | buffer[2 * i + 1]) ^ 0x8000);
+                }
+            }
+
+            return image;
+        }
+
+        private static bool IsZeroFrom(Stream stream, long offset) {
+            var buffer = new byte[1 << 16];
+            stream.Position = offset;
+            int n;
+
+            while ((n = stream.Read(buffer)) > 0) {
+                if (buffer.AsSpan(0, n).IndexOfAnyExcept((byte)0) >= 0) {
+                    return false;
+                }
+            }
+
+            return true;
+        }
+
+        // Curve-of-growth HFR around (cx, cy) as validate.py computes it: sorted radii, cumulative sum, numpy's left binary search.
+        // Equal radii keep their index order, where numpy's argsort guarantees no order.
         private static double CurveOfGrowthHfr(double[] image, int size, double cx, double cy) {
             var order = Enumerable.Range(0, image.Length)
                 .Select(i => (Radius: double.Hypot(i % size - cx, i / size - cy), Value: image[i]))
@@ -497,7 +562,12 @@ namespace NINA.Benchmark.StarFields {
             return r0 + (order[low].Radius - r0) * (half - (low > 0 ? cumulative[low - 1] : 0)) / order[low].Value;
         }
 
+        // NaN as np.median returns it; List.Sort would put NaN first and return a finite value
         private static double Median(List<double> values) {
+            if (values.Exists(double.IsNaN)) {
+                return double.NaN;
+            }
+
             values.Sort();
             var middle = values.Count / 2;
 
