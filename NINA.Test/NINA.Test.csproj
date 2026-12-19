@@ -36,6 +36,11 @@
     <PackageReference Include="System.Data.SqlClient" Version="4.9.1" />
   </ItemGroup>
   <ItemGroup>
+    <!-- The star-field generator of the NINA.Benchmark developer tool, compiled into the tests: the executable pulls in
+         BenchmarkDotNet and is not referenced. The linked sources use the base class library only. -->
+    <Compile Include="..\NINA.Benchmark\StarFields\**\*.cs" Link="Benchmark\StarFields\Generator\%(RecursiveDir)%(Filename)%(Extension)" />
+  </ItemGroup>
+  <ItemGroup>
     <ProjectReference Include="..\NINA.Astrometry\NINA.Astrometry.csproj" />
     <ProjectReference Include="..\NINA.Core\NINA.Core.csproj" />
     <ProjectReference Include="..\NINA.Equipment\NINA.Equipment.csproj" />
