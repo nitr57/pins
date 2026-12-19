@@ -330,11 +330,20 @@ namespace System.Windows.Media.Imaging {
             int maxRowsToCopy = bufferSize / (stride > 0 ? stride : 1);
             int rowsToCopy = System.Math.Min(pixelHeight, maxRowsToCopy);
 
-            for (int y = 0; y < rowsToCopy; y++) {
+            void CopyRow(int y) {
                 IntPtr srcPtr = buffer + (y * stride);
                 IntPtr dstPtr = mat.Data + (y * (int)mat.Step());
                 unsafe {
                     System.Buffer.MemoryCopy(srcPtr.ToPointer(), dstPtr.ToPointer(), mat.Step(), rowBytes);
+                }
+            }
+
+            // A large image row by row on several threads; a negative row length still throws on this thread.
+            if (rowBytes > 0 && PixelMemory.IsLarge((long)rowsToCopy * rowBytes)) {
+                System.Threading.Tasks.Parallel.For(0, rowsToCopy, CopyRow);
+            } else {
+                for (int y = 0; y < rowsToCopy; y++) {
+                    CopyRow(y);
                 }
             }
 
