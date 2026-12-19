@@ -70,7 +70,7 @@ The general pattern in this project is:
 - A scenario builds its `PipelineTestEnvironment`, image data and rendered images inside the scope and returns a plain snapshot. Instances cache results and keep the pipeline they were created with, so sharing one between the two runs compares a cache with itself.
 - Inputs come from `SyntheticFrames`, a seeded star field and Bayer mosaic generator. Star detection frames are wider than 1552 px, because only then does the detection resize, reduce noise and read the image scale.
 - Star detection is compared through `StarDetectionTolerance.Current`, which is exact. Relax a named tolerance there only for an intended algorithm change, with the justification next to it.
-- `EquivalenceHarnessTest` changes the input on the pins side and checks that every snapshot reports it; the other tests pass trivially while both settings run the same code.
+- `PerformanceModuleSetup` registers the pins pipeline for the whole suite, as `NINA/Program.cs` does for the application. `EquivalenceHarnessTest` changes the input on the pins side and checks that every snapshot reports it.
 - The 24 MP cases carry `[Category("Slow")]`; skip them with `--filter "FullyQualifiedName~NINA.Test.Image.Pipeline&TestCategory!=Slow"`.
 
 ## Test Performance
