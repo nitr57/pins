@@ -1,0 +1,243 @@
+#region "copyright"
+
+/*
+    Copyright © 2026 Nico Trost <nico.trost57@gmail.com> and the PI.N.S. contributors
+
+    This file is part of PI 'N' Stars.
+
+    This Source Code Form is subject to the terms of the Mozilla Public
+    License, v. 2.0. If a copy of the MPL was not distributed with this
+    file, You can obtain one at http://mozilla.org/MPL/2.0/.
+*/
+
+#endregion "copyright"
+
+using NINA.Core.Enum;
+using NINA.Image.Interfaces;
+
+namespace NINA.Test.Image.Pipeline {
+
+    /// <summary>
+    /// <c>RenderImage</c>, <c>Debayer</c> and <c>Stretch</c>: pixel bytes, pixel format and debayered planes.
+    /// </summary>
+    [TestFixture]
+    [Parallelizable(ParallelScope.All)]
+    public class RenderEquivalenceTest {
+
+        private static readonly SensorType[] DebayerPatterns = [
+            SensorType.RGGB,
+            SensorType.BGGR,
+            SensorType.GBRG,
+            SensorType.GRBG,
+            SensorType.GRGB,
+            SensorType.GBGR,
+            SensorType.RGBG,
+            SensorType.BGRG
+        ];
+
+        private static readonly (int Width, int Height)[] DebayerSizes = [(2, 2), (3, 3), (4, 4), (2, 5), (5, 2), (5, 4), (4, 5), (64, 48), (65, 47), (127, 95)];
+
+        [TestCase(1, 1, 16)]
+        [TestCase(3, 5, 16)]
+        [TestCase(5, 3, 8)]
+        [TestCase(641, 479, 12)]
+        [TestCase(1024, 768, 14)]
+        [TestCase(1024, 768, 16)]
+        public void RenderImage_IsIdentical(int width, int height, int bitDepth) {
+            var pixels = SyntheticFrames.Mono(Math.Max(width, 16), Math.Max(height, 16), bitDepth, seed: width)[..(width * height)];
+
+            var (upstream, pins) = Equivalence.RunBoth(() => {
+                var imageData = new PipelineTestEnvironment().CreateImageData(pixels, width, height, bitDepth, isBayered: false);
+                var rendered = imageData.RenderImage();
+
+                return (
+                    Image: BitmapSnapshot.Of(rendered.Image),
+                    Original: BitmapSnapshot.Of(rendered.OriginalImage),
+                    Bitmap: BitmapSnapshot.Of(imageData.RenderBitmapSource()),
+                    SameRawData: ReferenceEquals(rendered.RawImageData, imageData));
+            });
+
+            BitmapSnapshot.AssertEqual(upstream.Image, pins.Image, "Image");
+            BitmapSnapshot.AssertEqual(upstream.Original, pins.Original, "OriginalImage");
+            BitmapSnapshot.AssertEqual(upstream.Bitmap, pins.Bitmap, "RenderBitmapSource");
+            Assert.That(pins.SameRawData, Is.EqualTo(upstream.SameRawData), "RawImageData is the rendered image data");
+        }
+
+        [Test]
+        public async Task RenderImage_Of32BitData_IsIdentical() {
+            var random = new Random(21);
+            var pixels = Enumerable.Range(0, 99 * 77).Select(_ => random.Next(-500, 90000)).ToArray();
+
+            var (upstream, pins) = await Equivalence.RunBothAsync(async () => {
+                var environment = new PipelineTestEnvironment();
+                var exposure = environment.ExposureDataFactory.CreateImageArrayExposureDataInt((int[])pixels.Clone(), 99, 77, 16, false, TestMetaData.Create());
+                var rendered = (await exposure.ToImageData()).RenderImage();
+
+                return BitmapSnapshot.Of(rendered.Image);
+            });
+
+            BitmapSnapshot.AssertEqual(upstream, pins, "32-bit data");
+        }
+
+        private static IEnumerable<TestCaseData> DebayerCases() {
+            foreach (var pattern in DebayerPatterns) {
+                foreach (var (width, height) in DebayerSizes) {
+                    yield return new TestCaseData(pattern, width, height, true, true);
+                }
+
+                foreach (var (saveColor, saveLum) in new[] { (false, false), (true, false), (false, true) }) {
+                    yield return new TestCaseData(pattern, 65, 47, saveColor, saveLum);
+                }
+            }
+        }
+
+        [TestCaseSource(nameof(DebayerCases))]
+        public void Debayer_IsIdentical(SensorType pattern, int width, int height, bool saveColorChannels, bool saveLumChannel) {
+            var mosaic = Mosaic(width, height, pattern);
+
+            var (upstream, pins) = Equivalence.RunBoth(() => {
+                var imageData = new PipelineTestEnvironment().CreateImageData(mosaic, width, height, 16, isBayered: true);
+                var debayered = imageData.RenderImage().Debayer(saveColorChannels, saveLumChannel, pattern);
+
+                return (
+                    Image: BitmapSnapshot.Of(debayered.Image),
+                    Original: BitmapSnapshot.Of(debayered.OriginalImage),
+                    Planes: DebayeredPlanesSnapshot.Of(debayered.DebayeredData),
+                    Flags: (debayered.SaveColorChannels, debayered.SaveLumChannel, debayered.BayerPattern));
+            });
+
+            BitmapSnapshot.AssertEqual(upstream.Image, pins.Image, "debayered Image");
+            BitmapSnapshot.AssertEqual(upstream.Original, pins.Original, "debayered OriginalImage");
+            DebayeredPlanesSnapshot.AssertEqual(upstream.Planes, pins.Planes, "debayered", width);
+            Assert.That(pins.Flags, Is.EqualTo(upstream.Flags), "debayer options");
+            Assert.That(upstream.Image.Format, Is.EqualTo("Rgb48"), "the reference is a colour image");
+        }
+
+        [TestCase(SensorType.Monochrome)]
+        [TestCase(SensorType.Color)]
+        [TestCase(SensorType.CMYG)]
+        [TestCase(SensorType.CMYG2)]
+        [TestCase(SensorType.LRGB)]
+        public async Task Debayer_RejectsUnsupportedPatterns_TheSameWay(SensorType pattern) {
+            var mosaic = Mosaic(8, 6, SensorType.RGGB);
+
+            var (upstream, pins) = await Equivalence.RunBothCapturingAsync(() => {
+                var imageData = new PipelineTestEnvironment().CreateImageData(mosaic, 8, 6, 16, isBayered: true);
+
+                return Task.FromResult(imageData.RenderImage().Debayer(true, true, pattern));
+            });
+
+            Equivalence.AssertSameFailure(upstream, pins, pattern.ToString());
+        }
+
+        /// <summary>
+        /// Frames one pixel wide or high have no 2x2 Bayer cell; upstream fails on them.
+        /// </summary>
+        [TestCase(1, 1)]
+        [TestCase(1, 8)]
+        [TestCase(8, 1)]
+        public async Task Debayer_FailsOnFramesWithoutABayerCell_TheSameWay(int width, int height) {
+            var mosaic = SyntheticFrames.Ramp(width, height, ushort.MaxValue);
+
+            var (upstream, pins) = await Equivalence.RunBothCapturingAsync(() => {
+                var imageData = new PipelineTestEnvironment().CreateImageData(mosaic, width, height, 16, isBayered: true);
+
+                return Task.FromResult(imageData.RenderImage().Debayer(true, true, SensorType.RGGB));
+            });
+
+            Equivalence.AssertSameFailure(upstream, pins, $"{width}x{height}");
+        }
+
+        private static IEnumerable<TestCaseData> MonoStretchCases() {
+            var frames = new[] { ("16 bit", 16, 0.05), ("12 bit", 12, 0.05), ("bright 16 bit", 16, 0.7) };
+
+            foreach (var (name, bitDepth, background) in frames) {
+                foreach (var factor in new[] { 0.05, 0.2, 0.5 }) {
+                    foreach (var blackClipping in new[] { -4.0, -2.8, -1.0, 0.0 }) {
+                        yield return new TestCaseData(bitDepth, background, factor, blackClipping, false).SetArgDisplayNames(name, $"{factor}", $"{blackClipping}", "linked");
+                    }
+                }
+
+                // A mono image has nothing to unlink; the flag must not change the result.
+                yield return new TestCaseData(bitDepth, background, 0.2, -2.8, true).SetArgDisplayNames(name, "0.2", "-2.8", "unlinked");
+            }
+        }
+
+        [TestCaseSource(nameof(MonoStretchCases))]
+        public async Task Stretch_Mono_IsIdentical(int bitDepth, double background, double factor, double blackClipping, bool unlinked) {
+            const int width = 641;
+            const int height = 479;
+            var pixels = SyntheticFrames.Mono(width, height, bitDepth, seed: 31, background);
+
+            var (upstream, pins) = await Equivalence.RunBothAsync(async () => {
+                var rendered = new PipelineTestEnvironment().CreateImageData(pixels, width, height, bitDepth, isBayered: false).RenderImage();
+                var stretched = await rendered.Stretch(factor, blackClipping, unlinked);
+
+                return (Stretched: BitmapSnapshot.Of(stretched.Image), Original: BitmapSnapshot.Of(rendered.Image));
+            });
+
+            BitmapSnapshot.AssertEqual(upstream.Stretched, pins.Stretched, "stretched image");
+            Assert.That(upstream.Stretched.Pixels, Is.Not.EqualTo(upstream.Original.Pixels), "the reference stretch changes the image");
+        }
+
+        private static IEnumerable<TestCaseData> ColourStretchCases() {
+            var frames = new[] { (SensorType.RGGB, 16), (SensorType.GBRG, 12) };
+            var channels = new[] { (true, true), (false, false), (false, true), (true, false) };
+
+            foreach (var (pattern, bitDepth) in frames) {
+                foreach (var (saveColor, saveLum) in channels) {
+                    foreach (var unlinked in new[] { false, true }) {
+                        foreach (var (factor, blackClipping) in new[] { (0.2, -2.8), (0.5, 0.0) }) {
+                            yield return new TestCaseData(pattern, bitDepth, saveColor, saveLum, unlinked, factor, blackClipping);
+                        }
+                    }
+                }
+            }
+        }
+
+        /// <summary>
+        /// Unlinked stretching measures each saved colour plane; without saved planes upstream falls back to a
+        /// linked stretch.
+        /// </summary>
+        [TestCaseSource(nameof(ColourStretchCases))]
+        public async Task Stretch_Debayered_IsIdentical(SensorType pattern, int bitDepth, bool saveColorChannels, bool saveLumChannel, bool unlinked, double factor, double blackClipping) {
+            const int width = 321;
+            const int height = 241;
+            var mosaic = SyntheticFrames.Bayer(width, height, pattern, bitDepth, seed: 41);
+
+            var (upstream, pins) = await Equivalence.RunBothCapturingAsync(async () => {
+                var rendered = new PipelineTestEnvironment().CreateImageData(mosaic, width, height, bitDepth, isBayered: true).RenderImage();
+                var debayered = rendered.Debayer(saveColorChannels, saveLumChannel, pattern);
+                var stretched = await debayered.Stretch(factor, blackClipping, unlinked);
+
+                return (
+                    Stretched: BitmapSnapshot.Of(stretched.Image),
+                    Planes: DebayeredPlanesSnapshot.Of((stretched as IDebayeredImage)?.DebayeredData),
+                    IsDebayered: stretched is IDebayeredImage);
+            });
+
+            Assert.That(upstream.Error, Is.Null, $"the reference stretch failed: {upstream.Error}");
+            Assert.That(pins.Error, Is.Null, $"the pins stretch failed: {pins.Error}");
+            BitmapSnapshot.AssertEqual(upstream.Value.Stretched, pins.Value.Stretched, "stretched colour image");
+            DebayeredPlanesSnapshot.AssertEqual(upstream.Value.Planes, pins.Value.Planes, "planes kept after the stretch", width);
+            Assert.That(pins.Value.IsDebayered, Is.EqualTo(upstream.Value.IsDebayered), "the stretched image is still debayered");
+        }
+
+        /// <summary>
+        /// A star field mosaic with saturated pixels in the first Bayer cell, so tiny frames contain them too.
+        /// </summary>
+        private static ushort[] Mosaic(int width, int height, SensorType pattern) {
+            var full = SyntheticFrames.Bayer(Math.Max(width, 16), Math.Max(height, 16), pattern, 16, seed: (width * 31) + height);
+            var mosaic = new ushort[width * height];
+
+            for (var y = 0; y < height; y++) {
+                Array.Copy(full, y * Math.Max(width, 16), mosaic, y * width, width);
+            }
+
+            mosaic[0] = ushort.MaxValue;
+            mosaic[^1] = ushort.MaxValue;
+
+            return mosaic;
+        }
+    }
+}
