@@ -15,6 +15,7 @@
 using NINA.Core.Enum;
 using NINA.Image.ImageAnalysis;
 using NINA.Image.Pipeline;
+using NINA.Performance;
 
 namespace NINA.Test.Image.Pipeline {
 
@@ -127,7 +128,7 @@ namespace NINA.Test.Image.Pipeline {
                     Stars: StarDetectionSnapshot.Of(monoData.StarDetectionAnalysis),
                     Debayered: BitmapSnapshot.Of(debayered.Image),
                     Planes: DebayeredPlanesSnapshot.Of(debayered.DebayeredData));
-            });
+            }, PipelineStage.Statistics, PipelineStage.Render, PipelineStage.Debayer, PipelineStage.Stretch, PipelineStage.StarDetection);
 
             Assert.Multiple(() => {
                 Assert.That(Equivalence.DescribeDifferences<ushort>(upstream.Data.FlatArray, pins.Data.FlatArray, "data"), Is.Not.Null, "image data");

@@ -17,6 +17,7 @@ using NINA.Image.FileFormat;
 using NINA.Image.FileFormat.FITS;
 using NINA.Image.ImageData;
 using NINA.Image.Interfaces;
+using NINA.Performance;
 using System.Text;
 
 namespace NINA.Test.Image.Pipeline {
@@ -66,7 +67,7 @@ namespace NINA.Test.Image.Pipeline {
         [TestCase(Source.Colour)]
         [TestCase(Source.Data32Bit)]
         public async Task SaveFits_LegacyWriter_IsByteIdentical(Source source) {
-            await AssertSavesIdentical(source, new FileSaveInfo { FileType = FileTypeEnum.FITS, FITSUseLegacyWriter = true });
+            await AssertSavesIdentical(source, new FileSaveInfo { FileType = FileTypeEnum.FITS, FITSUseLegacyWriter = true }, PipelineStage.FitsWrite);
         }
 
         private static IEnumerable<TestCaseData> CfitsioCases() {
@@ -155,7 +156,7 @@ namespace NINA.Test.Image.Pipeline {
         [TestCase(TIFFCompressionTypeEnum.LZW)]
         [TestCase(TIFFCompressionTypeEnum.ZIP)]
         public async Task SaveTiff_IsByteIdentical(TIFFCompressionTypeEnum compression) {
-            await AssertSavesIdentical(Source.Mono, new FileSaveInfo { FileType = FileTypeEnum.TIFF, TIFFCompressionType = compression });
+            await AssertSavesIdentical(Source.Mono, new FileSaveInfo { FileType = FileTypeEnum.TIFF, TIFFCompressionType = compression }, PipelineStage.Render);
         }
 
         private static IEnumerable<TestCaseData> LoadCases() {
@@ -226,9 +227,9 @@ namespace NINA.Test.Image.Pipeline {
         /// <summary>
         /// Saves under both settings, each into its own directory, and compares the masked file bytes.
         /// </summary>
-        private async Task<(string Upstream, string Pins)> AssertSavesIdentical(Source source, FileSaveInfo template) {
+        private async Task<(string Upstream, string Pins)> AssertSavesIdentical(Source source, FileSaveInfo template, params PipelineStage[] pinsStages) {
             var upstreamPath = await Equivalence.RunAsync(optimized: false, () => Save(source, template, Path.Combine(directory, "upstream")));
-            var pinsPath = await Equivalence.RunAsync(optimized: true, () => Save(source, template, Path.Combine(directory, "pins")));
+            var pinsPath = await Equivalence.RunAsync(optimized: true, () => Save(source, template, Path.Combine(directory, "pins")), pinsStages);
 
             Assert.That(Path.GetFileName(pinsPath), Is.EqualTo(Path.GetFileName(upstreamPath)), "file name");
 

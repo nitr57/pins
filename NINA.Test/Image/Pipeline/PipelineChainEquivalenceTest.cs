@@ -15,6 +15,7 @@
 using NINA.Core.Enum;
 using NINA.Image.FileFormat;
 using NINA.Image.Interfaces;
+using NINA.Performance;
 
 namespace NINA.Test.Image.Pipeline {
 
@@ -81,9 +82,14 @@ namespace NINA.Test.Image.Pipeline {
                 ? SyntheticFrames.Bayer(width, height, SensorType.RGGB, 16, seed: 302)
                 : SyntheticFrames.Mono(width, height, 16, seed: 301);
             var pixels32Bit = frame == Frame.Mono32Bit ? pixels.Select(value => (value * 3) - 1000).ToArray() : null;
+            PipelineStage[] pinsStages = [PipelineStage.Statistics, PipelineStage.Render, PipelineStage.Stretch, PipelineStage.StarDetection];
+
+            if (frame == Frame.Colour) {
+                pinsStages = [.. pinsStages, PipelineStage.Debayer];
+            }
 
             var upstream = await Equivalence.RunAsync(optimized: false, () => RunChain(frame, pixels, pixels32Bit, width, height, Path.Combine(directory, "upstream")));
-            var pins = await Equivalence.RunAsync(optimized: true, () => RunChain(frame, pixels, pixels32Bit, width, height, Path.Combine(directory, "pins")));
+            var pins = await Equivalence.RunAsync(optimized: true, () => RunChain(frame, pixels, pixels32Bit, width, height, Path.Combine(directory, "pins")), pinsStages);
 
             Assert.That(upstream.ImmutabilityFailure, Is.Null, "upstream leaves the raw pixels unchanged");
             Assert.That(pins.ImmutabilityFailure, Is.Null, "pins leaves the raw pixels unchanged");

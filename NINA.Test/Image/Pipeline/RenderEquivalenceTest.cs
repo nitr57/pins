@@ -56,7 +56,7 @@ namespace NINA.Test.Image.Pipeline {
                     Original: BitmapSnapshot.Of(rendered.OriginalImage),
                     Bitmap: BitmapSnapshot.Of(imageData.RenderBitmapSource()),
                     SameRawData: ReferenceEquals(rendered.RawImageData, imageData));
-            });
+            }, PipelineStage.Render);
 
             BitmapSnapshot.AssertEqual(upstream.Image, pins.Image, "Image");
             BitmapSnapshot.AssertEqual(upstream.Original, pins.Original, "OriginalImage");
@@ -75,7 +75,7 @@ namespace NINA.Test.Image.Pipeline {
                 var rendered = (await exposure.ToImageData()).RenderImage();
 
                 return BitmapSnapshot.Of(rendered.Image);
-            });
+            }, PipelineStage.Render);
 
             BitmapSnapshot.AssertEqual(upstream, pins, "32-bit data");
         }
@@ -205,7 +205,7 @@ namespace NINA.Test.Image.Pipeline {
                 var stretched = await rendered.Stretch(factor, blackClipping, unlinked);
 
                 return (Stretched: BitmapSnapshot.Of(stretched.Image), Original: BitmapSnapshot.Of(rendered.Image));
-            });
+            }, PipelineStage.Statistics, PipelineStage.Render, PipelineStage.Stretch);
 
             BitmapSnapshot.AssertEqual(upstream.Stretched, pins.Stretched, "stretched image");
             Assert.That(upstream.Stretched.Pixels, Is.Not.EqualTo(upstream.Original.Pixels), "the reference stretch changes the image");
@@ -249,7 +249,7 @@ namespace NINA.Test.Image.Pipeline {
                     Linked: BitmapSnapshot.Of(linked.Image),
                     Planes: DebayeredPlanesSnapshot.Of((stretched as IDebayeredImage)?.DebayeredData),
                     IsDebayered: stretched is IDebayeredImage);
-            });
+            }, PipelineStage.Statistics, PipelineStage.Render, PipelineStage.Debayer, PipelineStage.Stretch);
 
             if (unlinked && saveLumChannel && !saveColorChannels) {
                 Assert.That(upstream.Stretched.Pixels, Is.All.EqualTo((byte)255), $"{KnownUpstreamBugs.UnlinkedStretchOfLuminanceOnly}; if upstream fixed it, drop the pins fix");

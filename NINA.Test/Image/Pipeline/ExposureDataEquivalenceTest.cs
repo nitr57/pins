@@ -14,6 +14,7 @@
 
 using NINA.Image.ImageData;
 using NINA.Image.Pipeline;
+using NINA.Performance;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 
@@ -64,7 +65,7 @@ namespace NINA.Test.Image.Pipeline {
                     Exposure: (exposure.BitDepth, Type: exposure.GetType()),
                     ImageData: ImageDataSnapshot.Of(imageData),
                     InputBytes: AsBytes(input));
-            });
+            }, PipelineStage.Flip);
 
             Assert.That(upstream.Exposure.Type, Is.EqualTo(typeof(Flipped2DExposureData)), "upstream flips in the factory");
             Assert.That(pins.Exposure.Type, Is.EqualTo(typeof(ImageArrayExposureData)), "pins flips in its own pass");
@@ -98,7 +99,7 @@ namespace NINA.Test.Image.Pipeline {
                     var exposure = ImagePipeline.CreateFlipped2DExposureData(environment.ExposureDataFactory, (Array)source.Clone(), 16, false, TestMetaData.Create());
 
                     return (await exposure.ToImageData()).Data.FlatArray;
-                });
+                }, PipelineStage.Flip);
 
                 Assert.That(pins, Is.EqualTo(expectedPins), "pins clamps");
                 Assert.That(upstream, Is.EqualTo(expectedUpstream), KnownUpstreamBugs.CameraValuesWrap);
@@ -127,6 +128,7 @@ namespace NINA.Test.Image.Pipeline {
         public void Flipped2DExposureData_RejectsUnsupportedArrays_TheSameWay() {
             var inputs = new Array[] { new ushort[2, 2, 2], new float[2, 2], new sbyte[2, 2], new long[2, 2], new ushort[4] };
 
+            // No pins stage named: the pins flip hands these arrays to upstream
             var (upstream, pins) = Equivalence.RunBoth(() => {
                 var environment = new PipelineTestEnvironment();
 

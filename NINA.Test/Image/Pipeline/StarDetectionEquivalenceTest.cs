@@ -162,6 +162,9 @@ namespace NINA.Test.Image.Pipeline {
         [TestCase(true)]
         public async Task StarDetectionDetect_ForAutofocus_IsIdentical(bool colour) {
             var scenario = new Scenario("autofocus", Colour: colour);
+            PipelineStage[] pinsStages = colour
+                ? [PipelineStage.Render, PipelineStage.Debayer, PipelineStage.StarDetection]
+                : [PipelineStage.Render, PipelineStage.StarDetection];
 
             var (upstream, pins) = await Equivalence.RunBothAsync(async () => {
                 var environment = new PipelineTestEnvironment(starDetection: PerformanceModule.CreateStarDetection());
@@ -172,7 +175,7 @@ namespace NINA.Test.Image.Pipeline {
                 var following = await environment.StarDetection.Detect(next, next.Image.Format, AutofocusParams(first.BrightestStarPositions), null, CancellationToken.None);
 
                 return (First: StarDetectionSnapshot.Of(first), Following: StarDetectionSnapshot.Of(following));
-            });
+            }, pinsStages);
 
             StarDetectionComparison.AssertEquivalent(upstream.First, pins.First, "first autofocus exposure");
             StarDetectionComparison.AssertEquivalent(upstream.Following, pins.Following, "following autofocus exposure");
@@ -200,6 +203,7 @@ namespace NINA.Test.Image.Pipeline {
         public async Task DetectStars_UsesInjectedPluginBehaviours_InBothSettings() {
             var pixels = SmallMonoFrame.Value;
 
+            // Only the render is a pins stage here: the plugin's detection replaces the pins detection
             var (upstream, pins) = await Equivalence.RunBothAsync(async () => {
                 var canned = new StarDetectionResult {
                     AverageHFR = 2.5,
@@ -245,7 +249,7 @@ namespace NINA.Test.Image.Pipeline {
                     Analysis: (pluginAnalysis.HFR, pluginAnalysis.DetectedStars),
                     AnnotatorCalls: annotator.Invocations.Count,
                     ShowsAnnotation: ReferenceEquals(result.Image, annotatedBitmap));
-            });
+            }, PipelineStage.Render);
 
             Assert.That(pins, Is.EqualTo(upstream));
             Assert.That(upstream.DetectCalls, Is.EqualTo(1), "upstream calls the plugin once");
