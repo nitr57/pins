@@ -8,10 +8,11 @@ The upstream code stays compiled and unchanged. It is the reference that every o
 
 | Part | Where | Role |
 | --- | --- | --- |
-| Hook | `NINA.Image/Pipeline/IImagePipeline.cs` | Interface that the call sites below use for statistics, rendering and FITS data |
+| Hook | `NINA.Image/Pipeline/IImagePipeline.cs` | Interface that the call sites below use for statistics, rendering, FITS data and camera arrays |
 | Switch | `NINA.Image/Pipeline/ImagePipeline.cs` | `Current` is the registered pipeline, or `null` while the upstream code runs |
 | Call sites | `NINA.Image/ImageData/BaseImageData.cs` | `Statistics`, `RenderImage` and `RenderBitmapSource` ask `ImagePipeline.Current` and fall back to upstream |
 | Call sites | `NINA.Image/FileFormat/FITS/FITS.cs` | `Write` hands the pixel data of the legacy FITS writer to the pipeline |
+| Call sites | `NINA.Equipment/Equipment/MyCamera/AscomCamera.cs` | `DownloadExposure` converts the `[x, y]` image array of ASCOM and Alpaca cameras through `ImagePipeline.CreateFlipped2DExposureData` |
 | Registration | `PerformanceModule.Register()` | Called once at startup in `NINA/Program.cs`, and in `NINA.Test/PerformanceModuleSetup.cs` for the test suite |
 | Compat access | `System.Windows.Compat/Properties/AssemblyInfo.cs` | `InternalsVisibleTo("NINA.Performance")`, to read and wrap pixel `Mat`s without copying |
 
@@ -29,7 +30,7 @@ Images rendered by the pins pipeline are `PinsRenderedImage` and `PinsDebayeredI
 
 | Folder | Contents |
 | --- | --- |
-| `Image/` | Statistics, rendering, stretch and debayer of `IImageData` |
+| `Image/` | Statistics, rendering, stretch and debayer of `IImageData`, and the flip of camera arrays |
 | `FileFormat/` | Writing image files |
 
 ## Public API For Plugins

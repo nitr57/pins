@@ -13,8 +13,10 @@
 #endregion "copyright"
 
 using NINA.Image.ImageAnalysis;
+using NINA.Image.ImageData;
 using NINA.Image.Interfaces;
 using NINA.Profile.Interfaces;
+using System;
 using System.IO;
 using System.Windows.Media.Imaging;
 
@@ -48,5 +50,12 @@ namespace NINA.Image.Pipeline {
         /// Writes 16-bit pixels as FITS data, byte-identical to <see cref="FileFormat.FITS.FITSData.Write"/>.
         /// </summary>
         void WriteFitsData(ushort[] data, Stream stream);
+
+        /// <summary>
+        /// Converts a camera image array in [x, y] order into exposure data with the same pixels as
+        /// <see cref="IExposureDataFactory.CreateFlipped2DExposureData"/>.
+        /// </summary>
+        /// <returns>The exposure data, or <see langword="null"/> for arrays that only the upstream path handles.</returns>
+        IExposureData CreateFlipped2DExposureData(IExposureDataFactory factory, Array flipped2DArray, int bitDepth, bool isBayered, ImageMetaData metaData);
     }
 }

@@ -129,6 +129,10 @@ namespace NINA.Test.Equipment.Camera {
             factory.Setup(x => x.CreateFlipped2DExposureData(It.IsAny<Array>(), It.IsAny<int>(), It.IsAny<bool>(), It.IsAny<ImageMetaData>()))
                 .Returns<Array, int, bool, ImageMetaData>((pixels, bitDepth, isBayered, metadata) =>
                     new Flipped2DExposureData(pixels, bitDepth, isBayered, metadata, Mock.Of<IImageDataFactory>()));
+            // The pins pipeline flips the array itself and hands the pixels to this method
+            factory.Setup(x => x.CreateImageArrayExposureData(It.IsAny<ushort[]>(), It.IsAny<int>(), It.IsAny<int>(), It.IsAny<int>(), It.IsAny<bool>(), It.IsAny<ImageMetaData>()))
+                .Returns<ushort[], int, int, int, bool, ImageMetaData>((pixels, width, height, bitDepth, isBayered, metadata) =>
+                    new ImageArrayExposureData(pixels, width, height, bitDepth, isBayered, metadata, Mock.Of<IImageDataFactory>()));
 
             var (camera, driver) = CreateCamera(1, 1, false, factory.Object);
             driver.SetupGet(x => x.LastExposureStartTime).Returns(timestamp!);

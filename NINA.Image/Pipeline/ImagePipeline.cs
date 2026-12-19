@@ -12,6 +12,8 @@
 
 #endregion "copyright"
 
+using NINA.Image.ImageData;
+using NINA.Image.Interfaces;
 using System;
 using System.Threading;
 
@@ -44,6 +46,15 @@ namespace NINA.Image.Pipeline {
         /// Gets whether the pins pipeline handles the current call.
         /// </summary>
         public static bool Optimized => Current != null;
+
+        /// <summary>
+        /// Converts a camera image array in [x, y] order into exposure data, through the pins pipeline when it is
+        /// active and through <see cref="IExposureDataFactory.CreateFlipped2DExposureData"/> otherwise.
+        /// </summary>
+        public static IExposureData CreateFlipped2DExposureData(IExposureDataFactory factory, Array flipped2DArray, int bitDepth, bool isBayered, ImageMetaData metaData) {
+            return Current?.CreateFlipped2DExposureData(factory, flipped2DArray, bitDepth, isBayered, metaData)
+                ?? factory.CreateFlipped2DExposureData(flipped2DArray, bitDepth, isBayered, metaData);
+        }
 
         /// <summary>
         /// Makes the pins pipeline available to the whole process.

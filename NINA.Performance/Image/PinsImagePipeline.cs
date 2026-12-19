@@ -13,10 +13,12 @@
 #endregion "copyright"
 
 using NINA.Image.ImageAnalysis;
+using NINA.Image.ImageData;
 using NINA.Image.Interfaces;
 using NINA.Image.Pipeline;
 using NINA.Performance.FileFormat;
 using NINA.Profile.Interfaces;
+using System;
 using System.IO;
 using System.Windows.Media.Imaging;
 
@@ -41,6 +43,15 @@ namespace NINA.Performance.Image {
 
         public void WriteFitsData(ushort[] data, Stream stream) {
             FastFitsData.Write(data, stream);
+        }
+
+        public IExposureData CreateFlipped2DExposureData(IExposureDataFactory factory, Array flipped2DArray, int bitDepth, bool isBayered, ImageMetaData metaData) {
+            var pixels = FastFlip.TryFlipAndConvert(flipped2DArray);
+
+            // Upstream would only produce 32-bit data if ASCOMCreate32BitData could be true; CameraSettings pins it to false
+            return pixels == null
+                ? null
+                : factory.CreateImageArrayExposureData(pixels, flipped2DArray.GetLength(0), flipped2DArray.GetLength(1), bitDepth, isBayered, metaData);
         }
     }
 }

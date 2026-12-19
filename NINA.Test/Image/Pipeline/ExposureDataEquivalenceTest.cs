@@ -12,6 +12,8 @@
 
 #endregion "copyright"
 
+using NINA.Image.ImageData;
+using NINA.Image.Pipeline;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 
@@ -26,7 +28,7 @@ namespace NINA.Test.Image.Pipeline {
 
         private static readonly string[] ElementTypes = ["byte", "short", "ushort", "uint", "int"];
 
-        private static readonly (int Width, int Height)[] FlipSizes = [(1, 1), (1, 4), (4, 1), (2, 2), (5, 3), (3, 5), (64, 48), (65, 47)];
+        private static readonly (int Width, int Height)[] FlipSizes = [(1, 1), (1, 4), (4, 1), (2, 2), (5, 3), (3, 5), (64, 48), (65, 47), (37, 130), (130, 129)];
 
         private static IEnumerable<TestCaseData> FlipCases() {
             foreach (var type in ElementTypes) {
@@ -40,7 +42,8 @@ namespace NINA.Test.Image.Pipeline {
 
         /// <summary>
         /// Negative values and values above 65535 are truncated by an unchecked cast, also when the profile asks
-        /// for 32-bit data; the pins pipeline must produce the same bits.
+        /// for 32-bit data; the pins pipeline must produce the same bits. Both sides go through the helper
+        /// <see cref="NINA.Equipment.Equipment.MyCamera.AscomCamera"/> calls.
         /// </summary>
         [TestCaseSource(nameof(FlipCases))]
         public async Task Flipped2DExposureData_ToImageData_IsIdentical(string elementType, int width, int height, bool create32BitData) {
@@ -51,46 +54,47 @@ namespace NINA.Test.Image.Pipeline {
                 var environment = new PipelineTestEnvironment(new PipelineProfile { Create32BitData = create32BitData });
                 var input = (Array)source.Clone();
 
-                var exposure = environment.ExposureDataFactory.CreateFlipped2DExposureData(input, bitDepth: 16, isBayered: width % 2 == 0, TestMetaData.Create());
+                var exposure = ImagePipeline.CreateFlipped2DExposureData(environment.ExposureDataFactory, input, bitDepth: 16, isBayered: width % 2 == 0, TestMetaData.Create());
                 var imageData = await exposure.ToImageData();
 
                 return (
-                    Exposure: (exposure.BitDepth, exposure.Width, exposure.Height, exposure.IsBayered, exposure.Create32BitData),
+                    Exposure: (exposure.BitDepth, Type: exposure.GetType()),
                     ImageData: ImageDataSnapshot.Of(imageData),
                     InputBytes: AsBytes(input));
             });
 
-            Assert.That(pins.Exposure, Is.EqualTo(upstream.Exposure), "exposure data properties");
+            Assert.That(upstream.Exposure.Type, Is.EqualTo(typeof(Flipped2DExposureData)), "upstream flips in the factory");
+            Assert.That(pins.Exposure.Type, Is.EqualTo(typeof(ImageArrayExposureData)), "pins flips in its own pass");
+            Assert.That(pins.Exposure.BitDepth, Is.EqualTo(upstream.Exposure.BitDepth), "bit depth");
             ImageDataSnapshot.AssertEqual(upstream.ImageData, pins.ImageData, $"{elementType}[{width},{height}]");
             Equivalence.AssertSequenceEqual(sourceBytes, upstream.InputBytes, "upstream left the camera array unchanged");
             Equivalence.AssertSequenceEqual(sourceBytes, pins.InputBytes, "pins left the camera array unchanged");
         }
 
+        /// <summary>
+        /// Arrays the pins pass does not handle go to upstream, which raises its usual errors.
+        /// </summary>
         [Test]
         public void Flipped2DExposureData_RejectsUnsupportedArrays_TheSameWay() {
+            var inputs = new Array[] { new ushort[2, 2, 2], new float[2, 2], new sbyte[2, 2], new long[2, 2], new ushort[4] };
+
             var (upstream, pins) = Equivalence.RunBoth(() => {
                 var environment = new PipelineTestEnvironment();
 
-                Exception? threeDimensions = null;
-                Exception? floats = null;
-
-                try {
-                    environment.ExposureDataFactory.CreateFlipped2DExposureData(new ushort[2, 2, 2], 16, false, TestMetaData.Create());
-                } catch (Exception ex) {
-                    threeDimensions = ex;
-                }
-
-                try {
-                    environment.ExposureDataFactory.CreateFlipped2DExposureData(new float[2, 2], 16, false, TestMetaData.Create());
-                } catch (Exception ex) {
-                    floats = ex;
-                }
-
-                return (ThreeDimensions: threeDimensions?.GetType(), Floats: floats?.GetType());
+                return inputs.Select(input => {
+                    try {
+                        ImagePipeline.CreateFlipped2DExposureData(environment.ExposureDataFactory, input, 16, false, TestMetaData.Create());
+                        return null;
+                    } catch (Exception ex) {
+                        return ex.GetType();
+                    }
+                }).ToArray();
             });
 
-            Assert.That(upstream.ThreeDimensions, Is.EqualTo(typeof(NotSupportedException)), "upstream rejects a 3D array");
-            Assert.That(upstream.Floats, Is.EqualTo(typeof(NotSupportedException)), "upstream rejects a float array");
+            Assert.That(upstream, Is.EqualTo(new[] {
+                typeof(NotSupportedException), typeof(NotSupportedException), typeof(NotSupportedException),
+                typeof(NotSupportedException), typeof(IndexOutOfRangeException)
+            }), "upstream rejects 3D, float, sbyte, long and 1D arrays");
             Assert.That(pins, Is.EqualTo(upstream));
         }
 
