@@ -263,6 +263,25 @@ Three light frames per process (`--image-pipeline-peak-memory 3`) show the heap 
 
 Every run left the input frame unchanged.
 
+### First Comparison
+
+Run on 2026-12-19 at commit da27d19, same machine and commands as the baseline, at a load average of about 11 from other builds. Stages not listed (star detection, cfitsio, XISF, INDI blob) are not replaced yet; their differences are within the noise described above.
+
+| Case | Frame | Median, ms (`False`) | Median, ms (`True`) | Allocated, MB (`False` / `True`) |
+| --- | --- | ---: | ---: | ---: |
+| `Statistics` | Mono61MP | 42.8 | 4.7 | 2.6 / 7.5 |
+| `Render` | Mono61MP | 36.0 | 0.2 | 0.0 / 0.0 |
+| `Stretch` | Mono61MP | 110.7 | 8.2 | 0.1 / 0.1 |
+| `Stretch` | Rggb61MP | 303.1 | 17.7 | 0.2 / 0.1 |
+| `Debayer` | Rggb61MP | 329.2 | 30.9 | 466.7 / 466.7 |
+| `StretchUnlinked` | Rggb61MP | 386.2 | 27.5 | 8.1 / 15.6 |
+| `SaveFitsLegacy` | Mono61MP | 147.8 | 21.7 | 0.0 / 0.0 |
+| `AscomToImageData` | Mono61MP | 126.0 | 14.8 | 233.4 / 116.7 |
+| `LightFrame` | Mono61MP | 772.5 | 487.6 | 889.6 / 893.4 |
+| `LightFrame` | Rggb61MP | 1663.5 | 860.8 | 1343.8 / 1355.5 |
+
+Peak memory, one light frame per process: Mono61MP 635 → 519 MiB, Rggb61MP 2176 → 2183 MiB; star detection sets the peak of the colour frame. Both settings found the same stars with the same HFR, and every run left the input frame unchanged.
+
 ## Published Application Startup
 
 Run these commands from the solution root in PowerShell 7 using the repository's [.NET environment setup](../.agents/skills/nina-repository/references/testing-map.md#command-setup). Each publish destination must be empty.

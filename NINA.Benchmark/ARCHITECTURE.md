@@ -36,7 +36,7 @@ See [README.md](README.md#target-crossing-prediction) for commands, measurement 
 
 ## Image Pipeline
 
-`ImagePipelineBenchmark` and `ImagePipelineBayerBenchmark` compare the upstream image code paths with the pins pipeline. The `Optimized` parameter selects the path through `NINA.Image.Pipeline.ImagePipeline.Use`; everything else is identical between the two settings.
+`ImagePipelineBenchmark` and `ImagePipelineBayerBenchmark` compare the upstream image code paths with the pins pipeline. The `Optimized` parameter selects the path through `NINA.Image.Pipeline.ImagePipeline.Use`; everything else is identical between the two settings. `Program.Main` registers the pins pipeline with `NINA.Performance.PerformanceModule.Register()`, as the application does at startup; the peak-memory child processes run the same executable and register it too.
 
 - `ImagePipelineFrames.cs` names the frames and draws the deterministic synthetic star fields. Optional FITS frames come from `PINS_BENCH_FITS_DIR`.
 - `ImagePipelineWorkload.cs` drives the public entry points with the options of a fresh profile: the exposure data factories, statistics, render, debayer, stretch, star detection and saving. `ProcessLightFrame` mirrors one light frame of a headless sequence.
