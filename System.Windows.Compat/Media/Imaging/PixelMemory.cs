@@ -41,27 +41,43 @@ namespace System.Windows.Media.Imaging {
         /// </summary>
         public static void Clear(Mat mat) {
             long byteCount = mat.Total() * mat.ElemSize();
+
             if (!IsLarge(byteCount) || !mat.IsContinuous()) {
                 mat.SetTo(Scalar.All(0));
                 return;
             }
 
             Clear((byte*)mat.Data, byteCount);
+
+            // The finalizer must not free the buffer while the workers still write to it
+            GC.KeepAlive(mat);
         }
 
         public static void Clear(byte* destination, long byteCount) {
-            ForEachChunk(byteCount, (start, length) => NativeMemory.Clear(destination + start, (nuint)length));
+            ForEachChunk(
+                byteCount,
+                (start, length) => NativeMemory.Clear(destination + start, (nuint)length));
         }
 
         /// <summary>
-        /// Copies <paramref name="byteCount"/> bytes between buffers that do not overlap.
+        /// Copies <paramref name="byteCount"/> bytes like <see cref="Buffer.MemoryCopy(void*, void*, long, long)"/>.
+        /// Overlapping buffers are copied on one thread, because chunks copied in parallel would read bytes another
+        /// chunk has already overwritten.
         /// </summary>
         public static void Copy(byte* source, byte* destination, long byteCount) {
-            ForEachChunk(byteCount, (start, length) => Buffer.MemoryCopy(source + start, destination + start, length, length));
+            if (source < destination + byteCount && destination < source + byteCount) {
+                Buffer.MemoryCopy(source, destination, byteCount, byteCount);
+                return;
+            }
+
+            ForEachChunk(
+                byteCount,
+                (start, length) => Buffer.MemoryCopy(source + start, destination + start, length, length));
         }
 
         private static void ForEachChunk(long byteCount, Action<long, long> action) {
             long chunks = (byteCount + ChunkBytes - 1) / ChunkBytes;
+
             Parallel.For(0L, chunks, chunk => {
                 long start = chunk * ChunkBytes;
                 action(start, Math.Min(ChunkBytes, byteCount - start));

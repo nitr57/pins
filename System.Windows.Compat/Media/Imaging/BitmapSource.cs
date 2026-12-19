@@ -330,11 +330,14 @@ namespace System.Windows.Media.Imaging {
             int maxRowsToCopy = bufferSize / (stride > 0 ? stride : 1);
             int rowsToCopy = System.Math.Min(pixelHeight, maxRowsToCopy);
 
+            IntPtr destination = mat.Data;
+            int destinationStep = (int)mat.Step();
+
             void CopyRow(int y) {
                 IntPtr srcPtr = buffer + (y * stride);
-                IntPtr dstPtr = mat.Data + (y * (int)mat.Step());
+                IntPtr dstPtr = destination + (y * destinationStep);
                 unsafe {
-                    System.Buffer.MemoryCopy(srcPtr.ToPointer(), dstPtr.ToPointer(), mat.Step(), rowBytes);
+                    System.Buffer.MemoryCopy(srcPtr.ToPointer(), dstPtr.ToPointer(), destinationStep, rowBytes);
                 }
             }
 

@@ -70,6 +70,27 @@ namespace NINA.Test.SystemWindowsCompat {
             Assert.That(destination, Is.EqualTo(expected));
         }
 
+        [TestCase(1)]
+        [TestCase(-1)]
+        [TestCase((int)PixelMemory.ChunkBytes + 3)]
+        [TestCase(-(int)PixelMemory.ChunkBytes - 3)]
+        public unsafe void Copy_OverlappingRanges_MovesTheBytesLikeMemoryCopy(int shift) {
+            long size = (3 * PixelMemory.ChunkBytes) + 17;
+            int offset = (int)PixelMemory.ChunkBytes + Guard;
+            var actual = CompatTestPixels.RandomBytes((int)size + (2 * offset), seed: shift);
+            var expected = (byte[])actual.Clone();
+
+            fixed (byte* buffer = actual) {
+                PixelMemory.Copy(buffer + offset, buffer + offset + shift, size);
+            }
+
+            fixed (byte* buffer = expected) {
+                Buffer.MemoryCopy(buffer + offset, buffer + offset + shift, size, size);
+            }
+
+            Assert.That(actual, Is.EqualTo(expected));
+        }
+
         [TestCase(7, 5)]
         [TestCase(CompatTestPixels.LargeWidth, 1100)]
         public void Clear_Mat_ZeroesEveryByte(int width, int height) {

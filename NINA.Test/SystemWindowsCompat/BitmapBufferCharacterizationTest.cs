@@ -296,6 +296,32 @@ namespace NINA.Test.SystemWindowsCompat {
             Assert.That(buffer, Is.EqualTo(new byte[] { 1, 2, 3 }));
         }
 
+        /// <summary>
+        /// A BitmapSource wrapping a caller's Mat can be copied into memory that overlaps its own pixels; the single
+        /// memcpy of the earlier code moved the bytes like memmove.
+        /// </summary>
+        [TestCase(0, TestName = "{m}(destination one row before)")]
+        [TestCase(2, TestName = "{m}(destination one row after)")]
+        public void CopyPixels_IntoOverlappingMemory_MatchesTheEarlierCode(int destinationRow) {
+            int height = CompatTestPixels.LargeHeight(2);
+            var rows = new OpenCvSharp.Rect(0, 1, CompatTestPixels.LargeWidth, height);
+            using var actual = new Mat(height + 2, CompatTestPixels.LargeWidth, MatType.CV_16UC1);
+            CompatTestPixels.Fill(actual, seed: 21);
+            using var expected = actual.Clone();
+            int stride = (int)actual.Step();
+
+            using (var region = new Mat(actual, rows))
+            using (var source = new BitmapSource(region)) {
+                source.CopyPixels(Int32Rect.Empty, actual.Data + (destinationRow * stride), height * stride, stride);
+            }
+
+            using (var region = new Mat(expected, rows)) {
+                LegacyCompatImaging.CopyPixels(region, Int32Rect.Empty, expected.Data + (destinationRow * stride), height * stride, stride);
+            }
+
+            Assert.That(CompatTestPixels.Bytes(actual), Is.EqualTo(CompatTestPixels.Bytes(expected)));
+        }
+
         private static byte[] LegacyBitmapFromSource(BitmapSource source, DrawingPixelFormat target) {
             using var mat = LegacyCompatImaging.ZeroedMat(source.PixelWidth, source.PixelHeight, DrawingBitmapFormats.MatTypeOf(target));
             int stride = (int)mat.Step();
