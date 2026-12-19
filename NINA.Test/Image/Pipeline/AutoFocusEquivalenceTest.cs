@@ -25,24 +25,28 @@ namespace NINA.Test.Image.Pipeline {
     /// detected star and the focus position are identical with the upstream code and the pins pipeline.
     /// </summary>
     /// <remarks>
-    /// The series is generated in memory for a 1936 x 1216 px sensor, wider than 1552 px so the star detection resizes
-    /// as it does for real cameras. <c>NINA.Benchmark --compare-autofocus</c> runs the same replay on 26 and 60 MP series.
+    /// The series are generated in memory for sensors wider than 1552 px, so the star detection resizes as it does for
+    /// real cameras. <c>NINA.Benchmark --compare-autofocus</c> runs the same replay on 26 and 60 MP series.
     /// Each run leaves an autofocus report in <see cref="AutoFocusVM.ReportDirectory"/>, which the test deletes.
     /// </remarks>
     [TestFixture]
     public class AutoFocusEquivalenceTest {
-        private static readonly SensorSpec Sensor = new(2, "IMX174", 1936, 1216, 5.86);
+        // On a debayered frame the star detection finds about 2 stars per MP, so the colour sensor is larger: on 2 MP some
+        // frames have no star, and the autofocus stops there
+        private static readonly Dictionary<string, SensorSpec> Sensors = new() {
+            ["mono"] = new(2, "IMX174", 1936, 1216, 5.86),
+            ["osc"] = new(6, "IMX178", 3096, 2080, 2.4),
+        };
 
         private static readonly Lazy<Dictionary<string, FocusSeries>> Series = new(GenerateSeries);
 
         private static IEnumerable<TestCaseData> Cases() {
-            foreach (var type in StarFieldGenerator.Types) {
+            foreach (var type in Sensors.Keys) {
                 foreach (var autoFocusCase in AutoFocusCase.All) {
-                    // Sobel and Laplace barely change with focus on a sparse star field, see NINA.Benchmark/README.md. Star HFR
-                    // on OSC detects about 2 stars per MP, too few on this sensor; --compare-autofocus covers 26 and 60 MP.
+                    // Sobel and Laplace barely change with focus on a sparse star field and can walk out of the series, see
+                    // NINA.Benchmark/README.md
                     var findsFocus = autoFocusCase.Method == AFMethodEnum.STARHFR
-                        ? type == "mono"
-                        : autoFocusCase.ContrastMethod == ContrastDetectionMethodEnum.Statistics;
+                        || autoFocusCase.ContrastMethod == ContrastDetectionMethodEnum.Statistics;
 
                     yield return new TestCaseData(type, autoFocusCase, findsFocus).SetArgDisplayNames(type, autoFocusCase.ToString());
                 }
@@ -60,14 +64,14 @@ namespace NINA.Test.Image.Pipeline {
             pins.Fingerprint.Should().Be(upstream.Fingerprint);
             upstream.Exposures.Should().OnlyContain(exposure => exposure.Pins == false, "the upstream code prepares and measures");
             pins.Exposures.Should().OnlyContain(exposure => exposure.Pins == true, "the pins code prepares and measures");
-            upstream.Errors.Should().BeEmpty();
             upstream.Points.Should().NotBeEmpty();
 
             if (autoFocusCase.Method == AFMethodEnum.STARHFR) {
-                upstream.Exposures.Should().Contain(exposure => exposure.Stars > 0);
+                upstream.Exposures.Should().OnlyContain(exposure => exposure.Stars > 0);
             }
 
             if (findsFocus) {
+                upstream.Errors.Should().BeEmpty();
                 upstream.Position.Should().BeApproximately(series.BestFocusPosition, series.StepSize / 4d);
             }
         }
@@ -81,20 +85,20 @@ namespace NINA.Test.Image.Pipeline {
         }
 
         private static Dictionary<string, FocusSeries> GenerateSeries() {
-            var files = new Dictionary<string, MemoryStream>();
+            return Sensors.ToDictionary(entry => entry.Key, entry => {
+                var (type, sensor) = (entry.Key, entry.Value);
+                var files = new Dictionary<string, MemoryStream>();
 
-            StarFieldGenerator.GenerateSize(
-                Sensor,
-                [StarFieldGenerator.FocusVariant],
-                StarFieldGenerator.Types,
-                name => files[name] = new MemoryStream(),
-                new ParallelOptions());
+                StarFieldGenerator.GenerateSize(
+                    sensor,
+                    [StarFieldGenerator.FocusVariant],
+                    [type],
+                    name => files[name] = new MemoryStream(),
+                    new ParallelOptions());
 
-            return StarFieldGenerator.Types.ToDictionary(type => type, type => {
-                var name = $"{Sensor.Mp}mp_{Sensor.Name}_{type}";
-                var fits = files.Keys.Where(file => file.StartsWith(name + "_", StringComparison.Ordinal) && file.EndsWith(".fits", StringComparison.Ordinal));
+                var fits = files.Keys.Where(file => file.EndsWith(".fits", StringComparison.Ordinal));
 
-                return FocusSeries.Read(name, fits, file => new MemoryStream(files[file].ToArray(), writable: false));
+                return FocusSeries.Read($"{sensor.Mp}mp_{sensor.Name}_{type}", fits, file => new MemoryStream(files[file].ToArray(), writable: false));
             });
         }
     }

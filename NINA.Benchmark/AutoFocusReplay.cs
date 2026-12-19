@@ -158,9 +158,10 @@ namespace NINA.Benchmark {
         public string StarList { get; init; } = "";
 
         /// <summary>
-        /// True when the pins pipeline prepared the image and, for Star HFR, the pins star detection measured it; false when
-        /// the upstream code did both; null for a mix, for example a pins image that the star detection passed on to the
-        /// upstream code. Not part of the fingerprint, because it differs between the pipelines by design.
+        /// True when the pins pipeline prepared the image and, for Star HFR, the pins star detection takes it; false when the
+        /// upstream code prepared it with the upstream pipeline selected; null for a mix, for example a pins image that the
+        /// star detection passes on to the upstream code. Not part of the fingerprint: it differs between the pipelines by
+        /// design.
         /// </summary>
         [JsonIgnore]
         public bool? Pins { get; init; }
