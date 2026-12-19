@@ -41,6 +41,7 @@ See [README.md](README.md#target-crossing-prediction) for commands, measurement 
 - `ImagePipelineFrames.cs` names the frames and draws the deterministic synthetic star fields. Optional FITS frames come from `PINS_BENCH_FITS_DIR`.
 - `ImagePipelineWorkload.cs` drives the public entry points with the options of a fresh profile: the exposure data factories, statistics, render, debayer, stretch, star detection and saving. `ProcessLightFrame` mirrors one light frame of a headless sequence.
 - `ImagePipelinePeakMemory.cs` runs complete light frames in one child process per configuration and reports peak working set, allocation and GC counts, which BenchmarkDotNet does not measure.
+- `StarFields/` holds the generator of synthetic star-field FITS frames with JSON ground truth (`--generate-starfields`) and their validator (`--validate-starfields`). `Program.Main` handles both commands before it registers the pins pipeline; the code uses only the base class library, and `NINA.Test` compiles it in for its unit tests. See [StarFields/README.md](StarFields/README.md).
 
 Each measured call creates its image data inside the pipeline scope, because statistics and rendered images keep the pipeline and the results of the call that created them. Iteration setups build each stage's input outside the measurement. The jobs run in process so the native libraries staged next to the executable load. See [README.md](README.md#image-pipeline) for commands, measurement scope and results.
 
