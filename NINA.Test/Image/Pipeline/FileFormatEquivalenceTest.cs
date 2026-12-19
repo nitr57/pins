@@ -198,6 +198,31 @@ namespace NINA.Test.Image.Pipeline {
             }
         }
 
+        private static IEnumerable<TestCaseData> InMemoryFitsCases() {
+            return LoadCases().Where(data => ((FileSaveInfo)data.Arguments[1]!).FileType == FileTypeEnum.FITS);
+        }
+
+        /// <summary>
+        /// INDI cameras deliver a FITS image as bytes, which <c>FITS.Load</c> reads without a file.
+        /// </summary>
+        [TestCaseSource(nameof(InMemoryFitsCases))]
+        public async Task LoadFitsFromMemory_IsIdentical(Source source, FileSaveInfo template) {
+            var path = await Equivalence.RunAsync(optimized: false, () => Save(source, template, Path.Combine(directory, "reference")));
+            var bytes = File.ReadAllBytes(path);
+            var isBayered = source == Source.Colour;
+
+            var (upstream, pins) = await Equivalence.RunBothAsync(async () => {
+                var environment = new PipelineTestEnvironment();
+                var imageData = await FITS.Load((byte[])bytes.Clone(), isBayered, environment.ImageDataFactory, CancellationToken.None);
+
+                return (Data: ImageDataSnapshot.Of(imageData), MetaData: HeaderCards(imageData));
+            });
+
+            ImageDataSnapshot.AssertEqual(upstream.Data, pins.Data, "loaded image data");
+            Equivalence.AssertSequenceEqual(upstream.MetaData, pins.MetaData, "loaded metadata as FITS header cards");
+            Assert.That(upstream.MetaData, Has.Some.Contains("M 42"), "the reference reads the metadata");
+        }
+
         /// <summary>
         /// Saves under both settings, each into its own directory, and compares the masked file bytes.
         /// </summary>

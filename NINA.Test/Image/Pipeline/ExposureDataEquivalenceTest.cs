@@ -73,6 +73,7 @@ namespace NINA.Test.Image.Pipeline {
 
                 Exception? threeDimensions = null;
                 Exception? floats = null;
+
                 try {
                     environment.ExposureDataFactory.CreateFlipped2DExposureData(new ushort[2, 2, 2], 16, false, TestMetaData.Create());
                 } catch (Exception ex) {
