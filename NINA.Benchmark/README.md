@@ -185,7 +185,7 @@ BenchmarkDotNet does not report peak memory. The peak-memory mode runs `LightFra
 nice -n 19 ionice -c 3 NINA.Benchmark/bin/Release/net10.0/linux-x64/NINA.Benchmark --image-pipeline-peak-memory [light frames]
 ```
 
-The optional count processes several light frames in each process, as a sequence does. The default is 1. Each child process runs the same executable with `--image-pipeline-light-frames <frame> <True|False> [light frames]`; that command can also be run on its own. The environment variables above apply to both.
+The optional count processes several light frames in each process, as a sequence does. The default is 1. A count below 1, or arguments that cannot be read, print the usage and set exit code 2. Each child process runs the same executable with `--image-pipeline-light-frames <frame> <True|False> [light frames]`; that command can also be run on its own. The environment variables above apply to both.
 
 The child builds the input frame, collects garbage, records the working set (`Before run`), resets the kernel's peak counter through `/proc/self/clear_refs` and then processes the light frames. The table reports:
 

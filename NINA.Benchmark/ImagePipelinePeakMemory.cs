@@ -26,6 +26,12 @@ namespace NINA.Benchmark {
         public const string RunAllArgument = "--image-pipeline-peak-memory";
         public const string RunOneArgument = "--image-pipeline-light-frames";
 
+        public const string Usage = """
+            Usage:
+              NINA.Benchmark --image-pipeline-peak-memory [light frames, at least 1]
+              NINA.Benchmark --image-pipeline-light-frames <frame> <True|False> [light frames, at least 1]
+            """;
+
         private const string ResultPrefix = "RESULT ";
         private const double MiB = 1024 * 1024;
 
@@ -109,7 +115,8 @@ namespace NINA.Benchmark {
                 ["checksum"] = checksum.ToString("x16", CultureInfo.InvariantCulture)
             };
 
-            Console.WriteLine(ResultPrefix + string.Join(" ", fields.Select(field => $"{field.Key}={field.Value}")));
+            // Tab-separated: a frame name from PINS_BENCH_FITS_DIR can contain spaces
+            Console.WriteLine(ResultPrefix + string.Join('\t', fields.Select(field => $"{field.Key}={field.Value}")));
         }
 
         private static Dictionary<string, string> RunChild(string frameName, bool optimized, int lightFrames) {
@@ -141,7 +148,7 @@ namespace NINA.Benchmark {
 
             return line[ResultPrefix.Length..]
                 .Trim()
-                .Split(' ')
+                .Split('\t')
                 .Select(field => field.Split('=', 2))
                 .ToDictionary(pair => pair[0], pair => pair[1]);
         }
