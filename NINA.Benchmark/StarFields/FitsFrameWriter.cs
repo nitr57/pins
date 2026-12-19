@@ -67,6 +67,22 @@ namespace NINA.Benchmark.StarFields {
             SensorDefects? defects,
             ParallelOptions parallel) {
 
+            using var file = new FileStream(path, FileMode.Create, FileAccess.Write, FileShare.None, 1 << 20);
+
+            return Write(file, sensor, mono, image, seed, header, defects, parallel);
+        }
+
+        /// <summary>Writes the frame to a stream, for example a file or memory.</summary>
+        public static (int Min, int Max) Write(
+            Stream output,
+            SensorSpec sensor,
+            bool mono,
+            float[] image,
+            uint seed,
+            byte[] header,
+            SensorDefects? defects,
+            ParallelOptions parallel) {
+
             int w = sensor.W, h = sensor.H;
             var random = new StarFieldRandom(seed);
             var readNoise = Camera.ReadNoise;
@@ -89,8 +105,7 @@ namespace NINA.Benchmark.StarFields {
             double spareU = 0, spareV = 0;
             int overrideIndex = 0, min = 65535, max = 0;
 
-            using var file = new FileStream(path, FileMode.Create, FileAccess.Write, FileShare.None, 1 << 20);
-            file.Write(header);
+            output.Write(header);
 
             for (var y0 = 0; y0 < h; y0 += BandRows) {
                 var rows = Math.Min(BandRows, h - y0);
@@ -192,12 +207,12 @@ namespace NINA.Benchmark.StarFields {
                     }
                 }
 
-                file.Write(bytes, 0, 2 * count);
+                output.Write(bytes, 0, 2 * count);
             }
 
             var dataLength = (long)w * h * 2;
             var padding = (dataLength + BlockSize - 1) / BlockSize * BlockSize - dataLength;
-            file.Write(new byte[padding]);
+            output.Write(new byte[padding]);
 
             return (min, max);
         }

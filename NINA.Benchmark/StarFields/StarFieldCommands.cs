@@ -26,7 +26,7 @@ namespace NINA.Benchmark.StarFields {
 
         private const string Usage = """
             Usage:
-              NINA.Benchmark --generate-starfields <output directory> [--sizes 10,26,...] [--variants focused,defects,defocus,coma,tilt]
+              NINA.Benchmark --generate-starfields <output directory> [--sizes 10,26,...] [--variants focused,defects,defocus,coma,tilt,focus]
                              [--sensors mono,osc] [--threads 6]
               NINA.Benchmark --validate-starfields <directory>
             """;
@@ -59,8 +59,8 @@ namespace NINA.Benchmark.StarFields {
                         break;
 
                     case "--variants":
-                        if (!values.All(StarFieldGenerator.Variants.Contains)) {
-                            return Fail($"Variants are {string.Join(",", StarFieldGenerator.Variants)}.");
+                        if (!values.All(v => StarFieldGenerator.Variants.Contains(v) || v == StarFieldGenerator.FocusVariant)) {
+                            return Fail($"Variants are {string.Join(",", StarFieldGenerator.Variants)},{StarFieldGenerator.FocusVariant}.");
                         }
 
                         variants = [.. values];

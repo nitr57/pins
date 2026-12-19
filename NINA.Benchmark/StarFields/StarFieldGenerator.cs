@@ -16,6 +16,7 @@
 
 using System.Diagnostics;
 using System.Globalization;
+using System.Text;
 using System.Text.Json;
 
 namespace NINA.Benchmark.StarFields {
@@ -73,6 +74,19 @@ namespace NINA.Benchmark.StarFields {
         public static readonly string[] Variants = ["focused", "defects", "defocus", "coma", "tilt"];
         public static readonly string[] Types = ["mono", "osc"];
 
+        /// <summary>The focus series: only on request, so the default set stays the same.</summary>
+        public const string FocusVariant = "focus";
+
+        // focus: frames at focuser positions FocusCentre + k * FocusStepSize, k = -FocusSteps..FocusSteps. One step changes the
+        // geometric blur diameter by FocusStepBlurPx, and the best focus lies FocusOffsetSteps above the centre frame, between
+        // two frames as in a real run. The built-in autofocus starts at the centre and moves 4 steps out by default, and further
+        // when its curve needs more points on one side, so the series reaches 6 steps to either side.
+        public const int FocusSteps = 6;
+        public const int FocusCentre = 10000;
+        public const int FocusStepSize = 100;
+        public const double FocusStepBlurPx = 5;
+        public const double FocusOffsetSteps = 0.3;
+
         /// <summary>200/750 f/3.75 Newtonian with a 70 mm secondary, 3" focuser and ideal coma corrector, unbinned.</summary>
         public static readonly ScopeSpec Scope = new() {
             Name = "200/750 f/3.75 Newtonian, 70 mm secondary, 3\" focuser, ideal coma corrector",
@@ -120,14 +134,15 @@ namespace NINA.Benchmark.StarFields {
             var watch = Stopwatch.StartNew();
 
             foreach (var sensor in Sensors.Where(s => sizes.Contains(s.Mp))) {
-                GenerateSize(sensor, variants, types, output, parallel);
+                GenerateSize(sensor, variants, types, name => new FileStream(Path.Combine(output, name), FileMode.Create, FileAccess.Write, FileShare.None, 1 << 20), parallel);
             }
 
             Console.WriteLine($"all done in {watch.Elapsed.TotalMinutes.ToString("F1", CultureInfo.InvariantCulture)} min");
             StarFieldReadme.Write(output);
         }
 
-        private static void GenerateSize(SensorSpec sensor, IReadOnlyCollection<string> variants, IReadOnlyCollection<string> types, string output, ParallelOptions parallel) {
+        /// <summary>Writes the frames of one sensor; <paramref name="create"/> opens the output for a file name.</summary>
+        internal static void GenerateSize(SensorSpec sensor, IReadOnlyCollection<string> variants, IReadOnlyCollection<string> types, Func<string, Stream> create, ParallelOptions parallel) {
             var watch = Stopwatch.StartNew();
             var (stars, starSeed) = MakeStars(sensor);
             var probe = new Newtonian(Scope with { Nx = sensor.W, Ny = sensor.H, Pixel = sensor.Pix });
@@ -139,14 +154,19 @@ namespace NINA.Benchmark.StarFields {
             var imageOsc = new float[sensor.W * sensor.H];
             var passes = new[] { "focused", "defocus", "coma", "tilt" }
                 .Where(p => variants.Contains(p) || (p == "focused" && variants.Contains("defects")))
-                .ToArray();
+                .Select(p => (Pass: p, FocusStep: 0))
+                .ToList();
             var boostIds = BoostedStars(sensor, stars);
+
+            if (variants.Contains(FocusVariant)) {
+                passes.AddRange(Enumerable.Range(-FocusSteps, 2 * FocusSteps + 1).Select(step => (FocusVariant, step)));
+            }
 
             Console.WriteLine($"{sensor.Mp} MP {sensor.Name} {sensor.W}x{sensor.H}: {stars.Length} stars, exptime {exptime.ToString("F1", CultureInfo.InvariantCulture)} s");
 
-            foreach (var pass in passes) {
+            foreach (var (pass, focusStep) in passes) {
                 var passWatch = Stopwatch.StartNew();
-                var (scope, optics) = BuildScope(sensor, pass);
+                var (scope, optics) = BuildScope(sensor, pass, focusStep);
                 var grid = PsfGrid.Compute(scope, sensor, GridNx, parallel);
                 Array.Clear(imageMono);
                 Array.Clear(imageOsc);
@@ -154,6 +174,7 @@ namespace NINA.Benchmark.StarFields {
                 var (records, kept) = RenderStars(scope, sensor, stars, imageMono, imageOsc, pass == "focused" ? boostIds : new OrderedDictionary<int, double>(), parallel);
                 var renderSeconds = passWatch.Elapsed.TotalSeconds;
                 var outputVariants = pass == "focused" ? new[] { "focused", "defects" }.Where(variants.Contains).ToArray() : [pass];
+                int? focuserPosition = pass == FocusVariant ? FocusCentre + focusStep * FocusStepSize : null;
 
                 foreach (var variant in outputVariants) {
                     if (variant == "defects") {
@@ -167,12 +188,17 @@ namespace NINA.Benchmark.StarFields {
                             continue;
                         }
 
-                        var frame = new FrameRequest(sensor, type, typeIndex, variant, starSeed, exptime, zeroPoint, optics, grid, stars, records, boostIds);
-                        WriteFrame(frame, type == "mono" ? imageMono : imageOsc, output, parallel);
+                        // The focus series draws its noise from its own seed domain, one seed per frame
+                        var noiseSeed = focuserPosition != null
+                            ? StarFieldRandom.SeedOf(5, sensor.Mp, typeIndex, focusStep + FocusSteps)
+                            : StarFieldRandom.SeedOf(2, sensor.Mp, typeIndex, Array.IndexOf(Variants, variant == "defects" ? "focused" : variant));
+                        var frame = new FrameRequest(sensor, type, typeIndex, variant, focuserPosition, noiseSeed, starSeed, exptime, zeroPoint, optics, grid, stars, records, boostIds);
+                        WriteFrame(frame, type == "mono" ? imageMono : imageOsc, create, parallel);
                     }
                 }
 
-                Console.WriteLine($"  pass {pass}: render {renderSeconds.ToString("F1", CultureInfo.InvariantCulture)} s, total {passWatch.Elapsed.TotalSeconds.ToString("F1", CultureInfo.InvariantCulture)} s");
+                var passName = focuserPosition != null ? $"{pass} {focuserPosition}" : pass;
+                Console.WriteLine($"  pass {passName}: render {renderSeconds.ToString("F1", CultureInfo.InvariantCulture)} s, total {passWatch.Elapsed.TotalSeconds.ToString("F1", CultureInfo.InvariantCulture)} s");
             }
 
             Console.WriteLine($"  {sensor.Mp} MP done in {watch.Elapsed.TotalSeconds.ToString("F1", CultureInfo.InvariantCulture)} s");
@@ -250,7 +276,7 @@ namespace NINA.Benchmark.StarFields {
 
         // ---------- optics ----------
 
-        private static (Newtonian Scope, JsonFields Optics) BuildScope(SensorSpec sensor, string variant) {
+        private static (Newtonian Scope, JsonFields Optics) BuildScope(SensorSpec sensor, string variant, int focusStep) {
             var sc = Scope with { Nx = sensor.W, Ny = sensor.H, Pixel = sensor.Pix };
             var fRatio = sc.F / sc.D;
             var pixMM = sensor.Pix * 1e-3;
@@ -272,6 +298,24 @@ namespace NINA.Benchmark.StarFields {
                     info.Add("donutDiameterPx", DonutPx);
                     info.Add("defocusMm", JsMath.RoundTo(DonutPx * pixMM * fRatio, 4));
                     info.Add("side", "extra-focal");
+                    break;
+                }
+
+                case FocusVariant: {
+                    // A higher focuser position moves the sensor outwards (extra-focal), as on most focusers
+                    var f0 = new Newtonian(sc).BestFocusAt([0, 0]);
+                    var stepMm = FocusStepBlurPx * pixMM * fRatio;
+                    var defocusMm = (focusStep - FocusOffsetSteps) * stepMm;
+                    scope = new Newtonian(sc, new MisalignmentState { Focus = f0 + defocusMm });
+                    info.Add("focuser", new JsonFields {
+                        { "position", FocusCentre + focusStep * FocusStepSize },
+                        { "stepSize", FocusStepSize },
+                        { "bestFocusPosition", FocusCentre + FocusOffsetSteps * FocusStepSize },
+                        { "stepUm", JsMath.RoundTo(stepMm * 1e3, 3) },
+                    });
+                    info.Add("defocusMm", JsMath.RoundTo(defocusMm, 4));
+                    info.Add("blurDiameterPx", JsMath.RoundTo(Math.Abs(focusStep - FocusOffsetSteps) * FocusStepBlurPx, 2));
+                    info.Add("side", defocusMm > 0 ? "extra-focal" : "intra-focal");
                     break;
                 }
 
@@ -517,14 +561,13 @@ namespace NINA.Benchmark.StarFields {
             }
         }
 
-        private static void WriteFrame(FrameRequest frame, float[] image, string output, ParallelOptions parallel) {
-            var (sensor, type, typeIndex, variant) = (frame.Sensor, frame.Type, frame.TypeIndex, frame.Variant);
+        private static void WriteFrame(FrameRequest frame, float[] image, Func<string, Stream> create, ParallelOptions parallel) {
+            var (sensor, type, typeIndex, variant, noiseSeed) = (frame.Sensor, frame.Type, frame.TypeIndex, frame.Variant, frame.NoiseSeed);
             var osc = type == "osc";
-            var name = $"{sensor.Mp}mp_{sensor.Name}_{type}_{variant}";
-            var noiseSeed = StarFieldRandom.SeedOf(2, sensor.Mp, typeIndex, Array.IndexOf(Variants, variant == "defects" ? "focused" : variant));
+            var name = $"{sensor.Mp}mp_{sensor.Name}_{type}_{variant}{frame.FocuserPosition?.ToString("D5", CultureInfo.InvariantCulture)}";
             var skyAdu = (osc ? Camera.SkyRgb[1] * Camera.SkyE * Camera.BayerTransmission : Camera.SkyE) / Camera.Gain;
             var defects = variant == "defects" ? SensorDefects.Create(sensor, typeIndex, skyAdu) : null;
-            var header = FitsHeader(sensor, osc, frame.Exptime, [
+            var header = FitsHeader(sensor, osc, frame.Exptime, frame.FocuserPosition, [
                 $"PINS synthetic test frame. Variant: {variant}. Sensor type: {type}.",
                 $"Seeds: stars {frame.StarSeed}, noise {noiseSeed}{(defects != null ? $", defects {defects.Seed}" : "")}.",
                 $"Ground truth: {name}.json",
@@ -532,14 +575,22 @@ namespace NINA.Benchmark.StarFields {
             ]);
 
             var watch = Stopwatch.StartNew();
-            var (pixelMin, pixelMax) = FitsFrameWriter.Write(Path.Combine(output, name + ".fits"), sensor, !osc, image, noiseSeed, header, defects, parallel);
+            int pixelMin, pixelMax;
+
+            using (var fits = create(name + ".fits")) {
+                (pixelMin, pixelMax) = FitsFrameWriter.Write(fits, sensor, !osc, image, noiseSeed, header, defects, parallel);
+            }
+
             var json = Sidecar(frame, name, noiseSeed, defects, pixelMin, pixelMax, out var saturated);
-            File.WriteAllText(Path.Combine(output, name + ".json"), json);
+
+            using (var sidecar = create(name + ".json")) {
+                sidecar.Write(Encoding.UTF8.GetBytes(json));
+            }
 
             Console.WriteLine($"  {name}: {watch.Elapsed.TotalSeconds.ToString("F1", CultureInfo.InvariantCulture)} s write, min {pixelMin} max {pixelMax}, saturated {saturated}");
         }
 
-        private static byte[] FitsHeader(SensorSpec sensor, bool osc, double exptime, string[] comments) {
+        private static byte[] FitsHeader(SensorSpec sensor, bool osc, double exptime, int? focuserPosition, string[] comments) {
             var cards = new List<string> {
                 FitsFrameWriter.Card("SIMPLE", true, "conforms to FITS standard"),
                 FitsFrameWriter.Card("BITPIX", 16, "unsigned 16-bit via BZERO"),
@@ -567,6 +618,11 @@ namespace NINA.Benchmark.StarFields {
             cards.Add(FitsFrameWriter.Card("FOCALLEN", Scope.F, "[mm]"));
             cards.Add(FitsFrameWriter.Card("APTDIA", Scope.D, "[mm]"));
             cards.Add(FitsFrameWriter.Card("EGAIN", Camera.Gain, "[e-/ADU]"));
+
+            if (focuserPosition != null) {
+                cards.Add(FitsFrameWriter.Card("FOCUSPOS", focuserPosition.Value, "[step] focuser position"));
+            }
+
             cards.AddRange(comments.Select(FitsFrameWriter.CommentCard));
 
             return FitsFrameWriter.Header(cards);
@@ -713,6 +769,8 @@ namespace NINA.Benchmark.StarFields {
         string Type,
         int TypeIndex,
         string Variant,
+        int? FocuserPosition,
+        uint NoiseSeed,
         uint StarSeed,
         double Exptime,
         double ZeroPoint,
