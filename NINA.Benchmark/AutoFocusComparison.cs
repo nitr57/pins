@@ -59,7 +59,15 @@ namespace NINA.Benchmark {
 
             try {
                 series = FindSeries(args[0]);
-            } catch (Exception e) when (e is IOException or InvalidDataException or KeyNotFoundException or System.Text.Json.JsonException) {
+            } catch (Exception e) when (e is IOException
+                or UnauthorizedAccessException
+                or InvalidDataException
+                or System.Text.Json.JsonException
+                or KeyNotFoundException
+                or InvalidOperationException
+                or FormatException) {
+
+                // A missing or malformed sidecar, or a sidecar field of the wrong type
                 Console.Error.WriteLine($"Cannot read the focus series: {e.Message}");
 
                 return 2;

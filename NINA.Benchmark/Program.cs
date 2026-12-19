@@ -33,6 +33,13 @@ namespace NINA.Benchmark {
                 return;
             }
 
+            // Path.GetFullPath("") would throw in the middle of a run
+            if (Environment.GetEnvironmentVariable(ImagePipelineWorkload.ScratchDirectoryVariable) is "") {
+                Console.Error.WriteLine($"{ImagePipelineWorkload.ScratchDirectoryVariable} is empty. Unset it or name a directory.");
+                Environment.ExitCode = 2;
+                return;
+            }
+
             // Registers the pins pipeline itself, after redirecting the log
             if (args.Length > 0 && args[0] == AutoFocusComparison.Argument) {
                 Environment.ExitCode = AutoFocusComparison.Run(args[1..]);
