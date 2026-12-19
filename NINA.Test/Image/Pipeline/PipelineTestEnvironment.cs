@@ -24,7 +24,7 @@ namespace NINA.Test.Image.Pipeline {
     /// <summary>
     /// Profile values the image pipeline reads. The defaults switch every optional behaviour off.
     /// </summary>
-    internal sealed record PipelineProfile {
+    public sealed record PipelineProfile {
         public bool Create32BitData { get; init; }
 
         public double InnerCropRatio { get; init; } = 1d;
