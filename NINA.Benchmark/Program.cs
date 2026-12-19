@@ -30,7 +30,21 @@ namespace NINA.Benchmark {
                 return;
             }
 
+            if (args.Length is 1 or 2 && args[0] == ImagePipelinePeakMemory.RunAllArgument) {
+                ImagePipelinePeakMemory.RunAll(LightFrameCount(args, 1));
+                return;
+            }
+
+            if (args.Length is 3 or 4 && args[0] == ImagePipelinePeakMemory.RunOneArgument) {
+                ImagePipelinePeakMemory.RunLightFrames(args[1], bool.Parse(args[2]), LightFrameCount(args, 3));
+                return;
+            }
+
             BenchmarkSwitcher.FromAssembly(typeof(Program).Assembly).Run(args);
+        }
+
+        private static int LightFrameCount(string[] args, int index) {
+            return args.Length > index ? int.Parse(args[index], System.Globalization.CultureInfo.InvariantCulture) : 1;
         }
     }
 }
