@@ -282,6 +282,43 @@ Run on 2026-12-19 at commit da27d19, same machine and commands as the baseline, 
 
 Peak memory, one light frame per process: Mono61MP 635 → 519 MiB, Rggb61MP 2176 → 2183 MiB; star detection sets the peak of the colour frame. Both settings found the same stars with the same HFR, and every run left the input frame unchanged.
 
+### Second Comparison
+
+Run on 2026-12-19 at commit fbde90a, which adds the pins star detection and the faster compatibility layer. The load average was 2 to 9.
+
+From this commit on, `Optimized=False` no longer equals the `unstable` branch: the upstream code paths run through the faster `System.Windows.Compat`, which is shared by both settings and by plugins such as Hocus Focus. The columns therefore show three states:
+
+- **unstable**: the `False` column of the first comparison, which matches the `unstable` branch.
+- **Upstream code, new compat**: `Optimized=False` in this run.
+- **pins pipeline**: `Optimized=True` in this run.
+
+| Case | Frame | unstable, ms | Upstream code, new compat, ms | pins pipeline, ms |
+| --- | --- | ---: | ---: | ---: |
+| `Render` | Mono61MP | 36.0 | 6.5 | 0.1 |
+| `Stretch` | Mono61MP | 110.7 | 25.0 | 7.3 |
+| `Stretch` | Rggb61MP | 303.1 | 67.2 | 17.5 |
+| `Debayer` | Rggb61MP | 329.2 | 106.9 | 30.0 |
+| `StretchUnlinked` | Rggb61MP | 386.2 | 129.0 | 26.3 |
+| `DetectStarsNormal` | Mono61MP | 509.1 | 505.3 | 50.5 |
+| `DetectStarsNormal` | Rggb61MP | 964.9 | 756.4 | 41.2 |
+| `DetectStarsHigh` | Mono61MP | 472.8 | 461.2 | 50.1 |
+| `DetectStarsHigh` | Rggb61MP | 838.7 | 610.6 | 38.3 |
+| `LightFrame` | Mono61MP | 772.5 | 691.7 | 87.7 |
+| `LightFrame` | Rggb61MP | 1663.5 | 1023.8 | 123.3 |
+
+`Statistics`, `SaveFitsLegacy` and `AscomToImageData` match the first comparison. The light frame uses the built-in star detection; with Hocus Focus selected, the detection step runs the plugin instead.
+
+Peak memory, one light frame per process:
+
+| Frame | Optimized | Light frame, ms | Peak working set, MiB | Allocated, MiB | Stars | HFR |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| Mono61MP | False | 923 | 633 | 890 | 807 | 2.665 |
+| Mono61MP | True | 230 | 373 | 29 | 807 | 2.665 |
+| Rggb61MP | False | 1336 | 2174 | 1344 | 786 | 2.800 |
+| Rggb61MP | True | 279 | 1448 | 515 | 786 | 2.800 |
+
+The single light frame includes JIT compilation. Every run left the input frame unchanged.
+
 ## Published Application Startup
 
 Run these commands from the solution root in PowerShell 7 using the repository's [.NET environment setup](../.agents/skills/nina-repository/references/testing-map.md#command-setup). Each publish destination must be empty.
