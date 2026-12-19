@@ -55,7 +55,11 @@ namespace NINA.Test.Benchmark.StarFields {
         public void Generate_DrawsTheNoiseOfEveryFrameFromItsOwnSeed() {
             var seeds = Files.Value
                 .Where(file => file.Key.EndsWith(".json", StringComparison.Ordinal))
-                .Select(file => JsonDocument.Parse(file.Value).RootElement.GetProperty("seeds").GetProperty("noise").GetUInt32())
+                .Select(file => {
+                    using var sidecar = JsonDocument.Parse(file.Value);
+
+                    return sidecar.RootElement.GetProperty("seeds").GetProperty("noise").GetUInt32();
+                })
                 .ToList();
             var variantSeeds = Enumerable.Range(0, StarFieldGenerator.Variants.Length).Select(index => StarFieldRandom.SeedOf(2, Sensor.Mp, 0, index));
 
@@ -73,15 +77,15 @@ namespace NINA.Test.Benchmark.StarFields {
             }
         }
 
-        [Test]
-        public void Generate_LeavesTheFocusSeriesOutOfTheDefaultSet() {
-            StarFieldGenerator.Variants.Should().NotContain(StarFieldGenerator.FocusVariant);
-        }
-
         private static Dictionary<string, byte[]> Generate() {
             var files = new Dictionary<string, MemoryStream>();
 
-            StarFieldGenerator.GenerateSize(Sensor, [StarFieldGenerator.FocusVariant], ["mono"], name => files[name] = new MemoryStream(), new ParallelOptions());
+            StarFieldGenerator.GenerateSize(
+                Sensor,
+                [StarFieldGenerator.FocusVariant],
+                ["mono"],
+                name => files[name] = new MemoryStream(),
+                new ParallelOptions());
 
             return files.ToDictionary(file => file.Key, file => file.Value.ToArray());
         }

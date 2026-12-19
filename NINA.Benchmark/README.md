@@ -321,7 +321,7 @@ The single light frame includes JIT compilation. Every run left the input frame 
 
 ## Autofocus
 
-`--compare-autofocus` shows that the built-in autofocus finds the same focus position with the pins pipeline as with the upstream code. It runs `AutoFocusVM.StartAutoFocus` on a focus series from the [star-field generator](StarFields/README.md#variants) instead of a camera and focuser: 13 frames of one star field at focuser positions 9400 to 10600, with best focus at 10030. Each series runs with Star HFR and every curve fitting, and with contrast detection and every contrast measure. Every run takes the frame at the position the autofocus asks for; a position outside the series stops the run.
+`--compare-autofocus` shows that the built-in autofocus finds the same focus position with the pins pipeline as with the upstream code. It runs `AutoFocusVM.StartAutoFocus` on a focus series from the [star-field generator](StarFields/README.md#variants) instead of a camera and focuser: 13 frames of one star field at focuser positions 9400 to 10600, with best focus at 10030. Each series runs with Star HFR and every curve fitting, and with contrast detection and every contrast measure. Every exposure gets the frame at the position the autofocus asks for; the exposure that validates the calculated position gets the nearest frame. A position outside the series stops the run.
 
 ```bash
 NINA.Benchmark --generate-starfields /path/to/focus --sizes 26 --sensors mono --variants focus
@@ -330,7 +330,7 @@ nice -n 19 ionice -c 3 NINA.Benchmark/bin/Release/net10.0/linux-x64/NINA.Benchma
 PINS_LEGACY_IMAGE_PIPELINE=1 nice -n 19 ionice -c 3 NINA.Benchmark/bin/Release/net10.0/linux-x64/NINA.Benchmark --compare-autofocus /path/to/focus
 ```
 
-The command takes every series in the directory and runs each autofocus method twice: with `ImagePipeline.Use(false)` (upstream) and `Use(true)` (pins). With `PINS_LEGACY_IMAGE_PIPELINE=1` the log starts with `Image pipeline: upstream, because PINS_LEGACY_IMAGE_PIPELINE=1`, and a third run without `Use` shows the rollback path of the field. Per series it prints the measurement of each frame and the focus position of each method. The comparison covers the autofocus report, every focus point, every exposure with its star count, HFR and a hash of all detected stars, and the reason a run stopped. The exit code is 0 when every run equals the upstream run in all of these, 1 when any value differs, and 2 for a usage error. The log and the autofocus reports go to `PINS_BENCH_SCRATCH_DIR`, by default `TestResults/autofocus`.
+The command takes every series in the directory and runs each autofocus method twice: with `ImagePipeline.Use(false)` (upstream) and `Use(true)` (pins). With `PINS_LEGACY_IMAGE_PIPELINE=1` the log starts with `Image pipeline: upstream, because PINS_LEGACY_IMAGE_PIPELINE=1`, and a third run without `Use` shows the rollback path of the field. Per series it prints the measurement of each frame and the focus position of each method. The comparison covers the autofocus report, every focus point with its error, every exposure with its star count, HFR and a hash of all detected stars, and the reason a run stopped. It also checks that each run took its own code: in the pins run the pins pipeline prepared every image and, for Star HFR, the pins star detection measured it; in the upstream and rollback runs the upstream code did both. The exit code is 0 when every run equals the upstream run in all of these and took its own code, 1 otherwise, and 2 when the arguments or the series cannot be read. The log and the autofocus reports go to `PINS_BENCH_SCRATCH_DIR`, by default `TestResults/autofocus`.
 
 Run on 2026-12-19 on `perf/image-pipeline`, with the default profile and the series' step size of 100 (4 initial offset steps, R² threshold 0.7). Upstream, pins and rollback gave identical results in every value of every run; each cell shows the focus position and its distance to best focus in steps:
 
@@ -365,7 +365,7 @@ Measurements of the 26 MP mono series, identical in all three runs. Stars and HF
 | 10500 | - | - | 102.2092 | 246.4520 | - |
 | 10600 | - | - | - | 246.5632 | - |
 
-One series per process with upstream, pins and rollback took 65 s at 26 MP mono, 92 s at 26 MP OSC, 144 s at 60 MP mono and 207 s at 60 MP OSC, with a peak working set of 1.8, 2.5, 3.0 and 4.4 GB. Only the frame in use is held in memory.
+One series per process with upstream, pins and rollback took 68 s at 26 MP mono, 91 s at 26 MP OSC, 146 s at 60 MP mono and 203 s at 60 MP OSC, with a peak working set of 1.9, 2.6, 3.5 and 4.3 GB. Only the frame in use is held in memory.
 
 `NINA.Test` runs the same replay in `AutoFocusEquivalenceTest` on a 1936 × 1216 px series generated in memory, mono and OSC, every method, in about 20 seconds.
 

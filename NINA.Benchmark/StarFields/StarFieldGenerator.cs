@@ -134,15 +134,24 @@ namespace NINA.Benchmark.StarFields {
             var watch = Stopwatch.StartNew();
 
             foreach (var sensor in Sensors.Where(s => sizes.Contains(s.Mp))) {
-                GenerateSize(sensor, variants, types, name => new FileStream(Path.Combine(output, name), FileMode.Create, FileAccess.Write, FileShare.None, 1 << 20), parallel);
+                GenerateSize(sensor, variants, types, Create, parallel);
             }
 
             Console.WriteLine($"all done in {watch.Elapsed.TotalMinutes.ToString("F1", CultureInfo.InvariantCulture)} min");
             StarFieldReadme.Write(output);
+
+            Stream Create(string name) {
+                return new FileStream(Path.Combine(output, name), FileMode.Create, FileAccess.Write, FileShare.None, 1 << 20);
+            }
         }
 
         /// <summary>Writes the frames of one sensor; <paramref name="create"/> opens the output for a file name.</summary>
-        internal static void GenerateSize(SensorSpec sensor, IReadOnlyCollection<string> variants, IReadOnlyCollection<string> types, Func<string, Stream> create, ParallelOptions parallel) {
+        internal static void GenerateSize(
+            SensorSpec sensor,
+            IReadOnlyCollection<string> variants,
+            IReadOnlyCollection<string> types,
+            Func<string, Stream> create,
+            ParallelOptions parallel) {
             var watch = Stopwatch.StartNew();
             var (stars, starSeed) = MakeStars(sensor);
             var probe = new Newtonian(Scope with { Nx = sensor.W, Ny = sensor.H, Pixel = sensor.Pix });
@@ -192,7 +201,21 @@ namespace NINA.Benchmark.StarFields {
                         var noiseSeed = focuserPosition != null
                             ? StarFieldRandom.SeedOf(5, sensor.Mp, typeIndex, focusStep + FocusSteps)
                             : StarFieldRandom.SeedOf(2, sensor.Mp, typeIndex, Array.IndexOf(Variants, variant == "defects" ? "focused" : variant));
-                        var frame = new FrameRequest(sensor, type, typeIndex, variant, focuserPosition, noiseSeed, starSeed, exptime, zeroPoint, optics, grid, stars, records, boostIds);
+                        var frame = new FrameRequest(
+                            sensor,
+                            type,
+                            typeIndex,
+                            variant,
+                            focuserPosition,
+                            noiseSeed,
+                            starSeed,
+                            exptime,
+                            zeroPoint,
+                            optics,
+                            grid,
+                            stars,
+                            records,
+                            boostIds);
                         WriteFrame(frame, type == "mono" ? imageMono : imageOsc, create, parallel);
                     }
                 }

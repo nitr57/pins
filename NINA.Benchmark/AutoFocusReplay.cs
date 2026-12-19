@@ -26,11 +26,13 @@ using NINA.Equipment.Interfaces.Mediator;
 using NINA.Image.ImageAnalysis;
 using NINA.Image.ImageData;
 using NINA.Image.Interfaces;
+using NINA.Image.Pipeline;
 using NINA.Performance;
 using NINA.Profile.Interfaces;
 using NINA.WPF.Base.Utility.AutoFocus;
 using NINA.WPF.Base.ViewModel.AutoFocus;
 using OxyPlot;
+using OxyPlot.Series;
 using System.Globalization;
 using System.IO;
 using System.Reflection;
@@ -130,8 +132,10 @@ namespace NINA.Benchmark {
         /// Star HFR with every curve fitting, then contrast detection with every contrast measure.
         /// </summary>
         public static IReadOnlyList<AutoFocusCase> All { get; } = [
-            .. Enum.GetValues<AFCurveFittingEnum>().Select(fitting => new AutoFocusCase(AFMethodEnum.STARHFR, fitting, ContrastDetectionMethodEnum.Statistics)),
-            .. Enum.GetValues<ContrastDetectionMethodEnum>().Select(contrast => new AutoFocusCase(AFMethodEnum.CONTRASTDETECTION, AFCurveFittingEnum.HYPERBOLIC, contrast)),
+            .. Enum.GetValues<AFCurveFittingEnum>()
+                .Select(fitting => new AutoFocusCase(AFMethodEnum.STARHFR, fitting, ContrastDetectionMethodEnum.Statistics)),
+            .. Enum.GetValues<ContrastDetectionMethodEnum>()
+                .Select(contrast => new AutoFocusCase(AFMethodEnum.CONTRASTDETECTION, AFCurveFittingEnum.HYPERBOLIC, contrast)),
         ];
 
         public override string ToString() {
@@ -152,6 +156,14 @@ namespace NINA.Benchmark {
         public double HfrStdDev { get; init; } = double.NaN;
 
         public string StarList { get; init; } = "";
+
+        /// <summary>
+        /// True when the pins pipeline prepared the image and, for Star HFR, the pins star detection measured it; false when
+        /// the upstream code did both; null for a mix, for example a pins image that the star detection passed on to the
+        /// upstream code. Not part of the fingerprint, because it differs between the pipelines by design.
+        /// </summary>
+        [JsonIgnore]
+        public bool? Pins { get; init; }
     }
 
     /// <summary>
@@ -159,16 +171,19 @@ namespace NINA.Benchmark {
     /// </summary>
     /// <param name="Report">The report of <c>AutoFocusVM.StartAutoFocus</c>; null when the autofocus failed.</param>
     /// <param name="FinalFocusPoint">The point the fitting chose, also when the validation then rejected it.</param>
-    /// <param name="Points">Every focus point the autofocus broadcast: position and measured HFR or contrast.</param>
+    /// <param name="Points">Every focus point the autofocus measured: position, HFR or contrast, and its error.</param>
+    /// <param name="Exposures">Every exposure in the order the autofocus took them.</param>
     /// <param name="Errors">Why the replay stopped the autofocus, for example a position outside the series.</param>
     /// <param name="Fingerprint">All of the above as text at full precision; runs are equivalent when it is equal.</param>
+    /// <param name="ProfileId">The id of the run's profile, which names the report file of <c>AutoFocusVM</c>.</param>
     public sealed record AutoFocusResult(
         AutoFocusReport? Report,
         DataPoint FinalFocusPoint,
-        IReadOnlyList<DataPoint> Points,
+        IReadOnlyList<ScatterErrorPoint> Points,
         IReadOnlyList<AutoFocusExposure> Exposures,
         IReadOnlyList<string> Errors,
-        string Fingerprint) {
+        string Fingerprint,
+        Guid ProfileId) {
 
         public double? Position => Report?.CalculatedFocusPoint.Position;
     }
@@ -191,8 +206,9 @@ namespace NINA.Benchmark {
         private readonly IStarDetection starDetection = PerformanceModule.CreateStarDetection();
         private readonly ExposureDataFactory exposureDataFactory;
         private readonly List<AutoFocusExposure> exposures = [];
-        private readonly List<DataPoint> points = [];
+        private readonly List<ScatterErrorPoint> points = [];
         private readonly List<string> errors = [];
+        private AutoFocusVM? viewModel;
         private int position;
 
         private AutoFocusReplay(FocusSeries series, AutoFocusCase autoFocusCase) {
@@ -205,7 +221,9 @@ namespace NINA.Benchmark {
             focuser.ContrastDetectionMethod = autoFocusCase.ContrastMethod;
             focuser.AutoFocusStepSize = series.StepSize;
 
-            profileService = Stub.Create<IProfileService>((method, _) => method == "get_ActiveProfile" ? profile : Unexpected(nameof(IProfileService), method));
+            profileService = Stub.Create<IProfileService>((method, _) => method == "get_ActiveProfile"
+                ? profile
+                : Unexpected(nameof(IProfileService), method));
 
             var imageDataFactory = new ImageDataFactory(profileService, Selector(starDetection), Selector<IStarAnnotator>(new StarAnnotator()));
             exposureDataFactory = new ExposureDataFactory(imageDataFactory, profileService, Selector(starDetection), Selector<IStarAnnotator>(new StarAnnotator()));
@@ -216,15 +234,15 @@ namespace NINA.Benchmark {
         /// </summary>
         public static async Task<AutoFocusResult> RunAsync(FocusSeries series, AutoFocusCase autoFocusCase) {
             var replay = new AutoFocusReplay(series, autoFocusCase);
-            var viewModel = new AutoFocusVM(
+            var viewModel = replay.viewModel = new AutoFocusVM(
                 replay.profileService,
                 Stub.Create<ICameraMediator>(replay.Camera),
                 Stub.Create<IFilterWheelMediator>(replay.FilterWheel),
                 Stub.Create<IFocuserMediator>(replay.Focuser),
                 Stub.Create<IGuiderMediator>((method, _) => replay.Unexpected(nameof(IGuiderMediator), method)),
                 Stub.Create<IImagingMediator>(replay.Imaging),
-                Selector<IStarDetection>(new RecordingStarDetection(replay.starDetection, replay.exposures)),
-                Selector<IStarAnnotator>(new StarAnnotator()));
+                replay.Selector<IStarDetection>(new RecordingStarDetection(replay.starDetection, replay.exposures)),
+                replay.Selector<IStarAnnotator>(new StarAnnotator()));
 
             var report = await viewModel.StartAutoFocus(null, CancellationToken.None, new Progress<ApplicationStatus>());
 
@@ -238,12 +256,12 @@ namespace NINA.Benchmark {
             var fingerprint = JsonConvert.SerializeObject(new {
                 report,
                 finalFocusPoint = new[] { finalFocusPoint.X, finalFocusPoint.Y },
-                points = replay.points.Select(p => new[] { p.X, p.Y }),
+                points = replay.points.Select(p => new[] { p.X, p.Y, p.ErrorY }),
                 replay.exposures,
                 replay.errors
             });
 
-            return new AutoFocusResult(report, finalFocusPoint, replay.points, replay.exposures, replay.errors, fingerprint);
+            return new AutoFocusResult(report, finalFocusPoint, replay.points, replay.exposures, replay.errors, fingerprint, replay.profile.Id);
         }
 
         private object? Focuser(string method, object?[] args) {
@@ -260,7 +278,9 @@ namespace NINA.Benchmark {
                     return Task.FromResult(position);
 
                 case "BroadcastNewAutoFocusPoint":
-                    points.Add((DataPoint)args[0]!);
+                    // AutoFocusVM.GetFocusPoints adds the point with its error just before, and empties its list if the run fails
+                    var point = (DataPoint)args[0]!;
+                    points.Add(viewModel!.FocusPoints.Last(p => p.X == point.X));
                     return null;
 
                 case "BroadcastAutoFocusRunStarting":
@@ -304,13 +324,13 @@ namespace NINA.Benchmark {
 
             var metaData = new ImageMetaData();
             metaData.Image.ImageType = "SNAPSHOT";
-            metaData.Image.ExposureNumber = exposures.Count;
             metaData.Camera.PixelSize = series.PixelSize;
             metaData.Camera.SensorType = series.SensorType;
             metaData.Telescope.FocalLength = series.FocalLength;
             metaData.Focuser.Position = frame.Position;
 
             lock (exposures) {
+                metaData.Image.ExposureNumber = exposures.Count;
                 exposures.Add(new AutoFocusExposure(position, frame.Position));
             }
 
@@ -331,13 +351,20 @@ namespace NINA.Benchmark {
         }
 
         // ImagingVM.PrepareImage(IImageData, ...) runs ImageControlVM.PrepareImage on the thread pool; this repeats its
-        // render, debayer and stretch for the default profile (Bayer pattern Auto, so the image's own pattern applies).
+        // render, debayer and stretch for DetectStars = false, the default profile and a Bayer pattern in the image's
+        // metadata (profile Bayer pattern Auto). It leaves out the semaphore that serialises the calls, which only matters
+        // for more than one frame per focus point, and the image statistics view.
         private Task<IRenderedImage> PrepareImage(IImageData data, PrepareImageParameters parameters) {
             return Task.Run(async () => {
                 var settings = profile.ImageSettings;
 
                 // AutoFocusVM.EvaluateExposure passes both values, so the image view's own switches never apply
                 var detectStars = parameters.DetectStars!.Value;
+
+                if (detectStars) {
+                    Fail("The autofocus asked PrepareImage to detect stars, which the replay does not repeat.");
+                }
+
                 var autoStretch = detectStars || parameters.AutoStretch!.Value;
                 var rendered = data.RenderImage();
 
@@ -355,8 +382,11 @@ namespace NINA.Benchmark {
                     rendered = await rendered.Stretch(settings.AutoStretchFactor, settings.BlackClipping, unlinked);
                 }
 
-                if (detectStars) {
-                    Fail("The autofocus asked PrepareImage to detect stars, which the replay does not repeat.");
+                var pins = rendered.GetType().Assembly == typeof(PerformanceModule).Assembly;
+                var index = data.MetaData.Image.ExposureNumber;
+
+                lock (exposures) {
+                    exposures[index] = exposures[index] with { Pins = pins == ImagePipeline.Optimized ? pins : null };
                 }
 
                 // ImageControlVM.ProcessAndUpdateImage collects after every prepared image
@@ -381,10 +411,10 @@ namespace NINA.Benchmark {
             throw new InvalidOperationException(message);
         }
 
-        private static IPluggableBehaviorSelector<T> Selector<T>(T behavior) where T : class {
+        private IPluggableBehaviorSelector<T> Selector<T>(T behavior) where T : class {
             return Stub.Create<IPluggableBehaviorSelector<T>>((method, _) => method == "GetBehavior"
                 ? behavior
-                : throw new NotSupportedException($"The autofocus replay does not stub IPluggableBehaviorSelector.{method}."));
+                : Unexpected(nameof(IPluggableBehaviorSelector<T>), method));
         }
 
         /// <summary>
@@ -401,12 +431,17 @@ namespace NINA.Benchmark {
                 var result = await inner.Detect(image, pf, p, progress, token);
                 var index = image.RawImageData.MetaData.Image.ExposureNumber;
 
+                // When PinsStarDetection takes an image instead of passing it on: FastStarDetection.Supports, which is internal
+                var fast = ImagePipeline.Optimized && image.Image.Format == (pf == PixelFormats.Rgb48 ? PixelFormats.Rgb48 : PixelFormats.Gray16);
+
                 lock (exposures) {
-                    exposures[index] = exposures[index] with {
+                    var exposure = exposures[index];
+                    exposures[index] = exposure with {
                         Stars = result.DetectedStars,
                         Hfr = result.AverageHFR,
                         HfrStdDev = result.HFRStdDev,
-                        StarList = Hash(result.StarList)
+                        StarList = Hash(result.StarList),
+                        Pins = exposure.Pins == fast ? fast : null
                     };
                 }
 

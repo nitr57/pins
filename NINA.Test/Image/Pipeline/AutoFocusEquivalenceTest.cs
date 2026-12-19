@@ -16,6 +16,7 @@ using FluentAssertions;
 using NINA.Benchmark;
 using NINA.Benchmark.StarFields;
 using NINA.Core.Enum;
+using NINA.WPF.Base.ViewModel.AutoFocus;
 
 namespace NINA.Test.Image.Pipeline {
 
@@ -26,6 +27,7 @@ namespace NINA.Test.Image.Pipeline {
     /// <remarks>
     /// The series is generated in memory for a 1936 x 1216 px sensor, wider than 1552 px so the star detection resizes
     /// as it does for real cameras. <c>NINA.Benchmark --compare-autofocus</c> runs the same replay on 26 and 60 MP series.
+    /// Each run leaves an autofocus report in <see cref="AutoFocusVM.ReportDirectory"/>, which the test deletes.
     /// </remarks>
     [TestFixture]
     public class AutoFocusEquivalenceTest {
@@ -52,14 +54,29 @@ namespace NINA.Test.Image.Pipeline {
             var series = Series.Value[type];
 
             var (upstream, pins) = await Equivalence.RunBothAsync(() => AutoFocusReplay.RunAsync(series, autoFocusCase));
+            DeleteReports(upstream, pins);
 
             TestContext.Out.WriteLine($"Focus position {upstream.Position}, best focus {series.BestFocusPosition}, {upstream.Points.Count} points");
             pins.Fingerprint.Should().Be(upstream.Fingerprint);
+            upstream.Exposures.Should().OnlyContain(exposure => exposure.Pins == false, "the upstream code prepares and measures");
+            pins.Exposures.Should().OnlyContain(exposure => exposure.Pins == true, "the pins code prepares and measures");
             upstream.Errors.Should().BeEmpty();
             upstream.Points.Should().NotBeEmpty();
 
+            if (autoFocusCase.Method == AFMethodEnum.STARHFR) {
+                upstream.Exposures.Should().Contain(exposure => exposure.Stars > 0);
+            }
+
             if (findsFocus) {
                 upstream.Position.Should().BeApproximately(series.BestFocusPosition, series.StepSize / 4d);
+            }
+        }
+
+        private static void DeleteReports(params AutoFocusResult[] results) {
+            foreach (var result in results) {
+                foreach (var report in Directory.GetFiles(AutoFocusVM.ReportDirectory, $"*--{result.ProfileId}.json")) {
+                    File.Delete(report);
+                }
             }
         }
 

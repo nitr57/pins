@@ -19,6 +19,7 @@ using NINA.Performance;
 using System.Diagnostics;
 using System.Globalization;
 using System.IO;
+using System.Text.RegularExpressions;
 
 namespace NINA.Benchmark {
 
@@ -30,10 +31,12 @@ namespace NINA.Benchmark {
     /// Under <c>PINS_LEGACY_IMAGE_PIPELINE=1</c> a third column runs without <c>ImagePipeline.Use</c>, on the process
     /// default: the rollback path of the field. The exit code is 1 when any run differs from the upstream run in any value.
     /// </remarks>
-    internal static class AutoFocusComparison {
+    internal static partial class AutoFocusComparison {
         public const string Argument = "--compare-autofocus";
 
-        private const string FocusSuffix = "_" + StarFields.StarFieldGenerator.FocusVariant;
+        // The runs of a row, and whether each one must run on the pins code
+        private static readonly string[] ColumnNames = ["upstream", "pins", "rollback"];
+        private static readonly bool[] ColumnRunsPins = [false, true, false];
 
         public static int Run(string[] args) {
             if (args.Length != 1 || !Directory.Exists(args[0])) {
@@ -50,7 +53,15 @@ namespace NINA.Benchmark {
             PerformanceModule.Register();
             Logger.SetLogLevel(LogLevelEnum.WARNING);
 
-            var series = FindSeries(args[0]);
+            List<FocusSeries> series;
+
+            try {
+                series = FindSeries(args[0]);
+            } catch (Exception e) when (e is IOException or InvalidDataException or KeyNotFoundException or System.Text.Json.JsonException) {
+                Console.Error.WriteLine($"Cannot read the focus series: {e.Message}");
+
+                return 2;
+            }
 
             if (series.Count == 0) {
                 Console.Error.WriteLine($"No focus series in {args[0]}.");
@@ -78,14 +89,17 @@ namespace NINA.Benchmark {
 
         // The series of a directory, one per sensor and type: <MP>mp_<sensor>_<type>_focus<position>.fits
         private static List<FocusSeries> FindSeries(string directory) {
-            return Directory.EnumerateFiles(directory, "*" + FocusSuffix + "*.fits")
-                .Select(Path.GetFileName)
-                .OfType<string>()
-                .GroupBy(name => name[..name.LastIndexOf(FocusSuffix, StringComparison.Ordinal)])
+            return Directory.EnumerateFiles(directory, "*.fits")
+                .Select(path => FocusFrameName().Match(Path.GetFileName(path)))
+                .Where(match => match.Success)
+                .GroupBy(match => match.Groups["series"].Value, match => match.Value)
                 .OrderBy(group => group.Key, StringComparer.Ordinal)
                 .Select(group => FocusSeries.Read(group.Key, group, name => File.OpenRead(Path.Combine(directory, name))))
                 .ToList();
         }
+
+        [GeneratedRegex(@"^(?<series>.+)_focus\d{5}\.fits$")]
+        private static partial Regex FocusFrameName();
 
         private static async Task<int> CompareAsync(FocusSeries series, bool rollback) {
             var watch = Stopwatch.StartNew();
@@ -104,7 +118,7 @@ namespace NINA.Benchmark {
                 rows.Add((autoFocusCase, columns.ToArray()));
             }
 
-            var columnNames = rollback ? "upstream / pins / rollback" : "upstream / pins";
+            var columnNames = string.Join(" / ", ColumnNames.Take(rollback ? 3 : 2));
 
             Console.WriteLine();
             Console.WriteLine(FormattableString.Invariant(
@@ -114,7 +128,7 @@ namespace NINA.Benchmark {
             Console.WriteLine();
             PrintMeasurements(series, rows);
             Console.WriteLine();
-            Console.WriteLine($"Focus position ({columnNames}):");
+            Console.WriteLine($"Focus position ({columnNames}). Identical: every value is equal, and each run took its own code:");
             Console.WriteLine();
 
             var differences = PrintPositions(series, rows);
@@ -164,7 +178,11 @@ namespace NINA.Benchmark {
             Console.WriteLine("| --- | ---: | ---: | --- |");
 
             foreach (var (autoFocusCase, columns) in rows) {
-                var identical = columns.All(result => result.Fingerprint == columns[0].Fingerprint);
+                // Equal results prove nothing if two runs took the same code
+                var wrongPath = Enumerable.Range(0, columns.Length)
+                    .Where(i => columns[i].Exposures.Any(exposure => exposure.Pins != ColumnRunsPins[i]))
+                    .ToList();
+                var identical = wrongPath.Count == 0 && columns.All(result => result.Fingerprint == columns[0].Fingerprint);
                 var upstream = columns[0];
                 var distance = upstream.Position is double position
                     ? ((position - series.BestFocusPosition) / series.StepSize).ToString("+0.00;-0.00", CultureInfo.InvariantCulture)
@@ -175,6 +193,10 @@ namespace NINA.Benchmark {
                 }
 
                 Console.WriteLine($"| {autoFocusCase} | {Cell(columns.Select(Describe))} | {distance} | {(identical ? "yes" : "NO")} |");
+
+                foreach (var i in wrongPath) {
+                    notes.Add($"{autoFocusCase}: the {ColumnNames[i]} run did not prepare and measure every exposure with the {(ColumnRunsPins[i] ? "pins" : "upstream")} code");
+                }
 
                 foreach (var result in columns.Where(result => result.Report == null)) {
                     notes.Add($"{autoFocusCase}: {result.Errors.FirstOrDefault() ?? "AutoFocusVM rejected the fit (R² below the profile's threshold, or outside the measured range)"}");
