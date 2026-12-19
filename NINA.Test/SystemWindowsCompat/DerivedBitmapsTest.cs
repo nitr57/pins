@@ -146,13 +146,13 @@ namespace NINA.Test.SystemWindowsCompat {
         private static readonly string[] AllFormats = { "Gray8", "Indexed8", "Gray16", "Bgr565", "Bgr24", "Bgra32", "Bgr32", "Pbgra32", "Rgb48" };
 
         private static BitmapSource Create(string formatName, int width, int height, byte[] pixels) {
-            PixelFormat format = BitmapBufferCharacterizationTest.MediaFormat(formatName);
+            PixelFormat format = CompatTestPixels.MediaFormat(formatName);
 
             return BitmapSource.Create(width, height, 96, 96, format, null, pixels, width * format.BitsPerPixel / 8);
         }
 
         private static BitmapSource CreateRandom(string formatName, int width, int height) {
-            int bytes = width * height * BitmapBufferCharacterizationTest.MediaFormat(formatName).BitsPerPixel / 8;
+            int bytes = width * height * CompatTestPixels.MediaFormat(formatName).BitsPerPixel / 8;
 
             return Create(formatName, width, height, CompatTestPixels.RandomBytes(bytes, seed: bytes));
         }
@@ -225,7 +225,7 @@ namespace NINA.Test.SystemWindowsCompat {
         public void FormatConverted_ReportsTheDestinationFormat(string destinationName) {
             using var source = CreateRandom("Bgra32", 2, 2);
 
-            using var converted = new FormatConvertedBitmap(source, BitmapBufferCharacterizationTest.MediaFormat(destinationName), null, 0);
+            using var converted = new FormatConvertedBitmap(source, CompatTestPixels.MediaFormat(destinationName), null, 0);
 
             Assert.That(converted.Format.ToString(), Is.EqualTo(destinationName));
         }
@@ -254,8 +254,8 @@ namespace NINA.Test.SystemWindowsCompat {
         [TestCase("Bgr565", "Gray16", "Bgr24")]
         [TestCase("Bgr565", "Gray16", "Pbgra32")]
         public void FormatConverted_FromAFormatSharingALayout_ConvertsLikeTheFirstFormatOfThatLayout(string sourceName, string layoutName, string destinationName) {
-            PixelFormat destination = BitmapBufferCharacterizationTest.MediaFormat(destinationName);
-            int bytes = 2 * 2 * BitmapBufferCharacterizationTest.MediaFormat(sourceName).BitsPerPixel / 8;
+            PixelFormat destination = CompatTestPixels.MediaFormat(destinationName);
+            int bytes = 2 * 2 * CompatTestPixels.MediaFormat(sourceName).BitsPerPixel / 8;
             byte[] pixels = CompatTestPixels.RandomBytes(bytes, seed: bytes);
             using var source = Create(sourceName, 2, 2, pixels);
             using var layoutSource = Create(layoutName, 2, 2, pixels);

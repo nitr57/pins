@@ -35,6 +35,7 @@ namespace NINA.Test.SystemWindowsCompat {
         public static Mat ZeroedMat(int width, int height, MatType type) {
             var mat = new Mat(height, width, type);
             mat.SetTo(OpenCvSharp.Scalar.All(0));
+
             return mat;
         }
 
@@ -59,15 +60,18 @@ namespace NINA.Test.SystemWindowsCompat {
             if (sourceRect.IsEmpty && stride == _mat.Step()) {
                 // Fast path: copy entire image in one go
                 int dataSize = (int)(_mat.Step() * _mat.Height);
+
                 unsafe {
                     Buffer.MemoryCopy(_mat.Data.ToPointer(), buffer.ToPointer(), bufferSize, Math.Min(dataSize, bufferSize));
                 }
             } else {
                 // Copy row by row
                 int rowBytes = Math.Min(width * _mat.ElemSize(), stride);
+
                 for (int y = 0; y < height; y++) {
                     IntPtr srcPtr = _mat.Data + ((srcY + y) * (int)_mat.Step()) + (srcX * _mat.ElemSize());
                     IntPtr dstPtr = buffer + (y * stride);
+
                     unsafe {
                         Buffer.MemoryCopy(srcPtr.ToPointer(), dstPtr.ToPointer(), bufferSize - (y * stride), rowBytes);
                     }
@@ -97,6 +101,7 @@ namespace NINA.Test.SystemWindowsCompat {
             for (int y = 0; y < rowsToCopy; y++) {
                 IntPtr srcPtr = buffer + (y * stride);
                 IntPtr dstPtr = mat.Data + (y * (int)mat.Step());
+
                 unsafe {
                     System.Buffer.MemoryCopy(srcPtr.ToPointer(), dstPtr.ToPointer(), mat.Step(), rowBytes);
                 }
@@ -111,12 +116,14 @@ namespace NINA.Test.SystemWindowsCompat {
         /// </summary>
         public static bool[] CreateFromBufferWrittenBytes(int pixelHeight, long step, int bufferSize, int stride) {
             var written = new bool[step * pixelHeight];
+
             if (stride <= 0) {
                 return written;
             }
 
             long rowBytes = Math.Min(stride, step);
             int rowsToCopy = Math.Min(pixelHeight, bufferSize / stride);
+
             for (int y = 0; y < rowsToCopy; y++) {
                 for (long i = 0; i < rowBytes; i++) {
                     written[(y * step) + i] = true;
@@ -132,6 +139,7 @@ namespace NINA.Test.SystemWindowsCompat {
         public static void CopyArrayToMat(Array pixels, int stride, Mat mat) {
             long rowBytes = (long)mat.Cols * mat.ElemSize();
             long pitch = stride == 0 ? rowBytes : stride;
+
             if (pitch < rowBytes) {
                 throw new ArgumentOutOfRangeException(nameof(stride), $"Stride {stride} is smaller than a row of {rowBytes} bytes");
             }
@@ -139,6 +147,7 @@ namespace NINA.Test.SystemWindowsCompat {
             // Buffer.ByteLength is the managed size and rejects arrays of non-primitive types
             long available = Buffer.ByteLength(pixels);
             long needed = mat.Rows == 0 ? 0 : pitch * (mat.Rows - 1) + rowBytes;
+
             if (available < needed) {
                 throw new ArgumentException($"Pixel array too small. Need {needed} bytes, got {available}", nameof(pixels));
             }
@@ -259,6 +268,7 @@ namespace NINA.Test.SystemWindowsCompat {
 
         public static int BytesPerPixel(DrawingPixelFormat format) {
             using var probe = new Mat(1, 1, MatTypeOf(format));
+
             return (int)probe.ElemSize();
         }
     }

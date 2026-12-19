@@ -17,6 +17,8 @@ using System.Drawing;
 using System.Drawing.Imaging;
 using System.Runtime.InteropServices;
 using System.Windows.Media.Imaging;
+using MediaPixelFormat = System.Windows.Media.PixelFormat;
+using MediaPixelFormats = System.Windows.Media.PixelFormats;
 
 namespace NINA.Test.SystemWindowsCompat {
 
@@ -44,12 +46,14 @@ namespace NINA.Test.SystemWindowsCompat {
         public static byte[] RandomBytes(int length, int seed) {
             var bytes = new byte[length];
             new Random(seed).NextBytes(bytes);
+
             return bytes;
         }
 
         public static ushort[] RandomUShorts(int length, int seed) {
             var random = new Random(seed);
             var values = new ushort[length];
+
             for (int i = 0; i < values.Length; i++) {
                 values[i] = (ushort)random.Next(65536);
             }
@@ -62,9 +66,11 @@ namespace NINA.Test.SystemWindowsCompat {
         /// </summary>
         public static byte[] Bytes(Bitmap bitmap) {
             var data = bitmap.LockBits(new Rectangle(0, 0, bitmap.Width, bitmap.Height), ImageLockMode.ReadOnly, bitmap.PixelFormat);
+
             try {
                 var bytes = new byte[data.Stride * data.Height];
                 Marshal.Copy(data.Scan0, bytes, 0, bytes.Length);
+
                 return bytes;
             } finally {
                 bitmap.UnlockBits(data);
@@ -77,6 +83,7 @@ namespace NINA.Test.SystemWindowsCompat {
         public static byte[] Bytes(Mat mat) {
             int rowBytes = mat.Cols * (int)mat.ElemSize();
             var bytes = new byte[rowBytes * mat.Rows];
+
             for (int y = 0; y < mat.Rows; y++) {
                 Marshal.Copy(mat.Data + (int)(y * mat.Step()), bytes, y * rowBytes, rowBytes);
             }
@@ -89,11 +96,13 @@ namespace NINA.Test.SystemWindowsCompat {
         /// </summary>
         public static byte[] SourceBytes(BitmapSource source) {
             using var lease = source.LeaseMat();
+
             return Bytes(lease.Mat);
         }
 
         public static void Fill(Bitmap bitmap, int seed) {
             var data = bitmap.LockBits(new Rectangle(0, 0, bitmap.Width, bitmap.Height), ImageLockMode.ReadWrite, bitmap.PixelFormat);
+
             try {
                 var bytes = RandomBytes(data.Stride * data.Height, seed);
                 Marshal.Copy(bytes, 0, data.Scan0, bytes.Length);
@@ -105,6 +114,7 @@ namespace NINA.Test.SystemWindowsCompat {
         public static void Fill(Mat mat, int seed) {
             int rowBytes = mat.Cols * (int)mat.ElemSize();
             var bytes = RandomBytes(rowBytes * mat.Rows, seed);
+
             for (int y = 0; y < mat.Rows; y++) {
                 Marshal.Copy(bytes, y * rowBytes, mat.Data + (int)(y * mat.Step()), rowBytes);
             }
@@ -128,7 +138,26 @@ namespace NINA.Test.SystemWindowsCompat {
         /// </summary>
         public static bool FreshMatIsDirty(int rows, int cols, MatType type) {
             using var mat = new Mat(rows, cols, type);
+
             return Bytes(mat).Any(value => value != 0);
+        }
+
+        /// <summary>
+        /// The <c>System.Windows.Media</c> pixel format of the given name.
+        /// </summary>
+        public static MediaPixelFormat MediaFormat(string name) {
+            return name switch {
+                "Gray8" => MediaPixelFormats.Gray8,
+                "Gray16" => MediaPixelFormats.Gray16,
+                "Bgr24" => MediaPixelFormats.Bgr24,
+                "Bgra32" => MediaPixelFormats.Bgra32,
+                "Bgr32" => MediaPixelFormats.Bgr32,
+                "Pbgra32" => MediaPixelFormats.Pbgra32,
+                "Indexed8" => MediaPixelFormats.Indexed8,
+                "Bgr565" => MediaPixelFormats.Bgr565,
+                "Rgb48" => MediaPixelFormats.Rgb48,
+                _ => throw new ArgumentOutOfRangeException(nameof(name))
+            };
         }
     }
 }
