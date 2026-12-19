@@ -174,7 +174,10 @@ namespace NINA.Benchmark {
     /// <param name="FinalFocusPoint">The point the fitting chose, also when the validation then rejected it.</param>
     /// <param name="Points">Every focus point the autofocus measured: position, HFR or contrast, and its error.</param>
     /// <param name="Exposures">Every exposure in the order the autofocus took them.</param>
-    /// <param name="Errors">Why the replay stopped the autofocus, for example a position outside the series.</param>
+    /// <param name="Errors">
+    /// The messages of the exceptions that left the replay's camera, image preparation or star detection, for example a
+    /// position outside the series. <c>StartAutoFocus</c> catches these and only logs them.
+    /// </param>
     /// <param name="Fingerprint">All of the above as text at full precision; runs are equivalent when it is equal.</param>
     /// <param name="ProfileId">The id of the run's profile, which names the report file of <c>AutoFocusVM</c>.</param>
     public sealed record AutoFocusResult(
@@ -242,7 +245,7 @@ namespace NINA.Benchmark {
                 Stub.Create<IFocuserMediator>(replay.Focuser),
                 Stub.Create<IGuiderMediator>((method, _) => replay.Unexpected(nameof(IGuiderMediator), method)),
                 Stub.Create<IImagingMediator>(replay.Imaging),
-                replay.Selector<IStarDetection>(new RecordingStarDetection(replay.starDetection, replay.exposures)),
+                replay.Selector<IStarDetection>(new RecordingStarDetection(replay.starDetection, replay)),
                 replay.Selector<IStarAnnotator>(new StarAnnotator()));
 
             var report = await viewModel.StartAutoFocus(null, CancellationToken.None, new Progress<ApplicationStatus>());
@@ -314,14 +317,17 @@ namespace NINA.Benchmark {
 
         private object? Imaging(string method, object?[] args) {
             return method switch {
-                "CaptureImage" => Task.FromResult(Capture()),
-                "PrepareImage" when args[0] is IImageData imageData => PrepareImage(imageData, (PrepareImageParameters)args[1]!),
+                "CaptureImage" => Observe(() => Task.FromResult(Capture())),
+                "PrepareImage" when args[0] is IImageData imageData => Observe(() => PrepareImage(imageData, (PrepareImageParameters)args[1]!)),
                 _ => Unexpected(nameof(IImagingMediator), method)
             };
         }
 
         private IExposureData Capture() {
             var frame = FrameAt(position);
+
+            // Read before the exposure is listed: a listed exposure that is never prepared counts as a run on the wrong code
+            var pixels = frame.LoadPixels();
 
             var metaData = new ImageMetaData();
             metaData.Image.ImageType = "SNAPSHOT";
@@ -335,7 +341,13 @@ namespace NINA.Benchmark {
                 exposures.Add(new AutoFocusExposure(position, frame.Position));
             }
 
-            return exposureDataFactory.CreateImageArrayExposureData(frame.LoadPixels(), series.Width, series.Height, bitDepth: 16, series.IsBayered, metaData);
+            return exposureDataFactory.CreateImageArrayExposureData(
+                pixels,
+                series.Width,
+                series.Height,
+                bitDepth: 16,
+                series.IsBayered,
+                metaData);
         }
 
         // The autofocus moves in whole steps from the centre, so the only exposure between two frames is the one that
@@ -403,13 +415,30 @@ namespace NINA.Benchmark {
             return null;
         }
 
-        // StartAutoFocus catches and logs every exception, so the reason is kept for the result as well
-        private void Fail(string message) {
-            lock (errors) {
-                errors.Add(message);
+        // StartAutoFocus catches and only logs every exception, so the replay keeps the message of each one that leaves its
+        // camera, its image preparation or its star detection
+        private async Task<T> Observe<T>(Func<Task<T>> action) {
+            try {
+                return await action();
+            } catch (Exception e) {
+                Record(e.Message);
+                throw;
             }
+        }
+
+        private void Fail(string message) {
+            Record(message);
 
             throw new InvalidOperationException(message);
+        }
+
+        private void Record(string message) {
+            lock (errors) {
+                // A failure of the replay itself also passes Observe
+                if (!errors.Contains(message)) {
+                    errors.Add(message);
+                }
+            }
         }
 
         private IPluggableBehaviorSelector<T> Selector<T>(T behavior) where T : class {
@@ -420,9 +449,9 @@ namespace NINA.Benchmark {
 
         /// <summary>
         /// Records the result of every detection with the exposure it belongs to, found by the exposure number that
-        /// <see cref="Capture"/> wrote into the image's metadata.
+        /// <see cref="Capture"/> wrote into the image's metadata, and the message of an exception it throws.
         /// </summary>
-        private sealed class RecordingStarDetection(IStarDetection inner, List<AutoFocusExposure> exposures) : IStarDetection {
+        private sealed class RecordingStarDetection(IStarDetection inner, AutoFocusReplay replay) : IStarDetection {
 
             public string Name => inner.Name;
 
@@ -434,11 +463,12 @@ namespace NINA.Benchmark {
 
                 // Observed rather than predicted: PinsStarDetection also passes an image on when its check throws
                 using (var recording = PipelineTrace.Record()) {
-                    result = await inner.Detect(image, pf, p, progress, token);
+                    result = await replay.Observe(() => inner.Detect(image, pf, p, progress, token));
                     fast = recording.Saw(PipelineStage.StarDetection);
                 }
 
                 var index = image.RawImageData.MetaData.Image.ExposureNumber;
+                var exposures = replay.exposures;
 
                 lock (exposures) {
                     var exposure = exposures[index];
