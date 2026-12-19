@@ -142,7 +142,7 @@ Narrow the filter to a stage or class, for example `'*ImagePipelineBenchmark.Lig
 | --- | --- |
 | `PINS_BENCH_SCRATCH_DIR` | Directory for saved frames and the log file. The default is `TestResults/image-pipeline/scratch` below the current directory. Each iteration deletes its file, so one saved frame exists at a time: about 125 MB at 61 MP and 205 MB at 102 MP. |
 | `PINS_BENCH_102MP` | `1` adds the `Mono102MP` frame to `ImagePipelineBenchmark` and the peak-memory mode. It adds 24 cases and about 3.5 minutes. |
-| `PINS_BENCH_FITS_DIR` | Adds every `.fits`, `.fit` and `.fts` file in the directory as a frame named `Fits:<file name>`. A file with a `BAYERPAT` card in its primary header also runs in `ImagePipelineBayerBenchmark`. Pixel size and focal length come from its header. |
+| `PINS_BENCH_FITS_DIR` | Adds every `.fits`, `.fit` and `.fts` file in the directory as a frame named `Fits:<file name>`. A file with a `BAYERPAT` card in its primary header also runs in `ImagePipelineBayerBenchmark`. Pixel size and focal length come from its header. `--generate-starfields` writes reproducible frames of 10 to 120 MP for this; see [Synthetic star fields](StarFields/README.md). |
 
 ### Cases
 

@@ -16,6 +16,7 @@ Build shape from `NINA.Test.csproj`:
 The folder structure mirrors the production code areas being tested:
 
 - `AstrometryTest/`
+- `Benchmark/` (the star-field generator of `NINA.Benchmark`, whose sources `NINA.Test.csproj` links in)
 - `Autofocus/`
 - `Converters/`
 - `Database/`
