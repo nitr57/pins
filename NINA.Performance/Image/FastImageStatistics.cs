@@ -16,6 +16,7 @@ using NINA.Core.Utility;
 using NINA.Image.ImageData;
 using NINA.Image.Interfaces;
 using System;
+using System.Buffers;
 using System.Collections.Immutable;
 using System.Linq;
 using System.Runtime.CompilerServices;
@@ -71,13 +72,15 @@ namespace NINA.Performance.Image {
             int chunks = (array.Length + ChunkLength - 1) / ChunkLength;
             var mergeLock = new object();
 
+            // Pooled: every worker task needs its own 256 KiB histogram, which would land on the large object heap
             Parallel.For(
                 0,
                 chunks,
-                () => new int[HistogramLength],
+                RentHistogram,
                 (chunk, _, local) => {
                     int start = chunk * ChunkLength;
                     Count(array.AsSpan(start, Math.Min(ChunkLength, array.Length - start)), local);
+
                     return local;
                 },
                 local => {
@@ -86,9 +89,18 @@ namespace NINA.Performance.Image {
                             total[i] += local[i];
                         }
                     }
+
+                    ArrayPool<int>.Shared.Return(local);
                 });
 
             return total;
+        }
+
+        private static int[] RentHistogram() {
+            var histogram = ArrayPool<int>.Shared.Rent(HistogramLength);
+            Array.Clear(histogram, 0, HistogramLength);
+
+            return histogram;
         }
 
         private static void Count(ReadOnlySpan<ushort> values, int[] histogram) {
