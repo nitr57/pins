@@ -32,6 +32,24 @@ namespace NINA.Test.Benchmark.StarFields {
         }
 
         [Test]
+        public void ValidateDirectory_PassesAGeneratedFrame() {
+            var directory = Directory.CreateTempSubdirectory("starfields-");
+
+            try {
+                StarFieldGenerator.GenerateSize(
+                    new SensorSpec(1, "VALID", 640, 480, 3.76, Synthetic: true),
+                    ["focused"],
+                    ["mono"],
+                    name => File.Create(Path.Combine(directory.FullName, name)),
+                    new ParallelOptions());
+
+                StarFieldValidator.ValidateDirectory(directory.FullName).Should().Be(0);
+            } finally {
+                directory.Delete(recursive: true);
+            }
+        }
+
+        [Test]
         public void ValidateDirectory_ReportsAFrameWithoutSidecarAsFailure() {
             var directory = Directory.CreateTempSubdirectory("starfields-");
 

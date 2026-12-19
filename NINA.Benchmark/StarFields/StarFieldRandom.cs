@@ -67,7 +67,12 @@ namespace NINA.Benchmark.StarFields {
 
         /// <summary>Uniform in (0, 1), never 0 or 1.</summary>
         public double Next() {
-            return (NextUInt32() + 0.5) / 4294967296;
+            return ToUnitInterval(NextUInt32());
+        }
+
+        /// <summary>Maps a 32-bit word to the centre of its 1/2³² slot in (0, 1).</summary>
+        internal static double ToUnitInterval(uint word) {
+            return (word + 0.5) / 4294967296;
         }
 
         public double Uniform(double low, double high) {

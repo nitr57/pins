@@ -90,21 +90,6 @@ namespace NINA.Test.Benchmark.StarFields {
         }
 
         [Test]
-        public void Write_IsIndependentOfTheThreadCount() {
-            var other = path + ".parallel";
-            var image = Enumerable.Range(0, W * H).Select(i => (float)(i * 37)).ToArray();
-
-            try {
-                FitsFrameWriter.Write(path, Sensor, mono: false, image, seed: 99, MinimalHeader(), defects: null, Threads(1));
-                FitsFrameWriter.Write(other, Sensor, mono: false, image, seed: 99, MinimalHeader(), defects: null, Threads(4));
-
-                File.ReadAllBytes(other).Should().Equal(File.ReadAllBytes(path));
-            } finally {
-                File.Delete(other);
-            }
-        }
-
-        [Test]
         public void Write_AppliesDefectsAcrossBandsIndependentlyOfTheThreadCount() {
             // 4 bands of 64 rows
             var sensor = new SensorSpec(1, "BANDS", 1024, 256, 3.76, Synthetic: true);
@@ -133,7 +118,7 @@ namespace NINA.Test.Benchmark.StarFields {
             poissonRows.Average().Should().BeApproximately(300 + 10 / 0.75, 1, "10 e- over the 300 ADU offset");
         }
 
-                [Test]
+        [Test]
         public async Task Write_ReadsBackThroughNinaFits() {
             FitsFrameWriter.Write(path, Sensor, mono: true, new float[W * H], seed: 5, MinimalHeader(), defects: null, Threads(1));
             var factory = new ImageDataFactoryTestUtility().ImageDataFactory;

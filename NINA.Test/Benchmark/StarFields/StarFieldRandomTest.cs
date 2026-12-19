@@ -57,12 +57,9 @@ namespace NINA.Test.Benchmark.StarFields {
         }
 
         [Test]
-        public void Next_StaysInsideTheOpenUnitInterval() {
-            var random = new StarFieldRandom(42);
-
-            for (var i = 0; i < 100_000; i++) {
-                random.Next().Should().BeGreaterThan(0).And.BeLessThan(1);
-            }
+        public void ToUnitInterval_MapsTheExtremeWordsInsideTheOpenUnitInterval() {
+            StarFieldRandom.ToUnitInterval(0).Should().Be(0.5 / 4294967296).And.BeGreaterThan(0);
+            StarFieldRandom.ToUnitInterval(uint.MaxValue).Should().Be(1 - 0.5 / 4294967296).And.BeLessThan(1);
         }
     }
 }
