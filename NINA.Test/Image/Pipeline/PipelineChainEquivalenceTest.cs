@@ -21,7 +21,8 @@ namespace NINA.Test.Image.Pipeline {
 
     /// <summary>
     /// The whole chain an exposure goes through (statistics, render, debayer, stretch, star detection with
-    /// annotation, saving as FITS and XISF), compared end to end, and the raw pixels it must leave untouched.
+    /// annotation, saving as FITS with both writers and as XISF), compared end to end, and the raw pixels it must
+    /// leave untouched.
     /// </summary>
     [TestFixture]
     [Parallelizable(ParallelScope.All)]
@@ -82,7 +83,7 @@ namespace NINA.Test.Image.Pipeline {
                 ? SyntheticFrames.Bayer(width, height, SensorType.RGGB, 16, seed: 302)
                 : SyntheticFrames.Mono(width, height, 16, seed: 301);
             var pixels32Bit = frame == Frame.Mono32Bit ? pixels.Select(value => (value * 3) - 1000).ToArray() : null;
-            PipelineStage[] pinsStages = [PipelineStage.Statistics, PipelineStage.Render, PipelineStage.Stretch, PipelineStage.StarDetection];
+            PipelineStage[] pinsStages = [PipelineStage.Statistics, PipelineStage.Render, PipelineStage.Stretch, PipelineStage.StarDetection, PipelineStage.FitsWrite];
 
             if (frame == Frame.Colour) {
                 pinsStages = [.. pinsStages, PipelineStage.Debayer];
@@ -182,6 +183,14 @@ namespace NINA.Test.Image.Pipeline {
                 XISFCompressionType = XISFCompressionTypeEnum.ZSTD,
                 XISFByteShuffling = true,
                 XISFChecksumType = XISFChecksumTypeEnum.SHA256
+            };
+
+            // The profile default
+            yield return new FileSaveInfo {
+                FilePath = saveDirectory,
+                FilePattern = "chain-legacy",
+                FileType = FileTypeEnum.FITS,
+                FITSUseLegacyWriter = true
             };
         }
     }

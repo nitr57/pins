@@ -38,8 +38,13 @@ namespace NINA.Test.Image.Pipeline {
         private const int Width = 161;
         private const int Height = 121;
 
+        // 89,999 pixels: the legacy writer converts 65,536 per chunk, and the last chunk leaves a tail after its vector loop
+        private const int LargeWidth = 301;
+        private const int LargeHeight = 299;
+
         private static readonly Lazy<ushort[]> MonoFrame = new(() => SyntheticFrames.Mono(Width, Height, 16, seed: 201));
         private static readonly Lazy<ushort[]> ColourFrame = new(() => SyntheticFrames.Bayer(Width, Height, SensorType.RGGB, 16, seed: 202));
+        private static readonly Lazy<ushort[]> LargeMonoFrame = new(() => SyntheticFrames.Mono(LargeWidth, LargeHeight, 16, seed: 204));
         private static readonly Lazy<int[]> Frame32Bit = new(() => {
             var random = new Random(203);
 
@@ -51,7 +56,8 @@ namespace NINA.Test.Image.Pipeline {
         public enum Source {
             Mono,
             Colour,
-            Data32Bit
+            Data32Bit,
+            MonoAboveOneChunk
         }
 
         [SetUp]
@@ -70,6 +76,7 @@ namespace NINA.Test.Image.Pipeline {
         [TestCase(Source.Mono)]
         [TestCase(Source.Colour)]
         [TestCase(Source.Data32Bit)]
+        [TestCase(Source.MonoAboveOneChunk)]
         public async Task SaveFits_LegacyWriter_IsByteIdentical(Source source) {
             await AssertSavesIdentical(source, new FileSaveInfo { FileType = FileTypeEnum.FITS, FITSUseLegacyWriter = true }, PipelineStage.FitsWrite);
         }
@@ -282,6 +289,9 @@ namespace NINA.Test.Image.Pipeline {
                 case Source.Data32Bit:
                     var exposure = environment.ExposureDataFactory.CreateImageArrayExposureDataInt((int[])Frame32Bit.Value.Clone(), Width, Height, 16, false, TestMetaData.Create());
                     return await exposure.ToImageData();
+
+                case Source.MonoAboveOneChunk:
+                    return environment.CreateImageData(LargeMonoFrame.Value, LargeWidth, LargeHeight, 16, isBayered: false);
 
                 default:
                     return environment.CreateImageData(MonoFrame.Value, Width, Height, 16, isBayered: false);
