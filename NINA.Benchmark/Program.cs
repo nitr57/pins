@@ -32,6 +32,12 @@ namespace NINA.Benchmark {
                 return;
             }
 
+            // Registers the pins pipeline itself, after redirecting the log
+            if (args.Length > 0 && args[0] == AutoFocusComparison.Argument) {
+                Environment.ExitCode = AutoFocusComparison.Run(args[1..]);
+                return;
+            }
+
             // As at application startup; the image pipeline cases select the upstream or the pins path per call
             PerformanceModule.Register();
 
