@@ -39,8 +39,9 @@
   </ItemGroup>
   <ItemGroup>
     <!-- The star-field generator of the NINA.Benchmark developer tool, compiled into the tests: the executable pulls in
-         BenchmarkDotNet and is not referenced. The linked sources use the base class library only. -->
-    <Compile Include="..\NINA.Benchmark\StarFields\**\*.cs" Link="Benchmark\StarFields\Generator\%(RecursiveDir)%(Filename)%(Extension)" />
+         BenchmarkDotNet and is not referenced. The linked sources use the base class library only; the command line
+         entry point is not needed. -->
+    <Compile Include="..\NINA.Benchmark\StarFields\**\*.cs" Exclude="..\NINA.Benchmark\StarFields\StarFieldCommands.cs" Link="Benchmark\StarFields\Generator\%(RecursiveDir)%(Filename)%(Extension)" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\NINA.Astrometry\NINA.Astrometry.csproj" />
