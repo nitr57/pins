@@ -23,8 +23,9 @@ namespace NINA.Image.Pipeline {
     /// <remarks>
     /// The upstream classes stay compiled and unchanged. They are the reference that the pins
     /// pipeline must match, so equivalence tests and benchmarks run both paths side by side.
-    /// Setting the environment variable <c>PINS_LEGACY_IMAGE_PIPELINE=1</c> forces the
-    /// upstream paths for the whole process, as a fallback in the field.
+    /// The pins pipeline runs only once an implementation is registered (NINA.Performance).
+    /// Setting the environment variable <c>PINS_LEGACY_IMAGE_PIPELINE=1</c> makes the
+    /// upstream paths the default for the whole process, as a fallback in the field.
     /// </remarks>
     public static class ImagePipeline {
         private static readonly bool legacyByEnvironment =
@@ -32,10 +33,26 @@ namespace NINA.Image.Pipeline {
 
         private static readonly AsyncLocal<bool?> scopedOverride = new();
 
+        private static volatile IImagePipeline registered;
+
+        /// <summary>
+        /// Gets the pins pipeline for the current call, or <see langword="null"/> when the upstream code paths run.
+        /// </summary>
+        public static IImagePipeline Current => (scopedOverride.Value ?? !legacyByEnvironment) ? registered : null;
+
         /// <summary>
         /// Gets whether the pins pipeline handles the current call.
         /// </summary>
-        public static bool Optimized => scopedOverride.Value ?? !legacyByEnvironment;
+        public static bool Optimized => Current != null;
+
+        /// <summary>
+        /// Makes the pins pipeline available to the whole process.
+        /// </summary>
+        public static void Register(IImagePipeline implementation) {
+            ArgumentNullException.ThrowIfNull(implementation);
+
+            registered = implementation;
+        }
 
         /// <summary>
         /// Selects a pipeline for the current async flow until the returned scope is disposed.
@@ -47,7 +64,13 @@ namespace NINA.Image.Pipeline {
         /// </remarks>
         /// <param name="optimized"><see langword="true"/> for the pins pipeline, <see langword="false"/> for the upstream code paths.</param>
         /// <returns>A scope that restores the previous choice when disposed.</returns>
+        /// <exception cref="InvalidOperationException">The pins pipeline is requested but not registered.</exception>
         public static IDisposable Use(bool optimized) {
+            if (optimized && registered == null) {
+                // Otherwise a comparison would silently run the upstream code on both sides
+                throw new InvalidOperationException("No pins image pipeline is registered. Call ImagePipeline.Register first.");
+            }
+
             var previous = scopedOverride.Value;
             scopedOverride.Value = optimized;
 

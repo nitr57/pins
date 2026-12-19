@@ -38,6 +38,7 @@ using NINA.ViewModel.Sequencer;
 using NINA.ViewModel.Interfaces;
 using NINA.Plugin.Interfaces;
 using NINA.INDI;
+using NINA.Performance;
 using NINA.Equipment.Interfaces.Mediator;
 using NINA.WPF.Base.ViewModel.Equipment.Camera;
 using NINA.Mcp;
@@ -137,6 +138,9 @@ Logger.SetLogLevel(profileService.ActiveProfile.ApplicationSettings.LogLevel);
 if (customArgs.Length > 0) {
     Logger.Info("Launched with command line arguments: " + string.Join(" ", customArgs));
 }
+
+// pins performance optimizations; PINS_LEGACY_IMAGE_PIPELINE=1 still selects the upstream image code
+PerformanceModule.Register();
 
 // Register application services NOW that we have an active profile
 new IoCBindings(profileService, commandLineOptions).Load(builder.Services);

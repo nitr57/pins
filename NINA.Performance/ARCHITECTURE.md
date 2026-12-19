@@ -1,0 +1,41 @@
+# NINA.Performance Architecture
+
+`NINA.Performance` holds the pins performance optimizations. It is not present in upstream NINA.
+
+The upstream code stays compiled and unchanged. It is the reference that every optimization must match, and keeping it untouched keeps upstream merges cheap. The optimizations plug into a few hooks in files that pins already changed.
+
+## How It Plugs In
+
+| Part | Where | Role |
+| --- | --- | --- |
+| Hook | `NINA.Image/Pipeline/IImagePipeline.cs` | Interface that `BaseImageData` calls for statistics and rendering |
+| Switch | `NINA.Image/Pipeline/ImagePipeline.cs` | `Current` is the registered pipeline, or `null` while the upstream code runs |
+| Call sites | `NINA.Image/ImageData/BaseImageData.cs` | `Statistics`, `RenderImage` and `RenderBitmapSource` ask `ImagePipeline.Current` and fall back to upstream |
+| Registration | `PerformanceModule.Register()` | Called once at startup in `NINA/Program.cs`, and in `NINA.Test/PerformanceModuleSetup.cs` for the test suite |
+| Compat access | `System.Windows.Compat/Properties/AssemblyInfo.cs` | `InternalsVisibleTo("NINA.Performance")`, to read and wrap pixel `Mat`s without copying |
+
+`NINA.Image` cannot reference this project, because this project builds on the `NINA.Image` types. The hook interface lives in `NINA.Image` for that reason.
+
+Images rendered by the pins pipeline are `PinsRenderedImage` and `PinsDebayeredImage`. Their stretch, debayer and re-render steps return pins images again, so the upstream orchestration (for example `ImageControlVM.PrepareImage`) stays in the pins pipeline from the raw frame to the stretched bitmap.
+
+## Selecting A Path
+
+- Default: the pins pipeline runs once `PerformanceModule.Register()` has been called.
+- `PINS_LEGACY_IMAGE_PIPELINE=1` makes the upstream code the default for the whole process, as a fallback in the field.
+- `ImagePipeline.Use(bool)` selects a path for the current async flow until the returned scope is disposed. Tests and benchmarks use it to run both paths on the same input. `Use(true)` throws when no pipeline is registered, so a comparison cannot run the upstream code on both sides.
+
+## Layout
+
+| Folder | Contents |
+| --- | --- |
+| `Image/` | Statistics, rendering, stretch and debayer of `IImageData` |
+
+## Contract
+
+Every optimization produces the same result as the upstream code path. Where an exact match is impossible, the tolerance is named in the equivalence tests and explained there.
+
+To add an optimization:
+
+1. Hook it in at the highest call site that pins already changed, so one hook covers the whole chain below it.
+2. Put the implementation in this project, in the folder of its area.
+3. Add an equivalence test that runs both paths through `ImagePipeline.Use`, and a benchmark case in `NINA.Benchmark`.

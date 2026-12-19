@@ -22,7 +22,7 @@ using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Threading.Tasks;
 
-namespace NINA.Image.Pipeline {
+namespace NINA.Performance.Image {
 
     /// <summary>
     /// Computes the same <see cref="ImageStatistics"/> as <see cref="ImageStatistics.Create(ImageProperties, ushort[])"/>,

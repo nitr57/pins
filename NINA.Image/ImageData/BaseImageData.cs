@@ -63,7 +63,7 @@ namespace NINA.Image.ImageData {
             Properties = new ImageProperties(width: width, height: height, bitDepth: bitDepth, isBayered: isBayered, gain: metaData.Camera.Gain, offset: metaData.Camera.Offset);
             StarDetectionAnalysis = starDetection.CreateAnalysis();
             Statistics = new Nito.AsyncEx.AsyncLazy<IImageStatistics>(() => Task.FromResult(
-                ImagePipeline.Optimized ? FastImageStatistics.Create(this) : ImageStatistics.Create(this)));
+                ImagePipeline.Current?.CreateStatistics(this) ?? ImageStatistics.Create(this)));
             this.profileService = profileService;
             this.starDetection = starDetection;
             this.starAnnotator = starAnnotator;
@@ -80,16 +80,20 @@ namespace NINA.Image.ImageData {
         public IStarDetectionAnalysis StarDetectionAnalysis { get; set; }
 
         public IRenderedImage RenderImage() {
-            if (ImagePipeline.Optimized) {
-                return new PinsRenderedImage(RenderBitmapSource(), this, profileService, starDetection, starAnnotator);
+            var pipeline = ImagePipeline.Current;
+
+            if (pipeline != null) {
+                return pipeline.RenderImage(this, profileService, starDetection, starAnnotator);
             }
 
             return RenderedImage.Create(RenderBitmapSource(), this, profileService, starDetection, starAnnotator);
         }
 
         public BitmapSource RenderBitmapSource() {
-            if (ImagePipeline.Optimized) {
-                return PinnedArrayBitmapSource.Create(Data.FlatArray, Properties.Width, Properties.Height);
+            var pipeline = ImagePipeline.Current;
+
+            if (pipeline != null) {
+                return pipeline.RenderBitmapSource(this);
             }
 
             return ImageUtility.CreateSourceFromArray(Data, Properties, PixelFormats.Gray16);

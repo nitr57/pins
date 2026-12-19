@@ -23,7 +23,7 @@ using System.Threading.Tasks;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 
-namespace NINA.Image.Pipeline {
+namespace NINA.Performance.Image {
 
     /// <summary>
     /// Applies the upstream stretch curves in one parallel pass from the source pixels into a new image.

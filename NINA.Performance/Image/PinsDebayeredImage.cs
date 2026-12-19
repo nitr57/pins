@@ -22,7 +22,7 @@ using System.Threading.Tasks;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 
-namespace NINA.Image.Pipeline {
+namespace NINA.Performance.Image {
 
     /// <summary>
     /// A debayered image whose stretch and re-render steps run through the pins pipeline.

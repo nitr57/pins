@@ -20,16 +20,17 @@ using NINA.Profile.Interfaces;
 using System.Threading.Tasks;
 using System.Windows.Media.Imaging;
 
-namespace NINA.Image.Pipeline {
+namespace NINA.Performance.Image {
 
     /// <summary>
     /// A rendered image whose debayer, stretch and re-render steps run through the pins pipeline.
     /// </summary>
     /// <remarks>
-    /// <see cref="BaseImageData.RenderImage"/> returns this type when <see cref="ImagePipeline.Optimized"/>
-    /// is set. The upstream orchestration (for example ImageControlVM.PrepareImage) keeps calling
-    /// the same <see cref="IRenderedImage"/> methods, and every image derived from this one stays
-    /// in the pins pipeline, so no step falls back to upstream code between two optimized steps.
+    /// <see cref="BaseImageData.RenderImage"/> returns this type while the pins pipeline is selected
+    /// (see <see cref="NINA.Image.Pipeline.ImagePipeline"/>). The upstream orchestration (for example
+    /// ImageControlVM.PrepareImage) keeps calling the same <see cref="IRenderedImage"/> methods, and
+    /// every image derived from this one stays in the pins pipeline, so no step falls back to
+    /// upstream code between two optimized steps.
     /// </remarks>
     internal class PinsRenderedImage : RenderedImage, IRenderedImage {
 

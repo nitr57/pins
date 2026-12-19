@@ -17,7 +17,7 @@ using System;
 using System.Runtime.InteropServices;
 using System.Windows.Media.Imaging;
 
-namespace NINA.Image.Pipeline {
+namespace NINA.Performance.Image {
 
     /// <summary>
     /// A Gray16 bitmap that shows the raw pixel array itself instead of a copy of it.
