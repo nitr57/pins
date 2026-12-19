@@ -55,7 +55,7 @@ The variable switches back everything that goes through `IImagePipeline`:
 - the built-in star detection
 - the upstream bug fixes listed in `NINA.Test/Image/Pipeline/KnownUpstreamBugs.cs`
 
-It does not switch back the changes in `System.Windows.Compat` (parallel pixel copies, banded colour remapping). Plugins that use `CfaLuminance` follow the variable only if they check it themselves.
+It does not switch back the changes in `System.Windows.Compat` (parallel pixel copies, banded colour remapping). They produce the same pixels as before; to remove them, install the previous PI 'N' Stars package. Plugins that use `CfaLuminance` follow the variable only if they check it themselves.
 
 ## Layout
 
