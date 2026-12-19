@@ -392,7 +392,12 @@ namespace System.Windows.Media.Imaging {
                 long destinationStep = mat.Step();
 
                 if (pitch == rowBytes && destinationStep == rowBytes) {
-                    Buffer.MemoryCopy(source, destination, destinationStep * mat.Rows, needed);
+                    // A large image on several threads
+                    if (PixelMemory.IsLarge(needed)) {
+                        PixelMemory.Copy(source, destination, needed);
+                    } else {
+                        Buffer.MemoryCopy(source, destination, destinationStep * mat.Rows, needed);
+                    }
                 } else {
                     for (int y = 0; y < mat.Rows; y++) {
                         Buffer.MemoryCopy(source + y * pitch, destination + y * destinationStep, destinationStep, rowBytes);
