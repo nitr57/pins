@@ -265,6 +265,37 @@ namespace NINA.Test.SystemWindowsCompat {
             Assert.That(source.Format.ToString(), Is.EqualTo(reported));
         }
 
+        private static IEnumerable<TestCaseData> NewBitmapCases() {
+            foreach (var format in MediaFormats) {
+                yield return new TestCaseData(format, "pointer").SetArgDisplayNames(format, "Create from a pointer");
+                yield return new TestCaseData(format, "WriteableBitmap").SetArgDisplayNames(format, "WriteableBitmap");
+                yield return new TestCaseData(format, "RenderTargetBitmap").SetArgDisplayNames(format, "RenderTargetBitmap");
+            }
+        }
+
+        /// <summary>
+        /// The other ways to make a new bitmap report the format as <c>BitmapSource.Create</c> from an array does.
+        /// </summary>
+        [TestCaseSource(nameof(NewBitmapCases))]
+        public void Format_OfANewBitmap_IsReportedAsByCreate(string formatName, string constructor) {
+            MediaPixelFormat format = BitmapBufferCharacterizationTest.MediaFormat(formatName);
+            int stride = 2 * format.BitsPerPixel / 8;
+            var pixels = new byte[stride * 2];
+            using var created = BitmapSource.Create(2, 2, 96, 96, format, null, pixels, stride);
+            var handle = GCHandle.Alloc(pixels, GCHandleType.Pinned);
+            try {
+                using BitmapSource bitmap = constructor switch {
+                    "pointer" => BitmapSource.Create(2, 2, 96, 96, format, null, handle.AddrOfPinnedObject(), pixels.Length, stride),
+                    "WriteableBitmap" => new WriteableBitmap(2, 2, 96, 96, format, null),
+                    _ => new RenderTargetBitmap(2, 2, 96, 96, format)
+                };
+
+                Assert.That(bitmap.Format.ToString(), Is.EqualTo(created.Format.ToString()));
+            } finally {
+                handle.Free();
+            }
+        }
+
         private static void AssertWrittenBytesEqual(Mat actual, Mat expected, bool[] written) {
             Assert.That(actual.Step(), Is.EqualTo(expected.Step()));
             var actualBytes = RawBytes(actual);
