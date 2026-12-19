@@ -229,8 +229,15 @@ namespace NINA.Benchmark {
                 ? profile
                 : Unexpected(nameof(IProfileService), method));
 
-            var imageDataFactory = new ImageDataFactory(profileService, Selector(starDetection), Selector<IStarAnnotator>(new StarAnnotator()));
-            exposureDataFactory = new ExposureDataFactory(imageDataFactory, profileService, Selector(starDetection), Selector<IStarAnnotator>(new StarAnnotator()));
+            var imageDataFactory = new ImageDataFactory(
+                profileService,
+                Selector(starDetection),
+                Selector<IStarAnnotator>(new StarAnnotator()));
+            exposureDataFactory = new ExposureDataFactory(
+                imageDataFactory,
+                profileService,
+                Selector(starDetection),
+                Selector<IStarAnnotator>(new StarAnnotator()));
         }
 
         /// <summary>
@@ -357,7 +364,9 @@ namespace NINA.Benchmark {
             var nearest = series.Frames.MinBy(frame => Math.Abs(frame.Position - requested))!;
 
             if (Math.Abs(nearest.Position - requested) > series.StepSize / 2) {
-                Fail($"The autofocus asked for focuser position {requested}, outside the series ({series.Frames[0].Position} to {series.Frames[^1].Position}).");
+                Fail(
+                    $"The autofocus asked for focuser position {requested}, outside the series "
+                        + $"({series.Frames[0].Position} to {series.Frames[^1].Position}).");
             }
 
             return nearest;
@@ -457,7 +466,13 @@ namespace NINA.Benchmark {
 
             public string ContentId => inner.ContentId;
 
-            public async Task<StarDetectionResult> Detect(IRenderedImage image, PixelFormat pf, StarDetectionParams p, IProgress<ApplicationStatus> progress, CancellationToken token) {
+            public async Task<StarDetectionResult> Detect(
+                IRenderedImage image,
+                PixelFormat pf,
+                StarDetectionParams p,
+                IProgress<ApplicationStatus> progress,
+                CancellationToken token) {
+
                 StarDetectionResult result;
                 bool fast;
 

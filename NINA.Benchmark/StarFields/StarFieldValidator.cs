@@ -44,7 +44,13 @@ namespace NINA.Benchmark.StarFields {
             foreach (var path in paths) {
                 try {
                     validator.Validate(path);
-                } catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException or KeyNotFoundException or InvalidOperationException or FormatException) {
+                } catch (Exception e) when (e is IOException
+                    or UnauthorizedAccessException
+                    or JsonException
+                    or KeyNotFoundException
+                    or InvalidOperationException
+                    or FormatException) {
+
                     // A missing or malformed sidecar, or a sidecar field of the wrong type
                     validator.Check(false, $"cannot validate: {e.Message}");
                 }
@@ -382,13 +388,15 @@ namespace NINA.Benchmark.StarFields {
                 return false;
             }
 
-            Console.WriteLine($"        reference stars: flux {F(picks.Min(p => p.Star.Flux), 0)}..{F(picks.Max(p => p.Star.Flux), 0)} e-, aperture r {picks.Min(p => p.R)}..{picks.Max(p => p.R)} px");
+            var fluxRange = $"{F(picks.Min(p => p.Star.Flux), 0)}..{F(picks.Max(p => p.Star.Flux), 0)}";
+            Console.WriteLine($"        reference stars: flux {fluxRange} e-, aperture r {picks.Min(p => p.R)}..{picks.Max(p => p.R)} px");
 
             // The Rayleigh median is 0.83 sigma; 1.5 leaves room for n = 3..25 reference stars over 90 frames
             var normalizedErrors = errors.Select((err, i) => err / sigmas[i]).ToList();
             Check(
                 errors.Select((err, i) => err < 0.05 + 4 * sigmas[i]).All(ok => ok) && Median(normalizedErrors) < 1.5,
-                $"centroid vs JSON: median {F(Median(errors), 3)} px, max {F(errors.Max(), 3)} px; each within 0.05 px + 4 sigma, median {F(Median(normalizedErrors), 2)} sigma");
+                $"centroid vs JSON: median {F(Median(errors), 3)} px, max {F(errors.Max(), 3)} px; "
+                    + $"each within 0.05 px + 4 sigma, median {F(Median(normalizedErrors), 2)} sigma");
 
             // Standard error of the mean offset per axis
             var standardError = Math.Sqrt(sigmas.Sum(sigma => sigma * sigma / 2)) / sigmas.Count;
@@ -402,9 +410,10 @@ namespace NINA.Benchmark.StarFields {
 
             if (osc) {
                 var share = bestPhases.Count(p => p == "RGGB") / (double)bestPhases.Count;
+                var percent = Math.Round(share * 100).ToString("F0", CultureInfo.InvariantCulture);
                 Check(
                     Median(channelErrors) < 0.05 && share >= 0.6,
-                    $"Bayer phase: RGGB fits best for {Math.Round(share * 100).ToString("F0", CultureInfo.InvariantCulture)}% of the stars, median channel-share error {F(Median(channelErrors), 3)}");
+                    $"Bayer phase: RGGB fits best for {percent}% of the stars, median channel-share error {F(Median(channelErrors), 3)}");
             }
 
             return true;
@@ -465,7 +474,9 @@ namespace NINA.Benchmark.StarFields {
         }
 
         private static IEnumerable<int[]> DefectPixels(JsonElement defects) {
-            static int[] Pixel(JsonElement p) => p.EnumerateArray().Select(v => v.GetInt32()).ToArray();
+            static int[] Pixel(JsonElement p) {
+                return p.EnumerateArray().Select(v => v.GetInt32()).ToArray();
+            }
 
             return defects.GetProperty("hotPixels").EnumerateArray().Select(Pixel)
                 .Concat(defects.GetProperty("hotPairs").EnumerateArray().SelectMany(pair => pair.EnumerateArray().Select(Pixel)))

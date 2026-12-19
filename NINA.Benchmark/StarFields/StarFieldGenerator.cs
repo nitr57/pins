@@ -180,7 +180,14 @@ namespace NINA.Benchmark.StarFields {
                 Array.Clear(imageMono);
                 Array.Clear(imageOsc);
 
-                var (records, kept) = RenderStars(scope, sensor, stars, imageMono, imageOsc, pass == "focused" ? boostIds : new OrderedDictionary<int, double>(), parallel);
+                var (records, kept) = RenderStars(
+                    scope,
+                    sensor,
+                    stars,
+                    imageMono,
+                    imageOsc,
+                    pass == "focused" ? boostIds : new OrderedDictionary<int, double>(),
+                    parallel);
                 var renderSeconds = passWatch.Elapsed.TotalSeconds;
                 var outputVariants = pass == "focused" ? new[] { "focused", "defects" }.Where(variants.Contains).ToArray() : [pass];
                 int? focuserPosition = pass == FocusVariant ? FocusCentre + focusStep * FocusStepSize : null;
@@ -221,7 +228,9 @@ namespace NINA.Benchmark.StarFields {
                 }
 
                 var passName = focuserPosition != null ? $"{pass} {focuserPosition}" : pass;
-                Console.WriteLine($"  pass {passName}: render {renderSeconds.ToString("F1", CultureInfo.InvariantCulture)} s, total {passWatch.Elapsed.TotalSeconds.ToString("F1", CultureInfo.InvariantCulture)} s");
+                var render = renderSeconds.ToString("F1", CultureInfo.InvariantCulture);
+                var total = passWatch.Elapsed.TotalSeconds.ToString("F1", CultureInfo.InvariantCulture);
+                Console.WriteLine($"  pass {passName}: render {render} s, total {total} s");
             }
 
             Console.WriteLine($"  {sensor.Mp} MP done in {watch.Elapsed.TotalSeconds.ToString("F1", CultureInfo.InvariantCulture)} s");
@@ -610,7 +619,8 @@ namespace NINA.Benchmark.StarFields {
                 sidecar.Write(Encoding.UTF8.GetBytes(json));
             }
 
-            Console.WriteLine($"  {name}: {watch.Elapsed.TotalSeconds.ToString("F1", CultureInfo.InvariantCulture)} s write, min {pixelMin} max {pixelMax}, saturated {saturated}");
+            var seconds = watch.Elapsed.TotalSeconds.ToString("F1", CultureInfo.InvariantCulture);
+            Console.WriteLine($"  {name}: {seconds} s write, min {pixelMin} max {pixelMax}, saturated {saturated}");
         }
 
         private static byte[] FitsHeader(SensorSpec sensor, bool osc, double exptime, int? focuserPosition, string[] comments) {
@@ -732,8 +742,16 @@ namespace NINA.Benchmark.StarFields {
                                 ? "e- of the star collected by the mosaic inside the frame (noise-free); rgb = photon fractions in R, G, B before the Bayer filters (transmission 0.9)"
                                 : "e- of the star collected inside the frame (noise-free, after obstruction and vignetting)"
                         },
-                        { "hfr", "half-flux radius (curve of growth around the centroid) of the continuous model PSF incl. pixel integration, interpolated from psfGrid; independent of the sub-pixel position [px]" },
-                        { "hfrPx", "curve-of-growth half-flux radius of this noise-free star as rendered, each pixel counted at its centre (what an ideal detector measures; for focused stars 7-9 % below hfr) [px]" },
+                        {
+                            "hfr",
+                            "half-flux radius (curve of growth around the centroid) of the continuous model PSF incl. pixel integration, "
+                                + "interpolated from psfGrid; independent of the sub-pixel position [px]"
+                        },
+                        {
+                            "hfrPx",
+                            "curve-of-growth half-flux radius of this noise-free star as rendered, each pixel counted at its centre "
+                                + "(what an ideal detector measures; for focused stars 7-9 % below hfr) [px]"
+                        },
                         { "fwhm", "2*sqrt(A/pi), A = area of the noise-free model PSF at or above half its maximum [px]" },
                         { "ecc", "sqrt(1 - lambda_min/lambda_max) of flux-weighted second moments (pixels >= 1 % of the PSF maximum)" },
                         { "saturated", "noise-free peak plus sky reaches the 65535 ADU clip" },

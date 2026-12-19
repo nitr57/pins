@@ -138,8 +138,9 @@ namespace NINA.Benchmark {
             var columnNames = string.Join(" / ", ColumnNames.Take(rollback ? 3 : 2));
 
             Console.WriteLine();
-            Console.WriteLine(FormattableString.Invariant(
-                $"## {series.Name}: {series.Width}x{series.Height}, {series.Frames.Count} frames, step {series.StepSize}, best focus at {series.BestFocusPosition}"));
+            Console.WriteLine(
+                FormattableString.Invariant($"## {series.Name}: {series.Width}x{series.Height}, {series.Frames.Count} frames, ")
+                    + FormattableString.Invariant($"step {series.StepSize}, best focus at {series.BestFocusPosition}"));
             Console.WriteLine();
             Console.WriteLine($"Measurements per frame ({columnNames}). Stars and HFR from Star HFR, contrast from contrast detection:");
             Console.WriteLine();

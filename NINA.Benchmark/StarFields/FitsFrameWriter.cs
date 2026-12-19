@@ -89,7 +89,11 @@ namespace NINA.Benchmark.StarFields {
             var readNoise2 = readNoise * readNoise;
             double[] sky = mono
                 ? [Camera.SkyE, Camera.SkyE, Camera.SkyE]
-                : [Camera.SkyRgb[0] * Camera.SkyE * Camera.BayerTransmission, Camera.SkyRgb[1] * Camera.SkyE * Camera.BayerTransmission, Camera.SkyRgb[2] * Camera.SkyE * Camera.BayerTransmission];
+                : [
+                    Camera.SkyRgb[0] * Camera.SkyE * Camera.BayerTransmission,
+                    Camera.SkyRgb[1] * Camera.SkyE * Camera.BayerTransmission,
+                    Camera.SkyRgb[2] * Camera.SkyE * Camera.BayerTransmission
+                ];
             var half = JsMath.Hypot(w, h) / 2;
             var amplitude = defects?.Amplitude ?? 0;
             var gx = defects != null ? amplitude * defects.Cos / half : 0;
