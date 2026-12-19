@@ -15,6 +15,7 @@
 using NINA.Image.ImageAnalysis;
 using NINA.Image.Interfaces;
 using NINA.Profile.Interfaces;
+using System.IO;
 using System.Windows.Media.Imaging;
 
 namespace NINA.Image.Pipeline {
@@ -42,5 +43,10 @@ namespace NINA.Image.Pipeline {
         /// Renders the raw pixels into an image whose later processing steps stay in this pipeline.
         /// </summary>
         IRenderedImage RenderImage(IImageData imageData, IProfileService profileService, IStarDetection starDetection, IStarAnnotator starAnnotator);
+
+        /// <summary>
+        /// Writes 16-bit pixels as FITS data, byte-identical to <see cref="FileFormat.FITS.FITSData.Write"/>.
+        /// </summary>
+        void WriteFitsData(ushort[] data, Stream stream);
     }
 }

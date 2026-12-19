@@ -8,9 +8,10 @@ The upstream code stays compiled and unchanged. It is the reference that every o
 
 | Part | Where | Role |
 | --- | --- | --- |
-| Hook | `NINA.Image/Pipeline/IImagePipeline.cs` | Interface that `BaseImageData` calls for statistics and rendering |
+| Hook | `NINA.Image/Pipeline/IImagePipeline.cs` | Interface that the call sites below use for statistics, rendering and FITS data |
 | Switch | `NINA.Image/Pipeline/ImagePipeline.cs` | `Current` is the registered pipeline, or `null` while the upstream code runs |
 | Call sites | `NINA.Image/ImageData/BaseImageData.cs` | `Statistics`, `RenderImage` and `RenderBitmapSource` ask `ImagePipeline.Current` and fall back to upstream |
+| Call sites | `NINA.Image/FileFormat/FITS/FITS.cs` | `Write` hands the pixel data of the legacy FITS writer to the pipeline |
 | Registration | `PerformanceModule.Register()` | Called once at startup in `NINA/Program.cs`, and in `NINA.Test/PerformanceModuleSetup.cs` for the test suite |
 | Compat access | `System.Windows.Compat/Properties/AssemblyInfo.cs` | `InternalsVisibleTo("NINA.Performance")`, to read and wrap pixel `Mat`s without copying |
 
@@ -29,6 +30,7 @@ Images rendered by the pins pipeline are `PinsRenderedImage` and `PinsDebayeredI
 | Folder | Contents |
 | --- | --- |
 | `Image/` | Statistics, rendering, stretch and debayer of `IImageData` |
+| `FileFormat/` | Writing image files |
 
 ## Contract
 
