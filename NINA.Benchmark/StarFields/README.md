@@ -31,7 +31,7 @@ NINA.Benchmark --generate-starfields /path/to/starfields --sizes 26,60 --variant
 
 Existing files of the same name are overwritten. At the end the generator writes `README.md` into the output directory: this page followed by a table of all frames in the directory.
 
-The output depends only on the arguments: the thread count and repeated runs do not change a byte. On the reference machine (Linux x64, .NET 10, 6 threads) the 10 frames of one size take 4 s at 10 MP and 26 s at 120 MP, with a peak working set of 1.3 GB at 120 MP. On Linux x64 the frames match those of the original JavaScript generator pixel for pixel; only the `COMMENT Generator:` card and the last digits of three unrounded `optics.state` values in the sidecars differ. Functions such as `exp`, `pow`, `sin` and `cos` come from the platform's C runtime, so other platforms can differ in the last bit of intermediate values; this has not been checked on Windows or Arm64.
+The output depends only on the arguments: the thread count and repeated runs do not change a byte. On the reference machine (Linux x64, .NET 10, 6 threads) the full set takes under 2 minutes; the 10 frames of one size take 4 s at 10 MP and 26 s at 120 MP, with a peak working set of 1.3 GB at 120 MP. On Linux x64 the frames match those of the original JavaScript generator pixel for pixel; only the `COMMENT Generator:` card and the last digits of three unrounded `optics.state` values in the sidecars differ. Functions such as `exp`, `pow`, `sin` and `cos` come from the platform's C runtime, so other platforms can differ in the last bit of intermediate values; this has not been checked on Windows or Arm64.
 
 ## Validate the frames
 
@@ -41,7 +41,7 @@ The output depends only on the arguments: the thread count and repeated runs do 
 NINA.Benchmark --validate-starfields /path/to/starfields
 ```
 
-It prints `ok` or `FAIL` per check and frame, ends with `FAILURES: <count>` and exits with 0 when every check passes, otherwise 1. It needs about one second per 100 MP.
+It prints `ok` or `FAIL` per check and frame, ends with `FAILURES: <count>` and exits with 0 when every check passes, otherwise 1. The full set takes about 25 seconds.
 
 | Area | Check |
 | --- | --- |
