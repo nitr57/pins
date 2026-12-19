@@ -26,6 +26,10 @@ namespace NINA.Test.Image.Pipeline {
     /// <c>SaveToDisk</c> and loading back: FITS (legacy writer and cfitsio), XISF and TIFF files are compared byte
     /// for byte, with only the write timestamps masked, and both settings must read the same file the same way.
     /// </summary>
+    /// <remarks>
+    /// Pins code runs only in the legacy FITS writer and in the render that a TIFF encodes. The other cases are
+    /// tripwires for future hooks, see the region below.
+    /// </remarks>
     [TestFixture]
     [Parallelizable(ParallelScope.All)]
     [FixtureLifeCycle(LifeCycle.InstancePerTestCase)]
@@ -69,6 +73,18 @@ namespace NINA.Test.Image.Pipeline {
         public async Task SaveFits_LegacyWriter_IsByteIdentical(Source source) {
             await AssertSavesIdentical(source, new FileSaveInfo { FileType = FileTypeEnum.FITS, FITSUseLegacyWriter = true }, PipelineStage.FitsWrite);
         }
+
+        [TestCase(TIFFCompressionTypeEnum.NONE)]
+        [TestCase(TIFFCompressionTypeEnum.LZW)]
+        [TestCase(TIFFCompressionTypeEnum.ZIP)]
+        public async Task SaveTiff_IsByteIdentical(TIFFCompressionTypeEnum compression) {
+            await AssertSavesIdentical(Source.Mono, new FileSaveInfo { FileType = FileTypeEnum.TIFF, TIFFCompressionType = compression }, PipelineStage.Render);
+        }
+
+        #region Tripwires: no pins hook yet
+
+        // cfitsio, XISF and loading run no pins stage, so these cases compare upstream with upstream. They start
+        // comparing as soon as a hook reaches them; then name its stage.
 
         private static IEnumerable<TestCaseData> CfitsioCases() {
             foreach (var compression in Enum.GetValues<FITSCompressionTypeEnum>()) {
@@ -152,13 +168,6 @@ namespace NINA.Test.Image.Pipeline {
             });
         }
 
-        [TestCase(TIFFCompressionTypeEnum.NONE)]
-        [TestCase(TIFFCompressionTypeEnum.LZW)]
-        [TestCase(TIFFCompressionTypeEnum.ZIP)]
-        public async Task SaveTiff_IsByteIdentical(TIFFCompressionTypeEnum compression) {
-            await AssertSavesIdentical(Source.Mono, new FileSaveInfo { FileType = FileTypeEnum.TIFF, TIFFCompressionType = compression }, PipelineStage.Render);
-        }
-
         private static IEnumerable<TestCaseData> LoadCases() {
             yield return new TestCaseData(Source.Mono, new FileSaveInfo { FileType = FileTypeEnum.FITS, FITSUseLegacyWriter = true }).SetArgDisplayNames("Mono", "FITS legacy");
             yield return new TestCaseData(Source.Mono, new FileSaveInfo { FileType = FileTypeEnum.FITS, FITSUseLegacyWriter = false }).SetArgDisplayNames("Mono", "FITS cfitsio");
@@ -223,6 +232,8 @@ namespace NINA.Test.Image.Pipeline {
             Equivalence.AssertSequenceEqual(upstream.MetaData, pins.MetaData, "loaded metadata as FITS header cards");
             Assert.That(upstream.MetaData, Has.Some.Contains("M 42"), "the reference reads the metadata");
         }
+
+        #endregion
 
         /// <summary>
         /// Saves under both settings, each into its own directory, and compares the masked file bytes.

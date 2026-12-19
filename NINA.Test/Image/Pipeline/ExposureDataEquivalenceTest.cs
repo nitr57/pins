@@ -149,6 +149,11 @@ namespace NINA.Test.Image.Pipeline {
             Assert.That(pins, Is.EqualTo(upstream));
         }
 
+        #region Tripwires: no pins hook yet
+
+        // Flat arrays and bitmaps become image data without a pins stage, so these cases compare upstream with upstream.
+        // They start comparing as soon as a hook reaches this conversion; then name its stage.
+
         [TestCase(1, 1)]
         [TestCase(7, 5)]
         [TestCase(640, 480)]
@@ -210,6 +215,8 @@ namespace NINA.Test.Image.Pipeline {
 
             ImageDataSnapshot.AssertEqual(upstream, pins, $"{format} bitmap");
         }
+
+        #endregion
 
         /// <summary>
         /// A [width, height] array of the camera's element type with every value class the cast has to handle:
