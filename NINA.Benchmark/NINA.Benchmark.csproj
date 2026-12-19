@@ -6,6 +6,14 @@
     <PlatformTarget>x64</PlatformTarget>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
+
+    <!-- Self-contained like NINA.csproj: only an app-local runtime lets the compat System.Windows.dll
+         replace the Microsoft.NETCore.App facade of the same name (see CopySystemWindowsStub below). -->
+    <SelfContained>true</SelfContained>
+  </PropertyGroup>
+  <PropertyGroup Condition="$([System.Runtime.InteropServices.RuntimeInformation]::IsOSPlatform($([System.Runtime.InteropServices.OSPlatform]::Linux)))">
+    <RuntimeIdentifier Condition="'$(RuntimeIdentifier)'=='' and $([System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString().Contains('Arm64'))">linux-arm64</RuntimeIdentifier>
+    <RuntimeIdentifier Condition="'$(RuntimeIdentifier)'==''">linux-x64</RuntimeIdentifier>
   </PropertyGroup>
 
   <ItemGroup>
@@ -20,5 +28,11 @@
     <ProjectReference Include="..\System.Windows.Compat\System.Windows.Compat.csproj" />
     <ProjectReference Include="..\NINA.Sequencer\NINA.Sequencer.csproj" />
   </ItemGroup>
+
+  <!-- The SDK's conflict resolution drops System.Windows.dll from copy-local because the
+       simple name collides with a reserved framework assembly; copy it manually like NINA.csproj does. -->
+  <Target Name="CopySystemWindowsStub" AfterTargets="Build">
+    <Copy SourceFiles="$(MSBuildThisFileDirectory)\..\System.Windows.Compat\bin\$(Configuration)\net10.0\System.Windows.dll" DestinationFolder="$(OutputPath)" SkipUnchangedFiles="false" />
+  </Target>
 
 </Project>

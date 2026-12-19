@@ -6,10 +6,9 @@
 
 Build shape:
 
-- Target framework: `net10.0-windows`
-- Output type: executable
+- Target framework: `net10.0`
+- Output type: self-contained executable; on Linux the runtime identifier defaults to `linux-x64` or `linux-arm64`, so the compat `System.Windows.dll` replaces the framework facade of the same name, as in `NINA.csproj` and `NINA.Test`
 - Platform target: `x64`
-- WPF enabled for measuring production render paths
 
 ## Sky-Map Benchmarks
 
@@ -34,6 +33,16 @@ Run benchmarks in Release mode and treat results as machine-specific comparisons
 `HorizonFilePredictionBenchmark` accepts optional horizon files and locates reference crossings through the full coordinate transform. Input loading and reference searches are outside measurements. Personal inputs and results stay in ignored artifacts.
 
 See [README.md](README.md#target-crossing-prediction) for commands, measurement scope, performance targets and results. Unresolved predictions must not count as successful optimizations.
+
+## Image Pipeline
+
+`ImagePipelineBenchmark` and `ImagePipelineBayerBenchmark` compare the upstream image code paths with the pins pipeline. The `Optimized` parameter selects the path through `NINA.Image.Pipeline.ImagePipeline.Use`; everything else is identical between the two settings.
+
+- `ImagePipelineFrames.cs` names the frames and draws the deterministic synthetic star fields. Optional FITS frames come from `PINS_BENCH_FITS_DIR`.
+- `ImagePipelineWorkload.cs` drives the public entry points with the options of a fresh profile: the exposure data factories, statistics, render, debayer, stretch, star detection and saving. `ProcessLightFrame` mirrors one light frame of a headless sequence.
+- `ImagePipelinePeakMemory.cs` runs complete light frames in one child process per configuration and reports peak working set, allocation and GC counts, which BenchmarkDotNet does not measure.
+
+Each measured call creates its image data inside the pipeline scope, because statistics and rendered images keep the pipeline and the results of the call that created them. Iteration setups build each stage's input outside the measurement. The jobs run in process so the native libraries staged next to the executable load. See [README.md](README.md#image-pipeline) for commands, measurement scope and results.
 
 ## Published Application Startup
 
