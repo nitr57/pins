@@ -20,6 +20,7 @@ using NINA.Equipment.Equipment.MyCamera;
 using NINA.Equipment.Model;
 using NINA.Image.ImageData;
 using NINA.Image.Interfaces;
+using NINA.Image.Pipeline;
 using NINA.Profile.Interfaces;
 using System.Threading;
 
@@ -155,6 +156,12 @@ namespace NINA.Test.Equipment.Camera {
 
             frame.Should().NotBeNull();
             driver.VerifyGet(x => x.ImageArray, Times.Once);
+            factory.Verify(
+                x => x.CreateImageArrayExposureData(It.IsAny<ushort[]>(), 2, 2, It.IsAny<int>(), It.IsAny<bool>(), It.IsAny<ImageMetaData>()),
+                ImagePipeline.Optimized ? Times.Once() : Times.Never());
+            factory.Verify(
+                x => x.CreateFlipped2DExposureData(It.IsAny<Array>(), It.IsAny<int>(), It.IsAny<bool>(), It.IsAny<ImageMetaData>()),
+                ImagePipeline.Optimized ? Times.Never() : Times.Once());
             frame.MetaData.Image.ExposureStart.Should().BeOnOrAfter(before).And.BeOnOrBefore(after);
             frame.MetaData.Image.ExposureMidPoint.Should().BeOnOrAfter(frame.MetaData.Image.ExposureStart).And.BeOnOrBefore(after);
         }

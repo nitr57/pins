@@ -13,8 +13,10 @@
 #endregion "copyright"
 
 using NINA.Core.Enum;
+using NINA.Image.ImageData;
 using NINA.Image.Interfaces;
 using NINA.Performance;
+using NINA.Performance.Image;
 
 namespace NINA.Test.Image.Pipeline {
 
@@ -108,6 +110,49 @@ namespace NINA.Test.Image.Pipeline {
             });
 
             Equivalence.AssertSameFailure(upstream, pins, $"{step} of a {width}x{height} frame");
+        }
+
+        /// <summary>
+        /// <c>ImageControlVM</c> re-renders the shown image from its raw data. A pins image re-renders, and debayers
+        /// again, with the pins code.
+        /// </summary>
+        [TestCase(false)]
+        [TestCase(true)]
+        public void ReRender_IsIdentical(bool debayered) {
+            const int width = 65;
+            const int height = 47;
+            var pixels = Mosaic(width, height, SensorType.RGGB);
+            PipelineStage[] pinsStages = debayered ? [PipelineStage.Render, PipelineStage.Debayer] : [PipelineStage.Render];
+
+            var (upstream, pins) = Equivalence.RunBoth(() => {
+                var rendered = new PipelineTestEnvironment().CreateImageData(pixels, width, height, 16, isBayered: debayered).RenderImage();
+
+                if (debayered) {
+                    rendered = rendered.Debayer(saveColorChannels: true, saveLumChannel: true, SensorType.RGGB);
+                }
+
+                IRenderedImage reRendered;
+                PipelineStage[] stages;
+
+                using (var recording = PipelineTrace.Record()) {
+                    reRendered = rendered.ReRender();
+                    stages = recording.Stages.Distinct().Order().ToArray();
+                }
+
+                return (
+                    Image: BitmapSnapshot.Of(reRendered.Image),
+                    Original: BitmapSnapshot.Of(reRendered.OriginalImage),
+                    Planes: DebayeredPlanesSnapshot.Of((reRendered as IDebayeredImage)?.DebayeredData),
+                    IsDebayered: reRendered is IDebayeredImage,
+                    Stages: stages);
+            }, pinsStages);
+
+            BitmapSnapshot.AssertEqual(upstream.Image, pins.Image, "re-rendered Image");
+            BitmapSnapshot.AssertEqual(upstream.Original, pins.Original, "re-rendered OriginalImage");
+            DebayeredPlanesSnapshot.AssertEqual(upstream.Planes, pins.Planes, "re-rendered", width);
+            Assert.That(pins.IsDebayered, Is.EqualTo(upstream.IsDebayered), "the re-rendered image is debayered like the original");
+            Assert.That(upstream.IsDebayered, Is.EqualTo(debayered), "the reference keeps the debayer");
+            Assert.That(pins.Stages, Is.EqualTo(pinsStages), "ReRender itself runs the pins stages");
         }
 
         private static IEnumerable<TestCaseData> DebayerCases() {
@@ -210,6 +255,39 @@ namespace NINA.Test.Image.Pipeline {
             BitmapSnapshot.AssertEqual(upstream.Original, pins.Original, "rendered image");
             BitmapSnapshot.AssertEqual(upstream.Stretched, pins.Stretched, "stretched image");
             Assert.That(upstream.Stretched.Pixels, Is.Not.EqualTo(upstream.Original.Pixels), "the reference stretch changes the image");
+        }
+
+        /// <summary>
+        /// With more than half of the pixels at 65535 the median is 65535, which upstream reports as 0
+        /// (<see cref="KnownUpstreamBugs.MedianNever65535"/>). The pins stretch is the upstream stretch with the
+        /// corrected statistics.
+        /// </summary>
+        [Test]
+        public async Task Stretch_OfAMostlySaturatedFrame_UsesTheCorrectedMedian() {
+            const int width = 64;
+            const int height = 48;
+            var pixels = SyntheticFrames.Mono(width, height, 16, seed: 51);
+            Array.Fill(pixels, ushort.MaxValue, 0, pixels.Length * 3 / 5);
+
+            // Computed before the upstream run, which must record no pins stage
+            var corrected = FastImageStatistics.Create(new ImageProperties(width, height, 16, isBayered: false, gain: 0, offset: 0), pixels);
+
+            var (upstream, pins) = await Equivalence.RunBothAsync(async () => {
+                var rendered = new PipelineTestEnvironment().CreateImageData(pixels, width, height, 16, isBayered: false).RenderImage();
+
+                return BitmapSnapshot.Of((await rendered.Stretch(0.2, -2.8, unlinked: false)).Image);
+            }, PipelineStage.Statistics, PipelineStage.Render, PipelineStage.Stretch);
+
+            var upstreamWithCorrectedStatistics = await Equivalence.RunAsync(optimized: false, async () => {
+                var imageData = new PipelineTestEnvironment().CreateImageData(pixels, width, height, 16, isBayered: false);
+                imageData.SetImageStatistics(corrected);
+
+                return BitmapSnapshot.Of((await imageData.RenderImage().Stretch(0.2, -2.8, unlinked: false)).Image);
+            });
+
+            Assert.That(corrected.Median, Is.EqualTo(65535d), "corrected median");
+            BitmapSnapshot.AssertEqual(upstreamWithCorrectedStatistics, pins, "stretch with the corrected median");
+            Assert.That(upstream.Pixels, Is.Not.EqualTo(pins.Pixels), $"{KnownUpstreamBugs.MedianNever65535}; if upstream fixed it, drop the pins fix");
         }
 
         private static IEnumerable<TestCaseData> ColourStretchCases() {

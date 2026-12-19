@@ -142,6 +142,25 @@ namespace NINA.Test.Image.Pipeline {
             }
         }
 
+        /// <summary>
+        /// A frame of sky background and noise only, as under clouds.
+        /// </summary>
+        [Test]
+        public async Task DetectStars_OnAFrameWithoutStars_FindsNone() {
+            var random = new Random(106);
+            var sky = Enumerable.Range(0, Width * Height).Select(_ => (ushort)random.Next(2950, 3051)).ToArray();
+
+            var (upstream, pins) = await Equivalence.RunBothAsync(async () => {
+                var rendered = new PipelineTestEnvironment().CreateImageData(sky, Width, Height, 16, isBayered: false).RenderImage();
+                await rendered.DetectStars(annotateImage: false, StarSensitivityEnum.Normal, NoiseReductionEnum.None);
+
+                return StarDetectionSnapshot.Of(rendered.RawImageData.StarDetectionAnalysis);
+            }, PipelineStage.StarDetection);
+
+            StarDetectionComparison.AssertEquivalent(upstream, pins, "frame without stars");
+            Assert.That(upstream.DetectedStars, Is.Zero, "the reference finds no stars");
+        }
+
         [TestCase(double.NaN)]
         [TestCase(0.4)]
         [TestCase(1.0)]
