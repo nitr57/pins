@@ -288,10 +288,15 @@ namespace System.Windows.Media.Imaging {
 
             // Copy the data
             if (sourceRect.IsEmpty && stride == _mat.Step()) {
-                // Fast path: copy entire image in one go
+                // Fast path: copy entire image in one go, a large one on several threads
                 int dataSize = (int)(_mat.Step() * _mat.Height);
+                int byteCount = Math.Min(dataSize, bufferSize);
                 unsafe {
-                    Buffer.MemoryCopy(_mat.Data.ToPointer(), buffer.ToPointer(), bufferSize, Math.Min(dataSize, bufferSize));
+                    if (PixelMemory.IsLarge(byteCount)) {
+                        PixelMemory.Copy((byte*)_mat.Data, (byte*)buffer, byteCount);
+                    } else {
+                        Buffer.MemoryCopy(_mat.Data.ToPointer(), buffer.ToPointer(), bufferSize, byteCount);
+                    }
                 }
             } else {
                 // Copy row by row
