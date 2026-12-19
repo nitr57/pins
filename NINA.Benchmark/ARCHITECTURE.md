@@ -7,8 +7,8 @@
 Build shape:
 
 - Target framework: `net10.0`
-- Output type: self-contained executable; on Linux the runtime identifier defaults to `linux-x64` or `linux-arm64`, so the compat `System.Windows.dll` replaces the framework facade of the same name, as in `NINA.csproj` and `NINA.Test`
-- Platform target: `x64`
+- Output type: executable; on Linux it is self-contained with the runtime identifier `linux-x64` or `linux-arm64`, so the compat `System.Windows.dll` replaces the framework facade of the same name, as in `NINA.csproj` and `NINA.Test`
+- Platform target: `x64`; `AnyCPU` on Linux, as in `NINA.csproj`
 
 ## Sky-Map Benchmarks
 

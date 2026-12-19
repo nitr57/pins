@@ -6,14 +6,15 @@
     <PlatformTarget>x64</PlatformTarget>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
-
-    <!-- Self-contained like NINA.csproj: only an app-local runtime lets the compat System.Windows.dll
-         replace the Microsoft.NETCore.App facade of the same name (see CopySystemWindowsStub below). -->
-    <SelfContained>true</SelfContained>
   </PropertyGroup>
+
+  <!-- Self-contained on Linux like NINA.csproj: only an app-local runtime lets the compat System.Windows.dll
+       replace the Microsoft.NETCore.App facade of the same name (see CopySystemWindowsStub below). -->
   <PropertyGroup Condition="$([System.Runtime.InteropServices.RuntimeInformation]::IsOSPlatform($([System.Runtime.InteropServices.OSPlatform]::Linux)))">
+    <SelfContained>true</SelfContained>
     <RuntimeIdentifier Condition="'$(RuntimeIdentifier)'=='' and $([System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString().Contains('Arm64'))">linux-arm64</RuntimeIdentifier>
     <RuntimeIdentifier Condition="'$(RuntimeIdentifier)'==''">linux-x64</RuntimeIdentifier>
+    <PlatformTarget>AnyCPU</PlatformTarget>
   </PropertyGroup>
 
   <ItemGroup>

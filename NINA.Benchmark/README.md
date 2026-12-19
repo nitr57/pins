@@ -126,7 +126,7 @@ Build in Release on Linux. The project is self-contained, so the output director
 nice -n 19 ionice -c 3 dotnet build NINA.Benchmark/NINA.Benchmark.csproj -c Release -m:6
 ```
 
-The benchmarks need native libraries that load on the host: `libOpenCvSharpExtern.so`, `libcfitsio.so`, `libsofa_c.so` and `libnovas_c.so`. `NINA.Benchmark` references no OpenCvSharp runtime package. Copy the libraries into the output directory, or put their directory on `LD_LIBRARY_PATH` as `pins.service` does. The benchmarks run in the host process, so they load the libraries next to the executable. BenchmarkDotNet's default toolchain would build and start a generated child project without them.
+The benchmarks need native libraries that load on the host: `libOpenCvSharpExtern.so`, `libcfitsio.so`, `libsofa_c.so` and `libnovas_c.so`. `NINA.Benchmark` references no OpenCvSharp runtime package. Copy the libraries into the output directory, or put their directory on `LD_LIBRARY_PATH` as `pins.service` does. The image pipeline benchmarks run in the host process, so they load the libraries next to the executable. BenchmarkDotNet's default toolchain, which the other benchmarks in this project use, builds and starts a generated child project without them; on Linux those benchmarks find the libraries only through `LD_LIBRARY_PATH`.
 
 Run all image pipeline cases from the repository root:
 
@@ -164,7 +164,7 @@ Each case measures one public entry point. The input it receives in the applicat
 
 `LightFrame` mirrors `TakeExposure.ProcessImageData`. `ImagingVM.PrepareImage` runs on the thread pool while the sequence awaits the statistics, `ImageControlVM.PrepareImage` renders, debayers, stretches and detects stars, and `ImageSaveController` saves once the prepared image is ready. It uses a fresh profile's options: debayer with unlinked stretch for colour, stretch factor 0.2, black clipping -2.8, sensitivity High, no noise reduction, no annotation, and the legacy FITS writer. The `GC.Collect()` that follows every prepared image is included. The frame arrives as the `ushort[]` buffer of a native camera driver, which `ImageArrayExposureData` wraps without copying. INDI and ASCOM cameras add the cost of `IndiFitsBlobToImageData` or `AscomToImageData`.
 
-The job runs 2 warm-up and 15 measured iterations with one invocation each. One invocation per iteration lets every iteration start from fresh inputs. BenchmarkDotNet warns that the iterations of `Statistics` and `Render` are shorter than 100 ms; one invocation is still timed with the high-resolution timer. Compare medians: the `Monitoring` strategy keeps outliers in the mean, such as page-cache writeback during the saves. `Allocated` counts managed memory on all threads. It excludes the native buffers of OpenCV and cfitsio, which the peak working set includes.
+The job runs 2 warm-up and 15 measured iterations with one invocation each. One invocation per iteration lets every iteration start from fresh inputs. BenchmarkDotNet warns that the iterations of `Statistics` and `Render` are shorter than 100 ms; one invocation is still timed with the high-resolution timer. Compare medians: the `Monitoring` strategy keeps outliers in the mean, such as page-cache writeback during the saves. A method that runs once per invocation is called 17 times per case and does not reach tier-1 compilation; its loops are optimized through on-stack replacement. To rule out a tiering effect, repeat a comparison with `DOTNET_TieredCompilation=0`. For the upstream code that changed medians by less than the noise, except `Statistics`, which ran up to about 20% slower without tiered PGO. `Allocated` counts managed memory on all threads. It excludes the native buffers of OpenCV and cfitsio, which the peak working set includes.
 
 ### Frames
 
@@ -194,7 +194,7 @@ The child builds the input frame, collects garbage, records the working set (`Be
 - `GC.GetTotalAllocatedBytes(true)` and the collections per generation during the light frames.
 - The detected stars, the HFR, and whether the input frame is unchanged.
 
-The peak working set of identical runs varies by up to about 10% with GC timing. Compare several runs before attributing a smaller difference to a change.
+The peak working set of identical runs varies by up to about 10% with GC timing. Compare several runs before attributing a smaller difference to a change. Before trusting a faster star detection, check that the Stars and HFR columns match between the settings.
 
 ### Measurement Scope
 
