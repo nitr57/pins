@@ -31,8 +31,9 @@ namespace NINA.Performance.StarDetection {
     /// full-frame copies and per-pixel allocations, with identical results.
     /// </summary>
     /// <remarks>
-    /// The structure, the log messages and the progress reports follow upstream step by step. The image
-    /// preparation is in <see cref="DetectionImage"/>, the star measurement in <see cref="StarIdentification"/>.
+    /// The structure, the Info and Warning messages and the progress reports follow upstream step by step; the
+    /// <see cref="MyStopWatch"/> timings in the trace log do not. The image preparation is in
+    /// <see cref="DetectionImage"/>, the star measurement in <see cref="StarIdentification"/>.
     /// </remarks>
     internal static class FastStarDetection {
         public const int MaxWidth = 1552;

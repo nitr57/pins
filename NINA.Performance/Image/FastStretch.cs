@@ -30,9 +30,10 @@ namespace NINA.Performance.Image {
     /// Applies the upstream stretch curves in one parallel pass from the source pixels into a new image.
     /// </summary>
     /// <remarks>
-    /// Upstream copies the image into a zero-filled bitmap, remaps it in place on one thread and
-    /// copies the result into a third buffer. The curves themselves still come from
-    /// <see cref="ImageUtility.GetColorRemappingFilter"/>, so they stay in step with upstream.
+    /// Upstream copies the image into a zero-filled bitmap, remaps that copy in place and copies the
+    /// result into a third buffer. The curves themselves still come from
+    /// <see cref="ImageUtility.GetColorRemappingFilter"/> and
+    /// <see cref="ImageUtility.GetColorRemappingFilterUnlinked"/>, so they stay in step with upstream.
     /// </remarks>
     internal static class FastStretch {
         private const int RowsPerBand = 64;

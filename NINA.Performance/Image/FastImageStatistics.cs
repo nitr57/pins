@@ -26,14 +26,16 @@ using System.Threading.Tasks;
 namespace NINA.Performance.Image {
 
     /// <summary>
-    /// Computes the same <see cref="ImageStatistics"/> as <see cref="ImageStatistics.Create(ImageProperties, ushort[])"/>,
+    /// Computes the <see cref="ImageStatistics"/> of <see cref="ImageStatistics.Create(ImageProperties, ushort[])"/>
     /// from a histogram that is built in parallel.
     /// </summary>
     /// <remarks>
     /// Only the histogram needs a pass over the pixels. Sum, sum of squares, minimum, maximum and
     /// their occurrence counts all follow exactly from it: the sums are integer and therefore
     /// independent of order. Median, MAD and the display histogram are derived with the upstream
-    /// code, copied unchanged, so every value is bit-identical to the upstream result.
+    /// code, so every value is bit-identical to the upstream result, except for images whose median
+    /// is 65535: the median search reaches that value, which upstream skips, so median and MAD differ
+    /// there (<c>KnownUpstreamBugs.MedianNever65535</c>).
     /// </remarks>
     internal static class FastImageStatistics {
         private const int HistogramLength = ushort.MaxValue + 1;
