@@ -120,6 +120,7 @@ namespace NINA.Test.SystemWindowsCompat {
             using var mosaic = new Bitmap(CompatTestPixels.LargeWidth, height, DrawingPixelFormat.Format16bppGrayScale);
             CompatTestPixels.Fill(mosaic, seed: 21);
             CompatTestPixels.PoisonHeap(height, CompatTestPixels.LargeWidth, MatType.CV_16UC3);
+            Assume.That(CompatTestPixels.FreshMatIsDirty(height, CompatTestPixels.LargeWidth, MatType.CV_16UC3), Is.True, "the allocator returned fresh memory");
 
             using var result = new RecordingBayerFilter().Apply(mosaic);
 
