@@ -267,6 +267,24 @@ namespace NINA.Test.SystemWindowsCompat {
             Assert.That(source.Format.ToString(), Is.EqualTo(createdAs));
         }
 
+        /// <summary>
+        /// A format without a name gets the Mat layout of its bit count, or Bgr24 for a bit count no layout has. Its
+        /// bits per pixel are still reported only where they match the Mat, because callers derive strides from them.
+        /// </summary>
+        [TestCase(64, 3, "Bgr24")]
+        [TestCase(16, 2, "PixelFormat(16bpp)")]
+        public void Format_OfAnUnnamedFormat_HasTheBitsPerPixelOfTheMat(int bitsPerPixel, int bytesPerPixel, string reported) {
+            var unnamed = new MediaPixelFormat { BitsPerPixel = bitsPerPixel };
+            int stride = 2 * bytesPerPixel;
+
+            using var source = BitmapSource.Create(2, 2, 96, 96, unnamed, null, new byte[stride * 2], stride);
+            using var lease = source.LeaseMat();
+
+            Assert.That(lease.Mat.ElemSize(), Is.EqualTo(bytesPerPixel), "the Mat layout");
+            Assert.That(source.Format.BitsPerPixel, Is.EqualTo(bytesPerPixel * 8));
+            Assert.That(source.Format.ToString(), Is.EqualTo(reported));
+        }
+
         private static IEnumerable<TestCaseData> NewBitmapCases() {
             foreach (var format in MediaFormats) {
                 yield return new TestCaseData(format, "pointer").SetArgDisplayNames(format, "Create from a pointer");
