@@ -39,7 +39,7 @@ namespace NINA.Test.SystemWindowsCompat {
             yield return new TestCaseData(1, 1).SetArgDisplayNames("1x1");
             yield return new TestCaseData(7, 3).SetArgDisplayNames("7x3");
             yield return new TestCaseData(CompatTestPixels.LargeWidth, CompatTestPixels.LargeHeight(bytesPerPixel)).SetArgDisplayNames("large");
-            yield return new TestCaseData(CompatTestPixels.LargeWidth, (64 * 11) + 13).SetArgDisplayNames("large, partial band");
+            yield return new TestCaseData(CompatTestPixels.LargeWidth, (64 * 17) + 13).SetArgDisplayNames("large, partial band");
             yield return new TestCaseData((CompatTestPixels.LargeBytes / bytesPerPixel) + 1, 1).SetArgDisplayNames("large, one row");
             yield return new TestCaseData(CompatTestPixels.LargeBytes / bytesPerPixel / 3, 3).SetArgDisplayNames("large, three rows");
         }
@@ -91,11 +91,9 @@ namespace NINA.Test.SystemWindowsCompat {
         /// <c>ColorRemappingGeneral.ProcessFilter</c> ignores the stride and walks width × height samples from the
         /// first one, so in a padded buffer it maps the padding and leaves the end of the last rows alone.
         /// </summary>
-        [Test]
-        public void ApplyInPlace_PaddedStride_MapsTheFirstWidthTimesHeightSamples() {
-            const int width = 5;
-            const int height = 4;
-            const int stride = 14;
+        [TestCase(5, 4, 14)]
+        [TestCase(CompatTestPixels.LargeWidth, 1100, (CompatTestPixels.LargeWidth * 2) + 6)]
+        public void ApplyInPlace_PaddedStride_MapsTheFirstWidthTimesHeightSamples(int width, int height, int stride) {
             var buffer = CompatTestPixels.RandomBytes(stride * height, seed: 11);
             var original = (byte[])buffer.Clone();
             var handle = GCHandle.Alloc(buffer, GCHandleType.Pinned);
@@ -110,16 +108,17 @@ namespace NINA.Test.SystemWindowsCompat {
             Assert.That(buffer, Is.EqualTo(MapSamples(original, 0, width * height, _ => GrayMap)));
         }
 
-        [Test]
-        public void ApplyInPlace_RegionOfInterest_MapsWidthTimesHeightSamplesFromTheRegionsStart() {
-            using var parent = new Mat(8, 10, MatType.CV_16UC1);
+        [TestCase(10, 8, 2, 1, 4, 3)]
+        [TestCase(CompatTestPixels.LargeWidth, 1200, 1, 2, CompatTestPixels.LargeWidth - 3, 1100)]
+        public void ApplyInPlace_RegionOfInterest_MapsWidthTimesHeightSamplesFromTheRegionsStart(int parentWidth, int parentHeight, int x, int y, int width, int height) {
+            using var parent = new Mat(parentHeight, parentWidth, MatType.CV_16UC1);
             CompatTestPixels.Fill(parent, seed: 12);
             var original = CompatTestPixels.Bytes(parent);
-            using var bitmap = new Bitmap(new Mat(parent, new OpenCvSharp.Rect(2, 1, 4, 3)));
+            using var bitmap = new Bitmap(new Mat(parent, new OpenCvSharp.Rect(x, y, width, height)));
 
             new ColorRemappingGeneral(GrayMap).ApplyInPlace(bitmap);
 
-            Assert.That(CompatTestPixels.Bytes(parent), Is.EqualTo(MapSamples(original, 12, 4 * 3, _ => GrayMap)));
+            Assert.That(CompatTestPixels.Bytes(parent), Is.EqualTo(MapSamples(original, (y * parentWidth) + x, width * height, _ => GrayMap)));
         }
 
         /// <summary>

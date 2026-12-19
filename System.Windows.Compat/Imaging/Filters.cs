@@ -397,6 +397,11 @@ namespace Accord.Imaging.Filters {
                 image.PixelFormat);
 
             try {
+                if (CanProcessInBands(bitmapData)) {
+                    ProcessInBands(bitmapData);
+                    return;
+                }
+
                 // Create unmanaged image wrapper
                 var unmanagedImage = new UnmanagedImage(bitmapData);
 
@@ -404,6 +409,58 @@ namespace Accord.Imaging.Filters {
                 ProcessFilter(unmanagedImage, new Rectangle(0, 0, image.Width, image.Height));
             } finally {
                 image.UnlockBits(bitmapData);
+            }
+        }
+
+        private const int RowsPerBand = 64;
+
+        /// <summary>
+        /// Whether the image can be remapped in row bands on several threads. Only NINA.Image's
+        /// ColorRemappingGeneral is known to map every sample on its own without changing state. Its ProcessFilter
+        /// walks width × height samples from the first one and ignores the stride, so the buffer must be packed and
+        /// in a format the filter declares; anything else, subclasses included, gets the single call as before.
+        /// </summary>
+        private bool CanProcessInBands(System.Drawing.Imaging.BitmapData data) {
+            var type = GetType();
+            if (type.FullName != "NINA.Image.ImageAnalysis.ColorRemappingGeneral" || type.Assembly.GetName().Name != "NINA.Image") {
+                return false;
+            }
+
+            int bytesPerPixel = data.PixelFormat switch {
+                System.Drawing.Imaging.PixelFormat.Format16bppGrayScale => 2,
+                System.Drawing.Imaging.PixelFormat.Format48bppRgb => 6,
+                _ => 0
+            };
+
+            return bytesPerPixel > 0
+                && FormatTranslations.ContainsKey(data.PixelFormat)
+                && data.Stride == data.Width * bytesPerPixel
+                && System.Windows.Media.Imaging.PixelMemory.IsLarge((long)data.Stride * data.Height);
+        }
+
+        /// <summary>
+        /// Calls ProcessFilter once per band of rows, in parallel, each with an image of just that band.
+        /// </summary>
+        private void ProcessInBands(System.Drawing.Imaging.BitmapData data) {
+            int bands = (data.Height + RowsPerBand - 1) / RowsPerBand;
+
+            try {
+                System.Threading.Tasks.Parallel.For(0, bands, band => {
+                    int firstRow = band * RowsPerBand;
+                    int rows = System.Math.Min(RowsPerBand, data.Height - firstRow);
+                    var bandData = new System.Drawing.Imaging.BitmapData {
+                        Width = data.Width,
+                        Height = rows,
+                        Stride = data.Stride,
+                        Scan0 = data.Scan0 + ((nint)firstRow * data.Stride),
+                        PixelFormat = data.PixelFormat
+                    };
+
+                    ProcessFilter(new UnmanagedImage(bandData), new Rectangle(0, 0, data.Width, rows));
+                });
+            } catch (System.AggregateException ex) {
+                // Throw what the single call would have thrown, not the wrapper
+                System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(ex.InnerExceptions[0]).Throw();
             }
         }
     }
