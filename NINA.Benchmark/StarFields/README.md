@@ -4,6 +4,7 @@
 
 - Before/after benchmarks of rendering, debayering, stretching, statistics and star detection on large images, through `PINS_BENCH_FITS_DIR`.
 - Correctness checks of star detection and of Hocus Focus (autofocus, Aberration Inspector) against known values.
+- Autofocus runs without a camera: the `focus` series feeds the built-in autofocus through `--compare-autofocus`, see the [benchmark README](../README.md#autofocus).
 
 The frames are not part of the repository. The full set is 90 frames and 9.5 GiB; the generator reproduces every file byte for byte from its arguments. The optics model is ported from [Newton Star Collimation Aid](https://github.com/NeutraleNull/Newton-Star-Collimation-Aid) by its author and contributed under MPL-2.0.
 
@@ -19,7 +20,7 @@ nice -n 19 ionice -c 3 NINA.Benchmark/bin/Release/net10.0/linux-x64/NINA.Benchma
 | Option | Values | Default |
 | --- | --- | --- |
 | `--sizes` | Comma-separated megapixel labels: `10`, `20`, `26`, `40`, `50`, `60`, `80`, `100`, `120` | All sizes |
-| `--variants` | Comma-separated: `focused`, `defects`, `defocus`, `coma`, `tilt` | All variants |
+| `--variants` | Comma-separated: `focused`, `defects`, `defocus`, `coma`, `tilt`, `focus` | All variants except `focus` |
 | `--sensors` | Comma-separated: `mono`, `osc` | Both |
 | `--threads` | Worker threads | 6 |
 
@@ -42,6 +43,8 @@ NINA.Benchmark --validate-starfields /path/to/starfields
 ```
 
 It prints `ok` or `FAIL` per check and frame, ends with `FAILURES: <count>` and exits with 0 when every check passes, otherwise 1. The full set takes about 25 seconds.
+
+A `focus` series fails two checks on some defocused frames. The frames 6 steps from the centre, with a blur diameter of about 30 px, can have fewer than 3 isolated reference stars. OSC frames with a blur diameter from about 13 px can fail the Bayer-phase check, because the colour of a wide donut hardly depends on the phase. In the 10, 26 and 60 MP series every other check passes on every frame.
 
 | Area | Check |
 | --- | --- |
@@ -94,6 +97,7 @@ All variants of one size show the same star field: the same star IDs at the same
 | `defocus` | Donuts, as at an outer autofocus point. | Extra-focal; geometric donut diameter 20 px, HFR ≈ 7.5 px. The 35 % central obstruction gives the hole; the corners show vignetted (cat's-eye) donuts. |
 | `coma` | Miscollimated primary mirror plus coma-corrector residual. | With an ideal corrector a tilted primary gives a constant coma. A corrector residual (`ccResidComa`) adds coma that grows linearly towards the edges, 10 px tangential length in the corner. The primary tilt moves the minimum-coma point by a quarter of the half-diagonal (`optics.minComaPointPx`). |
 | `tilt` | Sensor tilt; focus varies across the field. | Top-left corner (x = 0, y = 0) sharp, bottom-right corner 12 px geometric blur, the other two corners half of that. Focal-plane tilt and per-corner defocus are in `optics`. |
+| `focus` | A focus series: 13 frames at focuser positions 9400 to 10600 in steps of 100. Only generated when named in `--variants`. | One step changes the geometric blur diameter by 5 px, a quarter of the `defocus` donut. Best focus is at position 10030, 0.3 steps above the centre frame, so no frame is exactly in focus. Higher positions are extra-focal. The built-in autofocus starts at the centre and measures 4 steps to either side by default; the series covers 6 steps for runs that extend the curve. Every frame has its own noise seed. |
 
 ## Image model
 
@@ -103,7 +107,7 @@ All variants of one size show the same star field: the same star IDs at the same
 - **Exposure:** chosen per sensor so that the mono sky background is 450 e-/px at a sky brightness of 19.5 mag/arcsec². Star magnitudes in the sidecars follow from the photometry for that exposure.
 - **OSC:** each mosaic pixel receives the star flux × the colour fraction of its filter × 0.9 filter transmission. The sky colour R : G : B is 0.40 : 0.37 : 0.23 of the mono sky, which gives a visible Bayer pattern in the background.
 - **Camera and noise:** gain 0.75 e-/ADU, offset 300 ADU, read noise 3.0 e-, full well 51,000 e-. The 16-bit ADC clips at 65535 before the full well is reached. Per pixel, the expected e- are star light plus sky; the frame adds Poisson noise (a Gaussian approximation above 30 e-) and Gaussian read noise, then converts with ADU = round(e / gain + offset), clipped to 0…65535. The mono background is about 900 ADU; OSC is about 515 (R), 500 (G) and 425 (B) ADU.
-- **Seeds:** one for the star field per size, one for the noise per size, sensor type and variant (`defects` reuses the `focused` noise seed), and one for the defects per size and sensor type. All seeds are in the FITS `COMMENT` cards and the sidecars.
+- **Seeds:** one for the star field per size, one for the noise per size, sensor type and variant (`defects` reuses the `focused` noise seed; `focus` has one per frame), and one for the defects per size and sensor type. All seeds are in the FITS `COMMENT` cards and the sidecars.
 
 The model leaves out:
 
@@ -117,8 +121,8 @@ The model leaves out:
 - **Pixel coordinates** in the sidecars are 0-based; the centre of pixel (i, j) is at x = i, y = j. `y` is the row index in stored (file) order, and the first stored row is the top row (`ROWORDER = 'TOP-DOWN'`), as N.I.N.A. writes it. FITS/WCS 1-based coordinates are x + 1, y + 1.
 - **Sensor coordinates** of the optics model are in mm from the sensor centre, x to the right and y up: pixel (x, y) is at ((x + 0.5 − W/2) · p, (H/2 − y − 0.5) · p) for the pixel size p in mm.
 - **Bayer phase** (OSC): RGGB starting at the first stored pixel. (x even, y even) is R, (x odd, y even) and (x even, y odd) are G, (x odd, y odd) is B. `XBAYROFF = YBAYROFF = 0`.
-- **FITS layout:** one primary HDU with `BITPIX = 16`, `BZERO = 32768` and `BSCALE = 1` (unsigned 16-bit), the header padded to 2880 bytes, and big-endian data padded with zeros to 2880 bytes. Keywords: `EXPTIME`, `INSTRUME` (sensor), `XBINNING`, `YBINNING`, `XPIXSZ`, `YPIXSZ`, `IMAGETYP = 'LIGHT'`, `BAYERPAT`, `XBAYROFF` and `YBAYROFF` (OSC only), `ROWORDER`, `FOCALLEN`, `APTDIA`, `EGAIN`, and `COMMENT` cards with the variant, the seeds and the sidecar name.
-- **File names:** `<MP>mp_<sensor>_<mono|osc>_<variant>.fits` plus a sidecar of the same name with the extension `.json`.
+- **FITS layout:** one primary HDU with `BITPIX = 16`, `BZERO = 32768` and `BSCALE = 1` (unsigned 16-bit), the header padded to 2880 bytes, and big-endian data padded with zeros to 2880 bytes. Keywords: `EXPTIME`, `INSTRUME` (sensor), `XBINNING`, `YBINNING`, `XPIXSZ`, `YPIXSZ`, `IMAGETYP = 'LIGHT'`, `BAYERPAT`, `XBAYROFF` and `YBAYROFF` (OSC only), `ROWORDER`, `FOCALLEN`, `APTDIA`, `EGAIN`, `FOCUSPOS` (`focus` only), and `COMMENT` cards with the variant, the seeds and the sidecar name.
+- **File names:** `<MP>mp_<sensor>_<mono|osc>_<variant>.fits` plus a sidecar of the same name with the extension `.json`. Frames of the `focus` series append the focuser position with five digits, for example `26mp_IMX571_mono_focus09400.fits`.
 
 ## Sidecar JSON
 
@@ -128,7 +132,7 @@ The model leaves out:
 | `variant`, `seeds` | Variant name; seeds of the stars, the noise and the defects. |
 | `conventions` | Short form of the conventions above, per field. |
 | `camera` | Gain, offset, read noise, full well, exposure time, sky e- per channel, minimum and maximum pixel value of the file. |
-| `optics` | Telescope, seeing, focus position (mm), misalignment state of the simulator, coma-corrector residual, simulator ground truth (coma-free point in px, focal-plane tilt in mrad), and per variant the donut diameter, the primary tilt and minimum-coma point, or the sensor tilt and per-corner defocus. |
+| `optics` | Telescope, seeing, focus position (mm), misalignment state of the simulator, coma-corrector residual, simulator ground truth (coma-free point in px, focal-plane tilt in mrad), and per variant the donut diameter, the primary tilt and minimum-coma point, or the sensor tilt and per-corner defocus. `focus` adds `focuser` (`position`, `stepSize`, `bestFocusPosition`, `stepUm`), `defocusMm`, `blurDiameterPx` and `side` (`intra-focal` or `extra-focal`). |
 | `psfGrid` | Model PSF metrics (`hfr`, `fwhm`, `ecc`, `throughput`) on a 9 × 6 or 9 × 7 node grid spanning the full frame: the field map an Aberration Inspector should recover. |
 | `stars[]` | `id` (the same star in all variants of a size), `x`, `y` (flux centroid of the noise-free star), `flux` (e- inside the frame; mono: collected e-, OSC: e- collected by the mosaic), `mag`, `saturated`, `hfr` (model, interpolated from `psfGrid`), `hfrPx` (curve-of-growth HFR of this star as rendered, from the pixel flux at pixel centres), `fwhm` and `ecc` (model). OSC adds `bv` and `rgb`. Brightened stars in `defects` carry `boosted: true`. |
 | `defects` | `defects` variant only: `hotPixels`, `hotPairs` and `coldPixels` as `[x, y, final ADU]`, `hotColumn` (`x`, ADU added), `saturatedStarIds`, `backgroundGradient`. |

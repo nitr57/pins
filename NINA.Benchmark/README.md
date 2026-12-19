@@ -319,6 +319,56 @@ Peak memory, one light frame per process:
 
 The single light frame includes JIT compilation. Every run left the input frame unchanged.
 
+## Autofocus
+
+`--compare-autofocus` shows that the built-in autofocus finds the same focus position with the pins pipeline as with the upstream code. It runs `AutoFocusVM.StartAutoFocus` on a focus series from the [star-field generator](StarFields/README.md#variants) instead of a camera and focuser: 13 frames of one star field at focuser positions 9400 to 10600, with best focus at 10030. Each series runs with Star HFR and every curve fitting, and with contrast detection and every contrast measure. Every exposure gets the frame at the position the autofocus asks for; the exposure that validates the calculated position gets the nearest frame. A position outside the series stops the run.
+
+```bash
+NINA.Benchmark --generate-starfields /path/to/focus --sizes 26 --sensors mono --variants focus
+export PINS_BENCH_SCRATCH_DIR=/path/to/scratch
+nice -n 19 ionice -c 3 NINA.Benchmark/bin/Release/net10.0/linux-x64/NINA.Benchmark --compare-autofocus /path/to/focus
+PINS_LEGACY_IMAGE_PIPELINE=1 nice -n 19 ionice -c 3 NINA.Benchmark/bin/Release/net10.0/linux-x64/NINA.Benchmark --compare-autofocus /path/to/focus
+```
+
+The command takes every series in the directory and runs each autofocus method twice: with `ImagePipeline.Use(false)` (upstream) and `Use(true)` (pins). With `PINS_LEGACY_IMAGE_PIPELINE=1` the log starts with `Image pipeline: upstream, because PINS_LEGACY_IMAGE_PIPELINE=1`, and a third run without `Use` shows the rollback path of the field. Per series it prints the measurement of each frame and the focus position of each method. The comparison covers the autofocus report, every focus point with its error, every exposure with its star count, HFR and a hash of all detected stars, and the reason a run stopped. It also checks that each run took its own code: in the pins run the pins pipeline prepared every image, and for Star HFR in a pixel format that the pins star detection takes rather than passing it on to the upstream detection; in the upstream and rollback runs the upstream code prepared every image with the upstream pipeline selected. The exit code is 0 when every run equals the upstream run in all of these and took its own code, 1 otherwise, and 2 when the arguments or the series cannot be read. The log and the autofocus reports go to `PINS_BENCH_SCRATCH_DIR`, by default `TestResults/autofocus`.
+
+Run on 2026-12-19 on `perf/image-pipeline`, with the default profile and the series' step size of 100 (4 initial offset steps, R² threshold 0.7). Upstream, pins and rollback gave identical results in every value of every run; each cell shows the focus position and its distance to best focus in steps:
+
+| Method | 26 MP mono | 26 MP OSC | 60 MP mono | 60 MP OSC |
+| --- | ---: | ---: | ---: | ---: |
+| Star HFR, trendlines | 10024 (−0.06) | 10024 (−0.06) | 10022 (−0.08) | 10022 (−0.08) |
+| Star HFR, parabolic | 10026 (−0.04) | 10033 (+0.03) | 10024 (−0.06) | 10026 (−0.04) |
+| Star HFR, trend parabolic | 10025 (−0.05) | 10028 (−0.02) | 10023 (−0.07) | 10024 (−0.06) |
+| Star HFR, hyperbolic | 10031 (+0.01) | 10030 (0.00) | 10030 (0.00) | 10030 (0.00) |
+| Star HFR, trend hyperbolic | 10028 (−0.02) | 10027 (−0.03) | 10026 (−0.04) | 10026 (−0.04) |
+| Contrast, Sobel | 10054 (+0.24) | 9981 (−0.49) | stopped at 10700 | 9979 (−0.51) |
+| Contrast, Laplace | 10156 (+1.26) | stopped at 9300 | 9759 (−2.71) | 10013 (−0.17) |
+| Contrast, Statistics | 10027 (−0.03) | 10026 (−0.04) | 10027 (−0.03) | 10026 (−0.04) |
+
+Sobel and Laplace measure the gradient of the stretched frame, which on a sparse star field is dominated by background noise: across the series their values change by about 1 % or less, against a factor of 2 for Statistics. Their curves are flat, so their positions scatter and the autofocus can extend the curve beyond the series. This is the same with both pipelines.
+
+Measurements of the 26 MP mono series, identical in all three runs. Stars and HFR come from the Star HFR runs, the contrast values from the contrast runs; `-` marks a position the run did not measure:
+
+| Position | Stars | HFR | Sobel | Laplace | Statistics |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 9400 | - | - | - | - | - |
+| 9500 | - | - | - | - | - |
+| 9600 | 159 | 8.9654 | - | - | 3.4869 |
+| 9700 | 218 | 6.9965 | 102.1071 | 246.4911 | 3.6561 |
+| 9800 | 264 | 5.1192 | 102.2224 | 246.5835 | 3.9978 |
+| 9900 | 191 | 3.2805 | 102.5546 | 246.4703 | 4.8739 |
+| 10000 | 142 | 2.0033 | 102.6182 | 246.5253 | 7.1952 |
+| 10100 | 160 | 2.4082 | 102.7935 | 246.5587 | 6.1320 |
+| 10200 | 228 | 3.9249 | 102.7125 | 246.5928 | 4.4008 |
+| 10300 | 269 | 5.8283 | 101.7980 | 246.5012 | 3.8254 |
+| 10400 | 185 | 7.7724 | 102.0793 | 246.5803 | 3.5727 |
+| 10500 | - | - | 102.2092 | 246.4520 | - |
+| 10600 | - | - | - | 246.5632 | - |
+
+One series per process with upstream, pins and rollback took 68 s at 26 MP mono, 91 s at 26 MP OSC, 146 s at 60 MP mono and 203 s at 60 MP OSC, with a peak working set of 1.9, 2.6, 3.5 and 4.3 GB. Only the frame in use is held in memory.
+
+`NINA.Test` runs the same replay in `AutoFocusEquivalenceTest` on series generated in memory, mono at 1936 × 1216 px and OSC at 3096 × 2080 px, with every method, in about 30 seconds. It requires identical results, each run on its own code, and for Star HFR and Statistics a focus position within a quarter step of best focus.
+
 ## Published Application Startup
 
 Run these commands from the solution root in PowerShell 7 using the repository's [.NET environment setup](../.agents/skills/nina-repository/references/testing-map.md#command-setup). Each publish destination must be empty.

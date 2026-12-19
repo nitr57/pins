@@ -466,7 +466,7 @@ namespace NINA.Benchmark.StarFields {
                 .Concat(defects.GetProperty("coldPixels").EnumerateArray().Select(Pixel));
         }
 
-        private static (Dictionary<string, string> Cards, List<string> Comments, long HeaderLength, bool HasEnd) ReadHeader(Stream stream) {
+        internal static (Dictionary<string, string> Cards, List<string> Comments, long HeaderLength, bool HasEnd) ReadHeader(Stream stream) {
             var cards = new Dictionary<string, string>();
             var comments = new List<string>();
             var buffer = new byte[80];
@@ -498,7 +498,7 @@ namespace NINA.Benchmark.StarFields {
         }
 
         // Big-endian 16-bit data with BZERO 32768, read in chunks so the file is never held in memory as a whole
-        private static ushort[] ReadImage(Stream stream, long offset, int count) {
+        internal static ushort[] ReadImage(Stream stream, long offset, int count) {
             var image = new ushort[count];
             var buffer = new byte[1 << 20];
             stream.Position = offset;
