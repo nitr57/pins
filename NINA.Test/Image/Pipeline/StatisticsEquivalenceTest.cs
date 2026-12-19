@@ -24,30 +24,37 @@ namespace NINA.Test.Image.Pipeline {
     [Parallelizable(ParallelScope.All)]
     public class StatisticsEquivalenceTest {
 
-        public sealed record Frame(string Name, ushort[] Pixels, int Width, int Height, int BitDepth) {
+        /// <summary>
+        /// A test frame, generated on first use rather than at test discovery.
+        /// </summary>
+        public sealed record Frame(string Name, Func<ushort[]> Generate, int Width, int Height, int BitDepth) {
+            private readonly Lazy<ushort[]> pixels = new(Generate);
+
+            public ushort[] Pixels => pixels.Value;
+
             public override string ToString() => Name;
         }
 
         private static IEnumerable<TestCaseData> Frames() {
             foreach (var bitDepth in new[] { 8, 12, 14, 16 }) {
-                yield return Case(new Frame($"star field {bitDepth} bit", SyntheticFrames.Mono(640, 480, bitDepth, seed: bitDepth), 640, 480, bitDepth));
+                yield return Case(new Frame($"star field {bitDepth} bit", () => SyntheticFrames.Mono(640, 480, bitDepth, seed: bitDepth), 640, 480, bitDepth));
             }
 
-            yield return Case(new Frame("bright star field 16 bit", SyntheticFrames.Mono(320, 240, 16, seed: 4, background: 0.7), 320, 240, 16));
-            yield return Case(new Frame("Bayer mosaic 16 bit", SyntheticFrames.Bayer(321, 241, SensorType.RGGB, 16, seed: 6), 321, 241, 16));
-            yield return Case(new Frame("star field 2 MP 16 bit", SyntheticFrames.Mono(1920, 1080, 16, seed: 7), 1920, 1080, 16));
-            yield return Case(new Frame("all zero", SyntheticFrames.Constant(64, 48, 0), 64, 48, 16));
-            yield return Case(new Frame("all 65535", SyntheticFrames.Constant(64, 48, ushort.MaxValue), 64, 48, 16));
-            yield return Case(new Frame("all 4095 at 12 bit", SyntheticFrames.Constant(64, 48, 4095), 64, 48, 12));
-            yield return Case(new Frame("single pixel", [1234], 1, 1, 16));
-            yield return Case(new Frame("single pixel 0", [0], 1, 1, 16));
-            yield return Case(new Frame("single pixel 65535", [ushort.MaxValue], 1, 1, 16));
-            yield return Case(new Frame("two pixels", [100, 300], 2, 1, 16));
-            yield return Case(new Frame("0 and 65535, equal counts", Alternate(64, 48, majority65535: null), 64, 48, 16));
-            yield return Case(new Frame("0 and 65535, mostly 0", Alternate(65, 47, majority65535: false), 65, 47, 16));
-            yield return Case(new Frame("0 and 65535, mostly 65535", Alternate(65, 47, majority65535: true), 65, 47, 16));
-            yield return Case(new Frame("values above the 12 bit depth", SyntheticFrames.Ramp(200, 150, ushort.MaxValue), 200, 150, 12));
-            yield return Case(new Frame("ramp over the full range", SyntheticFrames.Ramp(256, 256, ushort.MaxValue), 256, 256, 16));
+            yield return Case(new Frame("bright star field 16 bit", () => SyntheticFrames.Mono(320, 240, 16, seed: 4, background: 0.7), 320, 240, 16));
+            yield return Case(new Frame("Bayer mosaic 16 bit", () => SyntheticFrames.Bayer(321, 241, SensorType.RGGB, 16, seed: 6), 321, 241, 16));
+            yield return Case(new Frame("star field 2 MP 16 bit", () => SyntheticFrames.Mono(1920, 1080, 16, seed: 7), 1920, 1080, 16));
+            yield return Case(new Frame("all zero", () => SyntheticFrames.Constant(64, 48, 0), 64, 48, 16));
+            yield return Case(new Frame("all 65535", () => SyntheticFrames.Constant(64, 48, ushort.MaxValue), 64, 48, 16));
+            yield return Case(new Frame("all 4095 at 12 bit", () => SyntheticFrames.Constant(64, 48, 4095), 64, 48, 12));
+            yield return Case(new Frame("single pixel", () => new ushort[] { 1234 }, 1, 1, 16));
+            yield return Case(new Frame("single pixel 0", () => new ushort[] { 0 }, 1, 1, 16));
+            yield return Case(new Frame("single pixel 65535", () => new ushort[] { ushort.MaxValue }, 1, 1, 16));
+            yield return Case(new Frame("two pixels", () => new ushort[] { 100, 300 }, 2, 1, 16));
+            yield return Case(new Frame("0 and 65535, equal counts", () => Alternate(64, 48, majority65535: null), 64, 48, 16));
+            yield return Case(new Frame("0 and 65535, mostly 0", () => Alternate(65, 47, majority65535: false), 65, 47, 16));
+            yield return Case(new Frame("0 and 65535, mostly 65535", () => Alternate(65, 47, majority65535: true), 65, 47, 16));
+            yield return Case(new Frame("values above the 12 bit depth", () => SyntheticFrames.Ramp(200, 150, ushort.MaxValue), 200, 150, 12));
+            yield return Case(new Frame("ramp over the full range", () => SyntheticFrames.Ramp(256, 256, ushort.MaxValue), 256, 256, 16));
         }
 
         private static TestCaseData Case(Frame frame) {

@@ -154,7 +154,7 @@ namespace NINA.Test.Image.Pipeline {
             foreach (var (name, bitDepth, background) in frames) {
                 foreach (var factor in new[] { 0.05, 0.2, 0.5 }) {
                     foreach (var blackClipping in new[] { -4.0, -2.8, -1.0, 0.0 }) {
-                        yield return new TestCaseData(bitDepth, background, factor, blackClipping, false).SetArgDisplayNames(name, $"{factor}", $"{blackClipping}", "linked");
+                        yield return new TestCaseData(bitDepth, background, factor, blackClipping, false).SetArgDisplayNames(name, FormattableString.Invariant($"{factor}"), FormattableString.Invariant($"{blackClipping}"), "linked");
                     }
                 }
 

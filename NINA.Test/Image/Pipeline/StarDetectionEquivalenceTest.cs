@@ -73,8 +73,8 @@ namespace NINA.Test.Image.Pipeline {
 
             // The image scale is only read under High sensitivity.
             foreach (var scale in new[] { double.NaN, 0.4, 1.0, 2.0, 3.0 }) {
-                yield return Case(new Scenario($"mono High at {scale} arcsec per px", Sensitivity: StarSensitivityEnum.High, ArcsecPerPixel: scale));
-                yield return Case(new Scenario($"mono High Normal at {scale} arcsec per px", Sensitivity: StarSensitivityEnum.High, NoiseReduction: NoiseReductionEnum.Normal, ArcsecPerPixel: scale));
+                yield return Case(new Scenario(FormattableString.Invariant($"mono High at {scale} arcsec per px"), Sensitivity: StarSensitivityEnum.High, ArcsecPerPixel: scale));
+                yield return Case(new Scenario(FormattableString.Invariant($"mono High Normal at {scale} arcsec per px"), Sensitivity: StarSensitivityEnum.High, NoiseReduction: NoiseReductionEnum.Normal, ArcsecPerPixel: scale));
             }
 
             foreach (var sensitivity in Enum.GetValues<StarSensitivityEnum>()) {

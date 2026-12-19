@@ -13,6 +13,7 @@
 #endregion "copyright"
 
 using NINA.Core.Enum;
+using NINA.Image.ImageAnalysis;
 using NINA.Image.Pipeline;
 
 namespace NINA.Test.Image.Pipeline {
@@ -70,6 +71,22 @@ namespace NINA.Test.Image.Pipeline {
             Assert.That(pins, Is.True);
         }
 
+        [Test]
+        public void StarDetectionComparison_ReportsShiftedAndMissingStars() {
+            var upstream = Snapshot(Stars(10, shift: 0f));
+            var shifted = Snapshot(Stars(10, shift: 0.5f));
+            var oneMissing = Snapshot(Stars(10, shift: 0f).Skip(1).ToList());
+            var countTolerant = StarDetectionTolerance.Exact with { StarCount = 1, CentroidPixels = 0.1 };
+
+            Assert.Multiple(() => {
+                Assert.That(StarDetectionComparison.Differences(upstream, Snapshot(Stars(10, shift: 0f)), StarDetectionTolerance.Exact), Is.Empty, "identical detections");
+                Assert.That(StarDetectionComparison.Differences(upstream, shifted, StarDetectionTolerance.Exact), Has.Some.Contains(": position, pins"), "shifted stars under the exact tolerance");
+                Assert.That(StarDetectionComparison.Differences(upstream, shifted, countTolerant), Has.Some.Contains("no counterpart"), "shifted stars under a star count tolerance");
+                Assert.That(StarDetectionComparison.Differences(upstream, oneMissing, countTolerant), Is.Empty, "one missing star within the star count tolerance");
+                Assert.That(StarDetectionComparison.Differences(upstream, oneMissing, StarDetectionTolerance.Exact), Has.Some.Contains("DetectedStars"), "one missing star under the exact tolerance");
+            });
+        }
+
         /// <summary>
         /// Changes the input on the pins side only and checks that every snapshot the equivalence tests compare
         /// picks up the change, so a pipeline that deviates cannot pass.
@@ -124,6 +141,25 @@ namespace NINA.Test.Image.Pipeline {
                 Assert.That(Equivalence.DescribeDifferences<ushort>(upstream.Planes.Green!, pins.Planes.Green!, "G"), Is.Not.Null, "debayered G plane");
                 Assert.That(Equivalence.DescribeDifferences<ushort>(upstream.Planes.Blue!, pins.Planes.Blue!, "B"), Is.Not.Null, "debayered B plane");
             });
+        }
+
+        private static List<DetectedStar> Stars(int count, float shift) {
+            return Enumerable.Range(0, count)
+                .Select(i => new DetectedStar {
+                    Position = new Accord.Point(100 + (50 * i) + shift, 200 + shift),
+                    HFR = 2 + (0.1 * i),
+                    FWHM = 4.5,
+                    Eccentricity = 0.2,
+                    AverageBrightness = 1000 + i,
+                    MaxBrightness = 5000,
+                    Background = 300,
+                    BoundingBox = new System.Drawing.Rectangle(95 + (50 * i), 195, 10, 10)
+                })
+                .ToList();
+        }
+
+        private static StarDetectionSnapshot Snapshot(List<DetectedStar> stars) {
+            return new StarDetectionSnapshot(2.5, 5, 0.2, 0.3, stars.Count, StarMeasurementUnit.Pixels, StarMeasurementUnit.Pixels, StarMeasurementUnit.Pixels, stars, null);
         }
 
         /// <summary>
