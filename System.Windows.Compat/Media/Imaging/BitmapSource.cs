@@ -288,10 +288,15 @@ namespace System.Windows.Media.Imaging {
 
             // Copy the data
             if (sourceRect.IsEmpty && stride == _mat.Step()) {
-                // Fast path: copy entire image in one go
+                // Fast path: copy entire image in one go, a large one on several threads
                 int dataSize = (int)(_mat.Step() * _mat.Height);
+                int byteCount = Math.Min(dataSize, bufferSize);
                 unsafe {
-                    Buffer.MemoryCopy(_mat.Data.ToPointer(), buffer.ToPointer(), bufferSize, Math.Min(dataSize, bufferSize));
+                    if (PixelMemory.IsLarge(byteCount)) {
+                        PixelMemory.Copy((byte*)_mat.Data, (byte*)buffer, byteCount);
+                    } else {
+                        Buffer.MemoryCopy(_mat.Data.ToPointer(), buffer.ToPointer(), bufferSize, byteCount);
+                    }
                 }
             } else {
                 // Copy row by row
@@ -325,11 +330,23 @@ namespace System.Windows.Media.Imaging {
             int maxRowsToCopy = bufferSize / (stride > 0 ? stride : 1);
             int rowsToCopy = System.Math.Min(pixelHeight, maxRowsToCopy);
 
-            for (int y = 0; y < rowsToCopy; y++) {
+            IntPtr destination = mat.Data;
+            int destinationStep = (int)mat.Step();
+
+            void CopyRow(int y) {
                 IntPtr srcPtr = buffer + (y * stride);
-                IntPtr dstPtr = mat.Data + (y * (int)mat.Step());
+                IntPtr dstPtr = destination + (y * destinationStep);
                 unsafe {
-                    System.Buffer.MemoryCopy(srcPtr.ToPointer(), dstPtr.ToPointer(), mat.Step(), rowBytes);
+                    System.Buffer.MemoryCopy(srcPtr.ToPointer(), dstPtr.ToPointer(), destinationStep, rowBytes);
+                }
+            }
+
+            // A large image row by row on several threads; a negative row length still throws on this thread.
+            if (rowBytes > 0 && PixelMemory.IsLarge((long)rowsToCopy * rowBytes)) {
+                System.Threading.Tasks.Parallel.For(0, rowsToCopy, CopyRow);
+            } else {
+                for (int y = 0; y < rowsToCopy; y++) {
+                    CopyRow(y);
                 }
             }
 
@@ -378,7 +395,12 @@ namespace System.Windows.Media.Imaging {
                 long destinationStep = mat.Step();
 
                 if (pitch == rowBytes && destinationStep == rowBytes) {
-                    Buffer.MemoryCopy(source, destination, destinationStep * mat.Rows, needed);
+                    // A large image on several threads
+                    if (PixelMemory.IsLarge(needed)) {
+                        PixelMemory.Copy(source, destination, needed);
+                    } else {
+                        Buffer.MemoryCopy(source, destination, destinationStep * mat.Rows, needed);
+                    }
                 } else {
                     for (int y = 0; y < mat.Rows; y++) {
                         Buffer.MemoryCopy(source + y * pitch, destination + y * destinationStep, destinationStep, rowBytes);
