@@ -114,6 +114,155 @@ Setup uses the existing horizon parser, including its comma/space handling and h
 
 Diagnostics retain input SHA-256, vertex counts, altitude ranges, steep segments, independently refined window boundaries and every legacy/production event with its qualifying status, error and evaluation count. A separate declination-60 diagnostic exercises different geometry on the first file without expanding the timed case count. Treat timings as a valid cost comparison only when both predictions qualify in the independently identified first window; legacy lateness remains visible. Raw reports, console output and diagnostics stay in ignored `TestResults/target-prediction/glasberg`.
 
+## Image Pipeline
+
+`ImagePipelineBenchmark` and `ImagePipelineBayerBenchmark` measure the image pipeline of a light frame before and after the pins rewrite. `Optimized=False` runs the upstream NINA code paths and `Optimized=True` runs the pins pipeline. The setting is applied with `NINA.Image.Pipeline.ImagePipeline.Use` around each measured call and around the setup that prepares its input. Both settings receive the same frames, profile options and save locations.
+
+### Build and Run
+
+Build in Release on Linux. The project is self-contained, so the output directory is `NINA.Benchmark/bin/Release/net10.0/linux-x64` (`linux-arm64` on a Raspberry Pi):
+
+```bash
+nice -n 19 ionice -c 3 dotnet build NINA.Benchmark/NINA.Benchmark.csproj -c Release -m:6
+```
+
+The benchmarks need native libraries that load on the host: `libOpenCvSharpExtern.so`, `libcfitsio.so`, `libsofa_c.so` and `libnovas_c.so`. `NINA.Benchmark` references no OpenCvSharp runtime package. Copy the libraries into the output directory, or put their directory on `LD_LIBRARY_PATH` as `pins.service` does. The benchmarks run in the host process, so they load the libraries next to the executable. BenchmarkDotNet's default toolchain would build and start a generated child project without them.
+
+Run all image pipeline cases from the repository root:
+
+```bash
+export PINS_BENCH_SCRATCH_DIR=/path/to/scratch
+nice -n 19 ionice -c 3 NINA.Benchmark/bin/Release/net10.0/linux-x64/NINA.Benchmark \
+    --filter '*ImagePipeline*' --artifacts TestResults/image-pipeline/BenchmarkDotNet.Artifacts
+```
+
+Narrow the filter to a stage or class, for example `'*ImagePipelineBenchmark.LightFrame'`, `'*DetectStars*'` or `'*ImagePipelineBayerBenchmark*'`. The 52 default cases take about 7 minutes on the reference machine. BenchmarkDotNet cannot raise the process priority under `nice` and prints a warning for each case; that warning does not affect the run. The startup log can contain `DllLoader failed to load library libsofa_c.so` or `libcfitsio.so` when the libraries are not on `LD_LIBRARY_PATH`. The preload fails, and P/Invoke then loads the same libraries from the executable's directory.
+
+| Variable | Effect |
+| --- | --- |
+| `PINS_BENCH_SCRATCH_DIR` | Directory for saved frames and the log file. The default is `TestResults/image-pipeline/scratch` below the current directory. Each iteration deletes its file, so one saved frame exists at a time: about 125 MB at 61 MP and 205 MB at 102 MP. |
+| `PINS_BENCH_102MP` | `1` adds the `Mono102MP` frame to `ImagePipelineBenchmark` and the peak-memory mode. It adds 24 cases and about 3.5 minutes. |
+| `PINS_BENCH_FITS_DIR` | Adds every `.fits`, `.fit` and `.fts` file in the directory as a frame named `Fits:<file name>`. A file with a `BAYERPAT` card in its primary header also runs in `ImagePipelineBayerBenchmark`. Pixel size and focal length come from its header. |
+
+### Cases
+
+Each case measures one public entry point. The input it receives in the application is built in an iteration setup, outside the measurement, from new image data under the same setting. No case reuses image data, statistics or a rendered image from an earlier iteration.
+
+| Case | Measured | Input built outside the measurement |
+| --- | --- | --- |
+| `Statistics` | `IImageData.Statistics` of new image data | - |
+| `Render` | `IImageData.RenderImage()` | - |
+| `Stretch` | Linked `Stretch(0.2, -2.8)` | Rendered image with statistics; a colour frame debayered |
+| `DetectStarsNormal`, `DetectStarsHigh` | `DetectStars` with sensitivity Normal or High, no noise reduction, no annotation | Stretched image as in a light frame; a colour frame debayered and stretched unlinked |
+| `SaveFitsLegacy`, `SaveFitsCfitsio` | `SaveToDisk` as FITS with the legacy writer or uncompressed cfitsio | Image data with statistics |
+| `SaveXisf`, `SaveXisfLz4Shuffle` | `SaveToDisk` as XISF uncompressed or LZ4 with byte shuffling, both with the profile's SHA-256 checksum | Image data with statistics |
+| `AscomToImageData` | `CreateFlipped2DExposureData` and `ToImageData` from the driver's column-major `int[,]` | `int[,]` copy of the frame |
+| `IndiFitsBlobToImageData` | `FITS.Load` of the in-memory blob an INDI camera sends | FITS blob written by the legacy writer |
+| `LightFrame` | One light frame: render, debayer, stretch, star detection with the profile defaults, statistics awaited in parallel, and the FITS save | - |
+| `Debayer` (Bayer class) | `Debayer` keeping the colour and luminance channels, as the default profile does | Rendered mosaic |
+| `StretchUnlinked` (Bayer class) | Unlinked `Stretch`, including its per-channel statistics | Debayered image with statistics |
+
+`LightFrame` mirrors `TakeExposure.ProcessImageData`. `ImagingVM.PrepareImage` runs on the thread pool while the sequence awaits the statistics, `ImageControlVM.PrepareImage` renders, debayers, stretches and detects stars, and `ImageSaveController` saves once the prepared image is ready. It uses a fresh profile's options: debayer with unlinked stretch for colour, stretch factor 0.2, black clipping -2.8, sensitivity High, no noise reduction, no annotation, and the legacy FITS writer. The `GC.Collect()` that follows every prepared image is included. The frame arrives as the `ushort[]` buffer of a native camera driver, which `ImageArrayExposureData` wraps without copying. INDI and ASCOM cameras add the cost of `IndiFitsBlobToImageData` or `AscomToImageData`.
+
+The job runs 2 warm-up and 15 measured iterations with one invocation each. One invocation per iteration lets every iteration start from fresh inputs. BenchmarkDotNet warns that the iterations of `Statistics` and `Render` are shorter than 100 ms; one invocation is still timed with the high-resolution timer. Compare medians: the `Monitoring` strategy keeps outliers in the mean, such as page-cache writeback during the saves. `Allocated` counts managed memory on all threads. It excludes the native buffers of OpenCV and cfitsio, which the peak working set includes.
+
+### Frames
+
+The synthetic frames are deterministic: the same name always produces the same pixels. Both 61 MP frames are 9576x6388 like an IMX455, and `Mono102MP` is 11664x8750 like an IMX461. They model 3.76 µm pixels behind a 530 mm focal length, which gives 1.46"/px and selects the 1/3 downscale of High sensitivity. Each frame has:
+
+- A sky background of 1200 ADU with a 400 ADU diagonal gradient.
+- Read noise of 12 ADU plus shot noise of the background.
+- One Gaussian star per 10,000 pixels, with FWHM from 2.5 to 6 px and a power-law brightness from 250 ADU. About 1% of the stars are saturated.
+- One hot pixel per 10,000 pixels, between 20,000 and 65,535 ADU.
+
+`Rggb61MP` is an RGGB mosaic, red at (0, 0), of a scene with a reddish sky and stars of random colour. High sensitivity detects 807 stars in `Mono61MP` and 786 in `Rggb61MP`. A star detection case throws if a synthetic frame yields no stars, and the global cleanup throws if the pipeline modified the shared input frame.
+
+### Peak Memory
+
+BenchmarkDotNet does not report peak memory. The peak-memory mode runs `LightFrame` in a new process for every frame and setting and prints a Markdown table:
+
+```bash
+nice -n 19 ionice -c 3 NINA.Benchmark/bin/Release/net10.0/linux-x64/NINA.Benchmark --image-pipeline-peak-memory [light frames]
+```
+
+The optional count processes several light frames in each process, as a sequence does. The default is 1. Each child process runs the same executable with `--image-pipeline-light-frames <frame> <True|False> [light frames]`; that command can also be run on its own. The environment variables above apply to both.
+
+The child builds the input frame, collects garbage, records the working set (`Before run`), resets the kernel's peak counter through `/proc/self/clear_refs` and then processes the light frames. The table reports:
+
+- The time of each light frame. The first includes JIT compilation.
+- `Process.PeakWorkingSet64`. It includes the resident input frame, as a camera buffer would be. On systems without `clear_refs` the value carries an asterisk and also includes the setup.
+- `GC.GetTotalAllocatedBytes(true)` and the collections per generation during the light frames.
+- The detected stars, the HFR, and whether the input frame is unchanged.
+
+The peak working set of identical runs varies by up to about 10% with GC timing. Compare several runs before attributing a smaller difference to a change.
+
+### Measurement Scope
+
+- Saves write directly into `<PINS_BENCH_SCRATCH_DIR>/PlateSolver`. The benchmark points `CoreUtil.APPLICATIONTEMPPATH` at the scratch directory. In that directory `SaveDurability` skips the `fsync` that pins otherwise forces after every frame. The flush measures the disk and costs both pipelines the same, so the save cases cover serialization and the write into the page cache.
+- The profile and the pluggable star detection and annotation behaviors are in-memory stand-ins built on `BenchmarkGetterProxy`. Nothing reads or writes the user's profiles. The log file is written below the scratch directory at warning level.
+- The garbage collector runs in the workstation concurrent mode, the default of the pins executable and `pins.service`.
+
+### Baseline
+
+Reference run on 2026-12-19: Intel Core Ultra 7 270K Plus with 24 cores, Fedora Linux 45, .NET SDK 10.0.405 with runtime 10.0.16, BenchmarkDotNet 0.15.8. The run used `nice -n 19 ionice -c 3` while a file indexer and other builds loaded the machine, at a load average of about 4.5.
+
+The pins pipeline did not replace any stage yet, so both settings ran the upstream code. Their difference is the noise of the harness on this machine. CPU-bound stages agree within about 6%; the XISF saves, which depend on the page cache, within about 30%. In later comparisons, treat smaller differences as noise or repeat the run.
+
+| Case | Frame | Median, ms (`False`) | Median, ms (`True`) | Allocated, MB |
+| --- | --- | ---: | ---: | ---: |
+| `Statistics` | Mono61MP | 42.1 | 42.3 | 2.6 |
+| `Render` | Mono61MP | 37.2 | 37.1 | 0.0 |
+| `Stretch` | Mono61MP | 110.9 | 112.9 | 0.1 |
+| `DetectStarsNormal` | Mono61MP | 512.7 | 507.1 | 600.7 |
+| `DetectStarsHigh` | Mono61MP | 505.3 | 478.5 | 886.8 |
+| `SaveFitsLegacy` | Mono61MP | 150.3 | 149.6 | 0.0 |
+| `SaveFitsCfitsio` | Mono61MP | 69.8 | 70.3 | 0.0 |
+| `SaveXisf` | Mono61MP | 83.5 | 80.2 | 233.4 |
+| `SaveXisfLz4Shuffle` | Mono61MP | 113.3 | 111.7 | 422.3 |
+| `AscomToImageData` | Mono61MP | 127.9 | 126.9 | 233.4 |
+| `IndiFitsBlobToImageData` | Mono61MP | 62.6 | 61.6 | 116.7 |
+| `LightFrame` | Mono61MP | 820.8 | 797.7 | 889.6 |
+| `Statistics` | Rggb61MP | 44.0 | 42.0 | 2.6 |
+| `Render` | Rggb61MP | 37.9 | 35.9 | 0.0 |
+| `Debayer` | Rggb61MP | 339.4 | 338.5 | 466.7 |
+| `Stretch` | Rggb61MP | 311.6 | 314.5 | 0.1 |
+| `StretchUnlinked` | Rggb61MP | 393.7 | 385.0 | 8.1 |
+| `DetectStarsNormal` | Rggb61MP | 934.9 | 929.4 | 672.2 |
+| `DetectStarsHigh` | Rggb61MP | 839.7 | 793.9 | 866.2 |
+| `SaveFitsLegacy` | Rggb61MP | 150.2 | 149.2 | 0.0 |
+| `SaveFitsCfitsio` | Rggb61MP | 70.7 | 67.9 | 0.0 |
+| `SaveXisf` | Rggb61MP | 64.2 | 77.8 | 233.4 |
+| `SaveXisfLz4Shuffle` | Rggb61MP | 122.8 | 159.0 | 422.9 |
+| `AscomToImageData` | Rggb61MP | 127.2 | 124.4 | 233.4 |
+| `IndiFitsBlobToImageData` | Rggb61MP | 62.2 | 62.5 | 116.7 |
+| `LightFrame` | Rggb61MP | 1764.5 | 1682.3 | 1343.8 |
+
+Allocation was identical for both settings. Rendered, debayered and stretched images are OpenCV matrices in native memory, so `Allocated` does not show them; the peak working set below includes them.
+
+With `PINS_BENCH_102MP=1`, the 102 MP frame took these medians (`False` / `True`): `Statistics` 70.1 / 72.1 ms, `DetectStarsHigh` 859.2 / 892.3 ms, `SaveFitsLegacy` 250.9 / 250.8 ms and `LightFrame` 1368.9 / 1356.1 ms, with 1507 MB allocated per light frame. The whole run of 76 cases took 10.5 minutes. Repeating the 61 MP cases in that run moved CPU-bound medians by up to 8% and the XISF saves by up to 47%.
+
+Peak memory, one light frame per process (`--image-pipeline-peak-memory`):
+
+| Frame | Optimized | Light frame, ms | Peak working set, MiB | Before run, MiB | Allocated, MiB | GC gen0/1/2 | Stars | HFR |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Mono61MP | False | 1028 | 633 | 173 | 890 | 55/18/7 | 807 | 2.665 |
+| Mono61MP | True | 1051 | 632 | 173 | 890 | 56/21/8 | 807 | 2.665 |
+| Rggb61MP | False | 2031 | 2175 | 173 | 1344 | 56/19/9 | 786 | 2.800 |
+| Rggb61MP | True | 2015 | 2175 | 173 | 1344 | 56/19/9 | 786 | 2.800 |
+| Mono102MP | False | 1619 | 973 | 251 | 1508 | 93/27/11 | 1370 | 2.627 |
+| Mono102MP | True | 1634 | 977 | 251 | 1508 | 93/27/11 | 1370 | 2.627 |
+
+Three light frames per process (`--image-pipeline-peak-memory 3`) show the heap a sequence keeps between frames:
+
+| Frame | Optimized | Light frames, ms | Peak working set, MiB | Allocated, MiB | GC gen0/1/2 |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Mono61MP | False | 1024, 796, 804 | 874 | 2669 | 169/63/25 |
+| Mono61MP | True | 1024, 808, 819 | 876 | 2669 | 168/62/24 |
+| Rggb61MP | False | 2005, 1739, 1808 | 3925 | 4031 | 165/54/24 |
+| Rggb61MP | True | 2042, 1824, 1900 | 4029 | 4031 | 165/54/24 |
+
+Every run left the input frame unchanged.
+
 ## Published Application Startup
 
 Run these commands from the solution root in PowerShell 7 using the repository's [.NET environment setup](../.agents/skills/nina-repository/references/testing-map.md#command-setup). Each publish destination must be empty.
