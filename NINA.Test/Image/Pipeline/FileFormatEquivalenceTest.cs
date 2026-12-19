@@ -17,6 +17,7 @@ using NINA.Image.FileFormat;
 using NINA.Image.FileFormat.FITS;
 using NINA.Image.ImageData;
 using NINA.Image.Interfaces;
+using NINA.Performance;
 using System.Text;
 
 namespace NINA.Test.Image.Pipeline {
@@ -25,6 +26,10 @@ namespace NINA.Test.Image.Pipeline {
     /// <c>SaveToDisk</c> and loading back: FITS (legacy writer and cfitsio), XISF and TIFF files are compared byte
     /// for byte, with only the write timestamps masked, and both settings must read the same file the same way.
     /// </summary>
+    /// <remarks>
+    /// Pins code runs only in the legacy FITS writer and in the render that a TIFF encodes. The other cases are
+    /// tripwires for future hooks, see the region below.
+    /// </remarks>
     [TestFixture]
     [Parallelizable(ParallelScope.All)]
     [FixtureLifeCycle(LifeCycle.InstancePerTestCase)]
@@ -33,8 +38,13 @@ namespace NINA.Test.Image.Pipeline {
         private const int Width = 161;
         private const int Height = 121;
 
+        // 89,999 pixels: the legacy writer converts 65,536 per chunk, and the last chunk leaves a tail after its vector loop
+        private const int LargeWidth = 301;
+        private const int LargeHeight = 299;
+
         private static readonly Lazy<ushort[]> MonoFrame = new(() => SyntheticFrames.Mono(Width, Height, 16, seed: 201));
         private static readonly Lazy<ushort[]> ColourFrame = new(() => SyntheticFrames.Bayer(Width, Height, SensorType.RGGB, 16, seed: 202));
+        private static readonly Lazy<ushort[]> LargeMonoFrame = new(() => SyntheticFrames.Mono(LargeWidth, LargeHeight, 16, seed: 204));
         private static readonly Lazy<int[]> Frame32Bit = new(() => {
             var random = new Random(203);
 
@@ -46,7 +56,8 @@ namespace NINA.Test.Image.Pipeline {
         public enum Source {
             Mono,
             Colour,
-            Data32Bit
+            Data32Bit,
+            MonoAboveOneChunk
         }
 
         [SetUp]
@@ -65,9 +76,22 @@ namespace NINA.Test.Image.Pipeline {
         [TestCase(Source.Mono)]
         [TestCase(Source.Colour)]
         [TestCase(Source.Data32Bit)]
+        [TestCase(Source.MonoAboveOneChunk)]
         public async Task SaveFits_LegacyWriter_IsByteIdentical(Source source) {
-            await AssertSavesIdentical(source, new FileSaveInfo { FileType = FileTypeEnum.FITS, FITSUseLegacyWriter = true });
+            await AssertSavesIdentical(source, new FileSaveInfo { FileType = FileTypeEnum.FITS, FITSUseLegacyWriter = true }, PipelineStage.FitsWrite);
         }
+
+        [TestCase(TIFFCompressionTypeEnum.NONE)]
+        [TestCase(TIFFCompressionTypeEnum.LZW)]
+        [TestCase(TIFFCompressionTypeEnum.ZIP)]
+        public async Task SaveTiff_IsByteIdentical(TIFFCompressionTypeEnum compression) {
+            await AssertSavesIdentical(Source.Mono, new FileSaveInfo { FileType = FileTypeEnum.TIFF, TIFFCompressionType = compression }, PipelineStage.Render);
+        }
+
+        #region Tripwires: no pins hook yet
+
+        // cfitsio, XISF and loading run no pins stage, so these cases compare upstream with upstream. They start
+        // comparing as soon as a hook reaches them; then name its stage.
 
         private static IEnumerable<TestCaseData> CfitsioCases() {
             foreach (var compression in Enum.GetValues<FITSCompressionTypeEnum>()) {
@@ -151,13 +175,6 @@ namespace NINA.Test.Image.Pipeline {
             });
         }
 
-        [TestCase(TIFFCompressionTypeEnum.NONE)]
-        [TestCase(TIFFCompressionTypeEnum.LZW)]
-        [TestCase(TIFFCompressionTypeEnum.ZIP)]
-        public async Task SaveTiff_IsByteIdentical(TIFFCompressionTypeEnum compression) {
-            await AssertSavesIdentical(Source.Mono, new FileSaveInfo { FileType = FileTypeEnum.TIFF, TIFFCompressionType = compression });
-        }
-
         private static IEnumerable<TestCaseData> LoadCases() {
             yield return new TestCaseData(Source.Mono, new FileSaveInfo { FileType = FileTypeEnum.FITS, FITSUseLegacyWriter = true }).SetArgDisplayNames("Mono", "FITS legacy");
             yield return new TestCaseData(Source.Mono, new FileSaveInfo { FileType = FileTypeEnum.FITS, FITSUseLegacyWriter = false }).SetArgDisplayNames("Mono", "FITS cfitsio");
@@ -223,12 +240,14 @@ namespace NINA.Test.Image.Pipeline {
             Assert.That(upstream.MetaData, Has.Some.Contains("M 42"), "the reference reads the metadata");
         }
 
+        #endregion
+
         /// <summary>
         /// Saves under both settings, each into its own directory, and compares the masked file bytes.
         /// </summary>
-        private async Task<(string Upstream, string Pins)> AssertSavesIdentical(Source source, FileSaveInfo template) {
+        private async Task<(string Upstream, string Pins)> AssertSavesIdentical(Source source, FileSaveInfo template, params PipelineStage[] pinsStages) {
             var upstreamPath = await Equivalence.RunAsync(optimized: false, () => Save(source, template, Path.Combine(directory, "upstream")));
-            var pinsPath = await Equivalence.RunAsync(optimized: true, () => Save(source, template, Path.Combine(directory, "pins")));
+            var pinsPath = await Equivalence.RunAsync(optimized: true, () => Save(source, template, Path.Combine(directory, "pins")), pinsStages);
 
             Assert.That(Path.GetFileName(pinsPath), Is.EqualTo(Path.GetFileName(upstreamPath)), "file name");
 
@@ -270,6 +289,9 @@ namespace NINA.Test.Image.Pipeline {
                 case Source.Data32Bit:
                     var exposure = environment.ExposureDataFactory.CreateImageArrayExposureDataInt((int[])Frame32Bit.Value.Clone(), Width, Height, 16, false, TestMetaData.Create());
                     return await exposure.ToImageData();
+
+                case Source.MonoAboveOneChunk:
+                    return environment.CreateImageData(LargeMonoFrame.Value, LargeWidth, LargeHeight, 16, isBayered: false);
 
                 default:
                     return environment.CreateImageData(MonoFrame.Value, Width, Height, 16, isBayered: false);

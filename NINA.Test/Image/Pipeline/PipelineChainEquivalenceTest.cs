@@ -15,12 +15,14 @@
 using NINA.Core.Enum;
 using NINA.Image.FileFormat;
 using NINA.Image.Interfaces;
+using NINA.Performance;
 
 namespace NINA.Test.Image.Pipeline {
 
     /// <summary>
     /// The whole chain an exposure goes through (statistics, render, debayer, stretch, star detection with
-    /// annotation, saving as FITS and XISF), compared end to end, and the raw pixels it must leave untouched.
+    /// annotation, saving as FITS with both writers and as XISF), compared end to end, and the raw pixels it must
+    /// leave untouched.
     /// </summary>
     [TestFixture]
     [Parallelizable(ParallelScope.All)]
@@ -81,9 +83,14 @@ namespace NINA.Test.Image.Pipeline {
                 ? SyntheticFrames.Bayer(width, height, SensorType.RGGB, 16, seed: 302)
                 : SyntheticFrames.Mono(width, height, 16, seed: 301);
             var pixels32Bit = frame == Frame.Mono32Bit ? pixels.Select(value => (value * 3) - 1000).ToArray() : null;
+            PipelineStage[] pinsStages = [PipelineStage.Statistics, PipelineStage.Render, PipelineStage.Stretch, PipelineStage.StarDetection, PipelineStage.FitsWrite];
+
+            if (frame == Frame.Colour) {
+                pinsStages = [.. pinsStages, PipelineStage.Debayer];
+            }
 
             var upstream = await Equivalence.RunAsync(optimized: false, () => RunChain(frame, pixels, pixels32Bit, width, height, Path.Combine(directory, "upstream")));
-            var pins = await Equivalence.RunAsync(optimized: true, () => RunChain(frame, pixels, pixels32Bit, width, height, Path.Combine(directory, "pins")));
+            var pins = await Equivalence.RunAsync(optimized: true, () => RunChain(frame, pixels, pixels32Bit, width, height, Path.Combine(directory, "pins")), pinsStages);
 
             Assert.That(upstream.ImmutabilityFailure, Is.Null, "upstream leaves the raw pixels unchanged");
             Assert.That(pins.ImmutabilityFailure, Is.Null, "pins leaves the raw pixels unchanged");
@@ -176,6 +183,14 @@ namespace NINA.Test.Image.Pipeline {
                 XISFCompressionType = XISFCompressionTypeEnum.ZSTD,
                 XISFByteShuffling = true,
                 XISFChecksumType = XISFChecksumTypeEnum.SHA256
+            };
+
+            // The profile default
+            yield return new FileSaveInfo {
+                FilePath = saveDirectory,
+                FilePattern = "chain-legacy",
+                FileType = FileTypeEnum.FITS,
+                FITSUseLegacyWriter = true
             };
         }
     }

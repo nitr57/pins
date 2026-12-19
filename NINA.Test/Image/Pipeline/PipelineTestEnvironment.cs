@@ -25,8 +25,6 @@ namespace NINA.Test.Image.Pipeline {
     /// Profile values the image pipeline reads. The defaults switch every optional behaviour off.
     /// </summary>
     public sealed record PipelineProfile {
-        public bool Create32BitData { get; init; }
-
         public double InnerCropRatio { get; init; } = 1d;
 
         public double OuterCropRatio { get; init; } = 1d;
@@ -48,7 +46,6 @@ namespace NINA.Test.Image.Pipeline {
             profile ??= new PipelineProfile();
 
             var profileService = new Mock<IProfileService>();
-            profileService.SetupGet(p => p.ActiveProfile.CameraSettings.ASCOMCreate32BitData).Returns(profile.Create32BitData);
             profileService.SetupGet(p => p.ActiveProfile.CameraSettings.BitScaling).Returns(false);
             profileService.SetupGet(p => p.ActiveProfile.FocuserSettings.AutoFocusInnerCropRatio).Returns(profile.InnerCropRatio);
             profileService.SetupGet(p => p.ActiveProfile.FocuserSettings.AutoFocusOuterCropRatio).Returns(profile.OuterCropRatio);

@@ -14,6 +14,7 @@
 
 using NINA.Image.ImageData;
 using NINA.Image.Pipeline;
+using NINA.Performance;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 
@@ -30,31 +31,31 @@ namespace NINA.Test.Image.Pipeline {
 
         private static readonly (int Width, int Height)[] FlipSizes = [(1, 1), (1, 4), (4, 1), (2, 2), (5, 3), (3, 5), (64, 48), (65, 47), (37, 130), (130, 129)];
 
+        // No case asks the profile for 32-bit data: Flipped2DExposureData reads Create32BitData before it assigns it, so
+        // upstream never produces 32-bit data here and such a case repeats the 16-bit one.
         private static IEnumerable<TestCaseData> FlipCases() {
             foreach (var type in ElementTypes) {
                 foreach (var (width, height) in FlipSizes) {
-                    foreach (var create32BitData in new[] { false, true }) {
-                        yield return new TestCaseData(type, width, height, create32BitData);
-                    }
+                    yield return new TestCaseData(type, width, height);
                 }
             }
         }
 
         /// <summary>
-        /// The pins pipeline produces the bits upstream produces, also when the profile asks for 32-bit data. Both
-        /// sides go through the helper <see cref="NINA.Equipment.Equipment.MyCamera.AscomCamera"/> calls. Out-of-range
-        /// int and uint values are clamped by pins (<see cref="KnownUpstreamBugs.CameraValuesWrap"/>), so upstream gets
-        /// them already clamped; signed 16-bit values wrap on both sides.
+        /// The pins pipeline produces the bits upstream produces. Both sides go through the helper
+        /// <see cref="NINA.Equipment.Equipment.MyCamera.AscomCamera"/> calls. Out-of-range int and uint values are
+        /// clamped by pins (<see cref="KnownUpstreamBugs.CameraValuesWrap"/>), so upstream gets them already clamped;
+        /// signed 16-bit values wrap on both sides.
         /// </summary>
         [TestCaseSource(nameof(FlipCases))]
-        public async Task Flipped2DExposureData_ToImageData_IsIdentical(string elementType, int width, int height, bool create32BitData) {
+        public async Task Flipped2DExposureData_ToImageData_IsIdentical(string elementType, int width, int height) {
             var source = Create2DArray(elementType, width, height);
             var reference = elementType is "int" or "uint" ? ClampTo16Bit(source) : source;
             var sourceBytes = AsBytes(source);
             var referenceBytes = AsBytes(reference);
 
             var (upstream, pins) = await Equivalence.RunBothAsync(async () => {
-                var environment = new PipelineTestEnvironment(new PipelineProfile { Create32BitData = create32BitData });
+                var environment = new PipelineTestEnvironment();
                 var input = (Array)(ImagePipeline.Optimized ? source : reference).Clone();
 
                 var exposure = ImagePipeline.CreateFlipped2DExposureData(environment.ExposureDataFactory, input, bitDepth: 16, isBayered: width % 2 == 0, TestMetaData.Create());
@@ -64,7 +65,7 @@ namespace NINA.Test.Image.Pipeline {
                     Exposure: (exposure.BitDepth, Type: exposure.GetType()),
                     ImageData: ImageDataSnapshot.Of(imageData),
                     InputBytes: AsBytes(input));
-            });
+            }, PipelineStage.Flip);
 
             Assert.That(upstream.Exposure.Type, Is.EqualTo(typeof(Flipped2DExposureData)), "upstream flips in the factory");
             Assert.That(pins.Exposure.Type, Is.EqualTo(typeof(ImageArrayExposureData)), "pins flips in its own pass");
@@ -98,7 +99,7 @@ namespace NINA.Test.Image.Pipeline {
                     var exposure = ImagePipeline.CreateFlipped2DExposureData(environment.ExposureDataFactory, (Array)source.Clone(), 16, false, TestMetaData.Create());
 
                     return (await exposure.ToImageData()).Data.FlatArray;
-                });
+                }, PipelineStage.Flip);
 
                 Assert.That(pins, Is.EqualTo(expectedPins), "pins clamps");
                 Assert.That(upstream, Is.EqualTo(expectedUpstream), KnownUpstreamBugs.CameraValuesWrap);
@@ -127,6 +128,7 @@ namespace NINA.Test.Image.Pipeline {
         public void Flipped2DExposureData_RejectsUnsupportedArrays_TheSameWay() {
             var inputs = new Array[] { new ushort[2, 2, 2], new float[2, 2], new sbyte[2, 2], new long[2, 2], new ushort[4] };
 
+            // No pins stage named: the pins flip hands these arrays to upstream
             var (upstream, pins) = Equivalence.RunBoth(() => {
                 var environment = new PipelineTestEnvironment();
 
@@ -146,6 +148,11 @@ namespace NINA.Test.Image.Pipeline {
             }), "upstream rejects 3D, float, sbyte, long and 1D arrays");
             Assert.That(pins, Is.EqualTo(upstream));
         }
+
+        #region Tripwires: no pins hook yet
+
+        // Flat arrays and bitmaps become image data without a pins stage, so these cases compare upstream with upstream.
+        // They start comparing as soon as a hook reaches this conversion; then name its stage.
 
         [TestCase(1, 1)]
         [TestCase(7, 5)]
@@ -208,6 +215,8 @@ namespace NINA.Test.Image.Pipeline {
 
             ImageDataSnapshot.AssertEqual(upstream, pins, $"{format} bitmap");
         }
+
+        #endregion
 
         /// <summary>
         /// A [width, height] array of the camera's element type with every value class the cast has to handle:

@@ -16,6 +16,7 @@ using FluentAssertions;
 using NINA.Benchmark;
 using NINA.Benchmark.StarFields;
 using NINA.Core.Enum;
+using NINA.Performance;
 using NINA.WPF.Base.ViewModel.AutoFocus;
 
 namespace NINA.Test.Image.Pipeline {
@@ -26,8 +27,10 @@ namespace NINA.Test.Image.Pipeline {
     /// </summary>
     /// <remarks>
     /// The series are generated in memory for sensors wider than 1552 px, so the star detection resizes as it does for
-    /// real cameras. <c>NINA.Benchmark --compare-autofocus</c> runs the same replay on 26 and 60 MP series.
-    /// Each run leaves an autofocus report in <see cref="AutoFocusVM.ReportDirectory"/>, which the test deletes.
+    /// real cameras. <c>NINA.Benchmark --compare-autofocus</c> runs the same replay on 26 and 60 MP series. The fixture
+    /// holds the FITS files of both series in memory until its last case has run; a run decodes one frame per exposure.
+    /// Each run leaves an autofocus report in <see cref="AutoFocusVM.ReportDirectory"/>, which the test deletes, also
+    /// when the comparison fails.
     /// </remarks>
     [TestFixture]
     public class AutoFocusEquivalenceTest {
@@ -38,7 +41,7 @@ namespace NINA.Test.Image.Pipeline {
             ["osc"] = new(6, "IMX178", 3096, 2080, 2.4),
         };
 
-        private static readonly Lazy<Dictionary<string, FocusSeries>> Series = new(GenerateSeries);
+        private Dictionary<string, FocusSeries>? series;
 
         private static IEnumerable<TestCaseData> Cases() {
             foreach (var type in Sensors.Keys) {
@@ -53,14 +56,49 @@ namespace NINA.Test.Image.Pipeline {
             }
         }
 
+        [OneTimeSetUp]
+        public void GenerateSeries() {
+            series = Sensors.ToDictionary(entry => entry.Key, entry => {
+                var (type, sensor) = (entry.Key, entry.Value);
+                var files = new Dictionary<string, MemoryStream>();
+
+                StarFieldGenerator.GenerateSize(
+                    sensor,
+                    [StarFieldGenerator.FocusVariant],
+                    [type],
+                    name => files[name] = new MemoryStream(),
+                    new ParallelOptions());
+
+                return ReadInMemory($"{sensor.Mp}mp_{sensor.Name}_{type}", files.ToDictionary(file => file.Key, file => file.Value.ToArray()));
+            });
+        }
+
+        [OneTimeTearDown]
+        public void ReleaseSeries() {
+            series = null;
+        }
+
         [TestCaseSource(nameof(Cases))]
         public async Task StartAutoFocus_IsIdenticalWithBothPipelines(string type, AutoFocusCase autoFocusCase, bool findsFocus) {
-            var series = Series.Value[type];
+            var focusSeries = series![type];
+            var results = new List<AutoFocusResult>();
+            AutoFocusResult upstream;
+            AutoFocusResult pins;
 
-            var (upstream, pins) = await Equivalence.RunBothAsync(() => AutoFocusReplay.RunAsync(series, autoFocusCase));
-            DeleteReports(upstream, pins);
+            try {
+                (upstream, pins) = await Equivalence.RunBothAsync(
+                    async () => {
+                        var result = await AutoFocusReplay.RunAsync(focusSeries, autoFocusCase);
+                        results.Add(result);
 
-            TestContext.Out.WriteLine($"Focus position {upstream.Position}, best focus {series.BestFocusPosition}, {upstream.Points.Count} points");
+                        return result;
+                    },
+                    PinsStages(type, autoFocusCase));
+            } finally {
+                DeleteReports(results);
+            }
+
+            TestContext.Out.WriteLine($"Focus position {upstream.Position}, best focus {focusSeries.BestFocusPosition}, {upstream.Points.Count} points");
             pins.Fingerprint.Should().Be(upstream.Fingerprint);
             upstream.Exposures.Should().OnlyContain(exposure => exposure.Pins == false, "the upstream code prepares and measures");
             pins.Exposures.Should().OnlyContain(exposure => exposure.Pins == true, "the pins code prepares and measures");
@@ -72,34 +110,50 @@ namespace NINA.Test.Image.Pipeline {
 
             if (findsFocus) {
                 upstream.Errors.Should().BeEmpty();
-                upstream.Position.Should().BeApproximately(series.BestFocusPosition, series.StepSize / 4d);
+                upstream.Position.Should().BeApproximately(focusSeries.BestFocusPosition, focusSeries.StepSize / 4d);
             }
         }
 
-        private static void DeleteReports(params AutoFocusResult[] results) {
+        /// <summary>
+        /// The pins stages a run reaches: every exposure is rendered and measured, a colour one debayered.
+        /// </summary>
+        private static PipelineStage[] PinsStages(string type, AutoFocusCase autoFocusCase) {
+            var stages = new List<PipelineStage> { PipelineStage.Statistics, PipelineStage.Render };
+
+            if (type == "osc") {
+                stages.Add(PipelineStage.Debayer);
+            }
+
+            // AutoFocusVM.EvaluateExposure stretches unless the contrast is measured on the statistics
+            if (autoFocusCase.Method == AFMethodEnum.STARHFR || autoFocusCase.ContrastMethod != ContrastDetectionMethodEnum.Statistics) {
+                stages.Add(PipelineStage.Stretch);
+            }
+
+            if (autoFocusCase.Method == AFMethodEnum.STARHFR) {
+                stages.Add(PipelineStage.StarDetection);
+            }
+
+            return [.. stages];
+        }
+
+        /// <summary>
+        /// Reads a series from exact-size copies of its files; a frame load reads its copy without copying it again.
+        /// </summary>
+        /// <remarks>
+        /// A method of its own, so the reader that the series keeps does not also capture the generator's streams.
+        /// </remarks>
+        private static FocusSeries ReadInMemory(string name, Dictionary<string, byte[]> files) {
+            var fits = files.Keys.Where(file => file.EndsWith(".fits", StringComparison.Ordinal));
+
+            return FocusSeries.Read(name, fits, file => new MemoryStream(files[file], writable: false));
+        }
+
+        private static void DeleteReports(IEnumerable<AutoFocusResult> results) {
             foreach (var result in results) {
                 foreach (var report in Directory.GetFiles(AutoFocusVM.ReportDirectory, $"*--{result.ProfileId}.json")) {
                     File.Delete(report);
                 }
             }
-        }
-
-        private static Dictionary<string, FocusSeries> GenerateSeries() {
-            return Sensors.ToDictionary(entry => entry.Key, entry => {
-                var (type, sensor) = (entry.Key, entry.Value);
-                var files = new Dictionary<string, MemoryStream>();
-
-                StarFieldGenerator.GenerateSize(
-                    sensor,
-                    [StarFieldGenerator.FocusVariant],
-                    [type],
-                    name => files[name] = new MemoryStream(),
-                    new ParallelOptions());
-
-                var fits = files.Keys.Where(file => file.EndsWith(".fits", StringComparison.Ordinal));
-
-                return FocusSeries.Read($"{sensor.Mp}mp_{sensor.Name}_{type}", fits, file => new MemoryStream(files[file].ToArray(), writable: false));
-            });
         }
     }
 }

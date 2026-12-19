@@ -142,6 +142,25 @@ namespace NINA.Test.Image.Pipeline {
             }
         }
 
+        /// <summary>
+        /// A frame of sky background and noise only, as under clouds.
+        /// </summary>
+        [Test]
+        public async Task DetectStars_OnAFrameWithoutStars_FindsNone() {
+            var random = new Random(106);
+            var sky = Enumerable.Range(0, Width * Height).Select(_ => (ushort)random.Next(2950, 3051)).ToArray();
+
+            var (upstream, pins) = await Equivalence.RunBothAsync(async () => {
+                var rendered = new PipelineTestEnvironment().CreateImageData(sky, Width, Height, 16, isBayered: false).RenderImage();
+                await rendered.DetectStars(annotateImage: false, StarSensitivityEnum.Normal, NoiseReductionEnum.None);
+
+                return StarDetectionSnapshot.Of(rendered.RawImageData.StarDetectionAnalysis);
+            }, PipelineStage.StarDetection);
+
+            StarDetectionComparison.AssertEquivalent(upstream, pins, "frame without stars");
+            Assert.That(upstream.DetectedStars, Is.Zero, "the reference finds no stars");
+        }
+
         [TestCase(double.NaN)]
         [TestCase(0.4)]
         [TestCase(1.0)]
@@ -162,6 +181,9 @@ namespace NINA.Test.Image.Pipeline {
         [TestCase(true)]
         public async Task StarDetectionDetect_ForAutofocus_IsIdentical(bool colour) {
             var scenario = new Scenario("autofocus", Colour: colour);
+            PipelineStage[] pinsStages = colour
+                ? [PipelineStage.Render, PipelineStage.Debayer, PipelineStage.StarDetection]
+                : [PipelineStage.Render, PipelineStage.StarDetection];
 
             var (upstream, pins) = await Equivalence.RunBothAsync(async () => {
                 var environment = new PipelineTestEnvironment(starDetection: PerformanceModule.CreateStarDetection());
@@ -172,7 +194,7 @@ namespace NINA.Test.Image.Pipeline {
                 var following = await environment.StarDetection.Detect(next, next.Image.Format, AutofocusParams(first.BrightestStarPositions), null, CancellationToken.None);
 
                 return (First: StarDetectionSnapshot.Of(first), Following: StarDetectionSnapshot.Of(following));
-            });
+            }, pinsStages);
 
             StarDetectionComparison.AssertEquivalent(upstream.First, pins.First, "first autofocus exposure");
             StarDetectionComparison.AssertEquivalent(upstream.Following, pins.Following, "following autofocus exposure");
@@ -200,6 +222,7 @@ namespace NINA.Test.Image.Pipeline {
         public async Task DetectStars_UsesInjectedPluginBehaviours_InBothSettings() {
             var pixels = SmallMonoFrame.Value;
 
+            // Only the render is a pins stage here: the plugin's detection replaces the pins detection
             var (upstream, pins) = await Equivalence.RunBothAsync(async () => {
                 var canned = new StarDetectionResult {
                     AverageHFR = 2.5,
@@ -245,7 +268,7 @@ namespace NINA.Test.Image.Pipeline {
                     Analysis: (pluginAnalysis.HFR, pluginAnalysis.DetectedStars),
                     AnnotatorCalls: annotator.Invocations.Count,
                     ShowsAnnotation: ReferenceEquals(result.Image, annotatedBitmap));
-            });
+            }, PipelineStage.Render);
 
             Assert.That(pins, Is.EqualTo(upstream));
             Assert.That(upstream.DetectCalls, Is.EqualTo(1), "upstream calls the plugin once");

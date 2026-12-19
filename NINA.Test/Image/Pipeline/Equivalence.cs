@@ -83,7 +83,8 @@ namespace NINA.Test.Image.Pipeline {
         /// <summary>
         /// For cases where the upstream code is expected to fail: both settings must then fail with the same
         /// exception type and message. Use it only where the failure is the behaviour under test, so a broken
-        /// environment (e.g. a missing native library) cannot pass as equivalent.
+        /// environment (e.g. a missing native library) cannot pass as equivalent. It names no pins stage: the failure
+        /// comes from the upstream code that the pins stages fall back to.
         /// </summary>
         public static async Task<(Outcome<T> Upstream, Outcome<T> Pins)> RunBothCapturingAsync<T>(Func<Task<T>> scenario) {
             var upstream = await Outcome<T>.CaptureAsync(() => RunAsync(optimized: false, scenario));

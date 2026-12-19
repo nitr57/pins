@@ -14,6 +14,9 @@
 
 using NINA.Core.Enum;
 using NINA.Image.ImageData;
+using NINA.Image.Pipeline;
+using NINA.Performance;
+using NINA.Performance.Image;
 
 namespace NINA.Test.Image.Pipeline {
 
@@ -73,29 +76,29 @@ namespace NINA.Test.Image.Pipeline {
                 var imageData = environment.CreateImageData(frame.Pixels, frame.Width, frame.Height, frame.BitDepth, isBayered: false);
 
                 return StatisticsSnapshot.Of(await imageData.Statistics.Task);
-            });
+            }, PipelineStage.Statistics);
 
-            if (frame.FixedUpstreamBug == KnownUpstreamBugs.MedianNever65535) {
-                // Every frame here has its median at 65535 and more than half of its pixels there
-                Assert.That((pins.Median, pins.MedianAbsoluteDeviation), Is.EqualTo((65535d, 0d)), $"{frame.Name}: corrected median and MAD");
-                Assert.That(upstream.Median, Is.EqualTo(0d), $"{frame.Name}: {KnownUpstreamBugs.MedianNever65535}; if upstream fixed it, drop the pins fix");
-
-                upstream = upstream with { Median = pins.Median, MedianAbsoluteDeviation = pins.MedianAbsoluteDeviation };
-            }
-
-            StatisticsSnapshot.AssertEqual(upstream, pins, frame.Name);
-            Assert.That(upstream.HistogramY.Sum(), Is.EqualTo(frame.Pixels.Length), "the reference histogram counts every pixel");
+            AssertIdentical(upstream, pins, frame);
         }
 
+        /// <summary>
+        /// <c>ImageStatistics.Create(ImageProperties, ushort[])</c> has no hook. The pins code calls
+        /// <see cref="FastImageStatistics.Create(ImageProperties, ushort[])"/> in its place, for example for the unlinked
+        /// stretch of a debayered image.
+        /// </summary>
         [TestCaseSource(nameof(Frames))]
         public void ImageStatisticsCreate_IsIdentical(Frame frame) {
             var (upstream, pins) = Equivalence.RunBoth(() => {
                 var properties = new ImageProperties(frame.Width, frame.Height, frame.BitDepth, isBayered: false, gain: 0, offset: 0);
+                var pixels = (ushort[])frame.Pixels.Clone();
+                var statistics = ImagePipeline.Optimized
+                    ? FastImageStatistics.Create(properties, pixels)
+                    : ImageStatistics.Create(properties, pixels);
 
-                return StatisticsSnapshot.Of(ImageStatistics.Create(properties, (ushort[])frame.Pixels.Clone()));
-            });
+                return StatisticsSnapshot.Of(statistics);
+            }, PipelineStage.Statistics);
 
-            StatisticsSnapshot.AssertEqual(upstream, pins, frame.Name);
+            AssertIdentical(upstream, pins, frame);
         }
 
         /// <summary>
@@ -112,9 +115,25 @@ namespace NINA.Test.Image.Pipeline {
                 var imageData = await exposure.ToImageData();
 
                 return StatisticsSnapshot.Of(await imageData.Statistics.Task);
-            });
+            }, PipelineStage.Statistics);
 
             StatisticsSnapshot.AssertEqual(upstream, pins, "32-bit data");
+        }
+
+        /// <summary>
+        /// Requires identical statistics, except for the corrections listed in <see cref="KnownUpstreamBugs"/>.
+        /// </summary>
+        private static void AssertIdentical(StatisticsSnapshot upstream, StatisticsSnapshot pins, Frame frame) {
+            if (frame.FixedUpstreamBug == KnownUpstreamBugs.MedianNever65535) {
+                // Every frame here has its median at 65535 and more than half of its pixels there
+                Assert.That((pins.Median, pins.MedianAbsoluteDeviation), Is.EqualTo((65535d, 0d)), $"{frame.Name}: corrected median and MAD");
+                Assert.That(upstream.Median, Is.EqualTo(0d), $"{frame.Name}: {KnownUpstreamBugs.MedianNever65535}; if upstream fixed it, drop the pins fix");
+
+                upstream = upstream with { Median = pins.Median, MedianAbsoluteDeviation = pins.MedianAbsoluteDeviation };
+            }
+
+            StatisticsSnapshot.AssertEqual(upstream, pins, frame.Name);
+            Assert.That(upstream.HistogramY.Sum(), Is.EqualTo(frame.Pixels.Length), "the reference histogram counts every pixel");
         }
 
         private static ushort[] Alternate(int width, int height, bool? majority65535) {

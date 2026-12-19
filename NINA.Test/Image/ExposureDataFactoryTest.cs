@@ -93,15 +93,25 @@ namespace NINA.Test.Image {
         }
 
         [Test]
-        public async Task CreateImageArrayExposureDataFromBitmapSource_Pbgra32RenderTargetBitmap_ConvertsToGray8() {
-            // The simulator camera's sky survey mosaic. The Mat type alone reported it as Bgra32, which is not supported.
-            BitmapSource source = new RenderTargetBitmap(2, 1, 96, 96, PixelFormats.Pbgra32);
+        public async Task CreateImageArrayExposureDataFromBitmapSource_Pbgra32RenderTargetBitmap_ScalesGrayToSixteenBit_AndKeeps32BitDepth() {
+            // The simulator camera's sky survey mosaic, tiles drawn into a RenderTargetBitmap. The Mat type alone
+            // reported it as Bgra32, which is not supported.
+            BitmapSource tile = BitmapSource.Create(2, 1, 96, 96, PixelFormats.Pbgra32, null, new byte[] { 128, 128, 128, 255, 255, 255, 255, 255 }, 8);
+            RenderTargetBitmap source = new RenderTargetBitmap(2, 1, 96, 96, PixelFormats.Pbgra32);
+            DrawingVisual visual = new DrawingVisual();
+            using (DrawingContext context = visual.RenderOpen()) {
+                context.DrawImage(tile, new System.Windows.Rect(0, 0, 2, 1));
+            }
+
+            source.Render(visual);
             ImageDataFactoryTestUtility factories = new ImageDataFactoryTestUtility();
 
             IExposureData exposure = await factories.ExposureDataFactory.CreateImageArrayExposureDataFromBitmapSource(source);
             IImageData image = await exposure.ToImageData();
 
-            image.Data.FlatArray.Should().Equal((ushort)0, (ushort)0);
+            image.Data.FlatArray.Should().Equal((ushort)(128 * 257), ushort.MaxValue);
+
+            // As upstream: the bit depth is the source's bits per pixel, not that of the gray values
             image.Properties.BitDepth.Should().Be(32);
         }
 

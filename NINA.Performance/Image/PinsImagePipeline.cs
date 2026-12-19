@@ -22,6 +22,7 @@ using NINA.Performance.StarDetection;
 using NINA.Profile.Interfaces;
 using System;
 using System.IO;
+using System.Windows.Media;
 using System.Windows.Media.Imaging;
 
 namespace NINA.Performance.Image {
@@ -36,7 +37,14 @@ namespace NINA.Performance.Image {
         }
 
         public BitmapSource RenderBitmapSource(IImageData imageData) {
-            return PinnedArrayBitmapSource.Create(imageData.Data.FlatArray, imageData.Properties.Width, imageData.Properties.Height);
+            var properties = imageData.Properties;
+
+            // Upstream renders an empty frame as an empty bitmap that only the next step rejects; the pinned view would throw here
+            if (properties.Width <= 0 || properties.Height <= 0) {
+                return ImageUtility.CreateSourceFromArray(imageData.Data, properties, PixelFormats.Gray16);
+            }
+
+            return PinnedArrayBitmapSource.Create(imageData.Data.FlatArray, properties.Width, properties.Height);
         }
 
         public IRenderedImage RenderImage(IImageData imageData, IProfileService profileService, IStarDetection starDetection, IStarAnnotator starAnnotator) {
