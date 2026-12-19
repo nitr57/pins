@@ -13,10 +13,14 @@ The upstream code stays compiled and unchanged. It is the reference that every o
 | Call sites | `NINA.Image/ImageData/BaseImageData.cs` | `Statistics`, `RenderImage` and `RenderBitmapSource` ask `ImagePipeline.Current` and fall back to upstream |
 | Call sites | `NINA.Image/FileFormat/FITS/FITS.cs` | `Write` hands the pixel data of the legacy FITS writer to the pipeline |
 | Call sites | `NINA.Equipment/Equipment/MyCamera/AscomCamera.cs` | `DownloadExposure` converts the `[x, y]` image array of ASCOM and Alpaca cameras through `ImagePipeline.CreateFlipped2DExposureData` |
+| Star detection | `PinsImagePipeline.RenderImage` | Renders with `PinsStarDetection` when the injected detection is exactly the built-in `StarDetection`; a plugin's detection, such as Hocus Focus, is kept |
+| Star detection | `NINA/Utility/IoCBindings.cs` | Registers `PerformanceModule.CreateStarDetection()` as the built-in `StarDetection`, which also reaches callers that use it directly, such as the built-in autofocus |
 | Registration | `PerformanceModule.Register()` | Called once at startup in `NINA/Program.cs`, and in `NINA.Test/PerformanceModuleSetup.cs` for the test suite |
 | Compat access | `System.Windows.Compat/Properties/AssemblyInfo.cs` | `InternalsVisibleTo("NINA.Performance")`, to read and wrap pixel `Mat`s without copying |
 
 `NINA.Image` cannot reference this project, because this project builds on the `NINA.Image` types. The hook interface lives in `NINA.Image` for that reason.
+
+`PinsStarDetection` derives from the upstream `StarDetection` and keeps its `ContentId`, because profiles store the selected detection by that id. It runs the pins implementation only while the pins pipeline is selected and the image is Gray16, or Rgb48 for colour; otherwise it runs the upstream detection.
 
 Images rendered by the pins pipeline are `PinsRenderedImage` and `PinsDebayeredImage`. Their stretch, debayer and re-render steps return pins images again, so the upstream orchestration (for example `ImageControlVM.PrepareImage`) stays in the pins pipeline from the raw frame to the stretched bitmap.
 
@@ -32,6 +36,7 @@ Images rendered by the pins pipeline are `PinsRenderedImage` and `PinsDebayeredI
 | --- | --- |
 | `Image/` | Statistics, rendering, stretch and debayer of `IImageData`, and the flip of camera arrays |
 | `FileFormat/` | Writing image files |
+| `StarDetection/` | The built-in star detection: structure image, blob measurement |
 
 ## Public API For Plugins
 
