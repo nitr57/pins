@@ -108,6 +108,7 @@ namespace NINA.Performance.Image {
 
                 var imageSource = new BitmapSource(resultMat, foreignMat: false);
                 imageSource.Freeze();
+                PipelineTrace.Ran(PipelineStage.Debayer);
 
                 return new DebayeredImageData {
                     ImageSource = imageSource,
@@ -163,6 +164,8 @@ namespace NINA.Performance.Image {
                     ArrayPool<ushort>.Shared.Return(rowBuffer);
                 }
             });
+
+            PipelineTrace.Ran(PipelineStage.Luminance);
 
             return true;
         }

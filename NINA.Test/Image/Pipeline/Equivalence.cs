@@ -13,6 +13,7 @@
 #endregion "copyright"
 
 using NINA.Image.Pipeline;
+using NINA.Performance;
 using System.Text;
 
 namespace NINA.Test.Image.Pipeline {
@@ -24,33 +25,58 @@ namespace NINA.Test.Image.Pipeline {
     /// A scenario must build everything it uses (factories, image data, rendered images) inside the call and
     /// return a plain snapshot. Results are cached per instance and the pipeline choice is read when the work
     /// runs, so anything created outside the scope, or evaluated after it ends, would not test the setting.
+    /// <para>
+    /// Every run asserts that the upstream side ran no pins stage. Pass the stages the scenario reaches as
+    /// <c>pinsStages</c>: the pins side must then have run each of them, so a silent fallback to the upstream code
+    /// fails the test instead of comparing upstream with upstream.
+    /// </para>
     /// </remarks>
     internal static class Equivalence {
 
-        public static async Task<(T Upstream, T Pins)> RunBothAsync<T>(Func<Task<T>> scenario) {
+        public static async Task<(T Upstream, T Pins)> RunBothAsync<T>(Func<Task<T>> scenario, params PipelineStage[] pinsStages) {
             var upstream = await RunAsync(optimized: false, scenario);
-            var pins = await RunAsync(optimized: true, scenario);
+            var pins = await RunAsync(optimized: true, scenario, pinsStages);
 
             return (upstream, pins);
         }
 
-        public static (T Upstream, T Pins) RunBoth<T>(Func<T> scenario) {
+        public static (T Upstream, T Pins) RunBoth<T>(Func<T> scenario, params PipelineStage[] pinsStages) {
             T upstream;
-            using (ImagePipeline.Use(false)) {
+            using (ImagePipeline.Use(false))
+            using (var recording = PipelineTrace.Record()) {
                 upstream = scenario();
+                AssertStages(recording, optimized: false, pinsStages);
             }
 
             T pins;
-            using (ImagePipeline.Use(true)) {
+            using (ImagePipeline.Use(true))
+            using (var recording = PipelineTrace.Record()) {
                 pins = scenario();
+                AssertStages(recording, optimized: true, pinsStages);
             }
 
             return (upstream, pins);
         }
 
-        public static async Task<T> RunAsync<T>(bool optimized, Func<Task<T>> scenario) {
-            using (ImagePipeline.Use(optimized)) {
-                return await scenario();
+        public static async Task<T> RunAsync<T>(bool optimized, Func<Task<T>> scenario, params PipelineStage[] pinsStages) {
+            using (ImagePipeline.Use(optimized))
+            using (var recording = PipelineTrace.Record()) {
+                var result = await scenario();
+
+                AssertStages(recording, optimized, pinsStages);
+
+                return result;
+            }
+        }
+
+        private static void AssertStages(PipelineTrace.Recording recording, bool optimized, PipelineStage[] pinsStages) {
+            if (!optimized) {
+                Assert.That(recording.Stages, Is.Empty, "pins stages ran although the upstream code was selected");
+                return;
+            }
+
+            foreach (var stage in pinsStages) {
+                Assert.That(recording.Saw(stage), Is.True, $"the pins {stage} stage did not run, so this compared upstream with upstream");
             }
         }
 

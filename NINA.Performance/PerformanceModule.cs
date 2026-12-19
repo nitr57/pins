@@ -12,7 +12,6 @@
 
 #endregion "copyright"
 
-using NINA.Core.Utility;
 using NINA.Image.Pipeline;
 using NINA.Performance.Image;
 using NINA.Performance.StarDetection;
@@ -28,15 +27,12 @@ namespace NINA.Performance {
         /// Registers every pins optimization with its hook in the upstream libraries. Call once at startup.
         /// </summary>
         /// <remarks>
-        /// Without this call the application runs the unchanged upstream code paths. The log states which path is
-        /// active, because <c>PINS_LEGACY_IMAGE_PIPELINE=1</c> keeps the upstream paths despite the registration.
+        /// Without this call the application runs the unchanged upstream code paths. <c>PINS_LEGACY_IMAGE_PIPELINE=1</c>
+        /// keeps the upstream paths despite the registration; <see cref="ImagePipeline.Optimized"/> tells which is active.
+        /// It does not log, so tools that redirect the log directory afterwards (the benchmark) can call it first.
         /// </remarks>
         public static void Register() {
             ImagePipeline.Register(new PinsImagePipeline());
-
-            Logger.Info(ImagePipeline.Optimized
-                ? "Image pipeline: pins (PINS_LEGACY_IMAGE_PIPELINE=1 selects the upstream code after a restart)"
-                : "Image pipeline: upstream, because PINS_LEGACY_IMAGE_PIPELINE=1");
         }
 
         /// <summary>

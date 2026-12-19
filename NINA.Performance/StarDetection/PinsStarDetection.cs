@@ -54,7 +54,11 @@ namespace NINA.Performance.StarDetection {
             }
 
             // Synchronous like upstream, whose async method never awaits
-            return FastStarDetection.Detect(image, pf, p, progress, token);
+            var result = FastStarDetection.Detect(image, pf, p, progress, token);
+
+            PipelineTrace.Ran(PipelineStage.StarDetection);
+
+            return result;
         }
 
         /// <summary>

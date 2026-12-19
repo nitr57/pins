@@ -12,11 +12,12 @@ The upstream code stays compiled and unchanged. It is the reference that every o
 | Switch | `NINA.Image/Pipeline/ImagePipeline.cs` | `Current` is the registered pipeline, or `null` while the upstream code runs |
 | Call sites | `NINA.Image/ImageData/BaseImageData.cs` | `Statistics`, `RenderImage` and `RenderBitmapSource` ask `ImagePipeline.Current` and fall back to upstream |
 | Call sites | `NINA.Image/FileFormat/FITS/FITS.cs` | `Write` hands the pixel data of the legacy FITS writer to the pipeline |
-| Call sites | `NINA.Equipment/Equipment/MyCamera/AscomCamera.cs` | `DownloadExposure` converts the `[x, y]` image array of ASCOM and Alpaca cameras through `ImagePipeline.CreateFlipped2DExposureData`; pins clamps `int` and `uint` values outside 0 to 65535 instead of wrapping them and logs how many it clamped |
+| Call sites | `NINA.Equipment/Equipment/MyCamera/AscomCamera.cs` | `DownloadExposure` converts the `[x, y]` image array of ASCOM and Alpaca cameras through `ImagePipeline.CreateFlipped2DExposureData`; pins clamps `int` and `uint` values outside 0 to 65535 instead of wrapping them and logs how many it clamped. The result is the factory's `ImageArrayExposureData`, not a `Flipped2DExposureData`; if the factory returns `null` there, the upstream conversion runs |
 | Star detection | `PinsImagePipeline.RenderImage` | Renders with `PinsStarDetection` when the injected detection is exactly the built-in `StarDetection`; a plugin's detection, such as Hocus Focus, is kept |
 | Star detection | `NINA/Utility/IoCBindings.cs` | Registers `PerformanceModule.CreateStarDetection()` as the built-in `StarDetection`, which also reaches callers that use it directly, such as the built-in autofocus |
-| Registration | `PerformanceModule.Register()` | Called once at startup in `NINA/Program.cs`, and in `NINA.Test/PerformanceModuleSetup.cs` for the test suite |
+| Registration | `PerformanceModule.Register()` | Called once at startup in `NINA/Program.cs`, which then logs the active path, in `NINA.Test/PerformanceModuleSetup.cs` for the test suite and in `NINA.Benchmark/Program.cs`. It does not log, because the benchmark redirects the log directory after it |
 | Compat access | `System.Windows.Compat/Properties/AssemblyInfo.cs` | `InternalsVisibleTo("NINA.Performance")`, to read and wrap pixel `Mat`s without copying |
+| Path proof | `PipelineTrace.cs` | Each pins stage records itself once it has produced its result. `Properties/AssemblyInfo.cs` opens the internals to `NINA.Test` and `NINA.Benchmark` |
 
 `NINA.Image` cannot reference this project, because this project builds on the `NINA.Image` types. The hook interface lives in `NINA.Image` for that reason.
 
@@ -29,6 +30,11 @@ Images rendered by the pins pipeline are `PinsRenderedImage` and `PinsDebayeredI
 - Default: the pins pipeline runs once `PerformanceModule.Register()` has been called. At startup the log states the active path: `Image pipeline: pins …` or `Image pipeline: upstream …`.
 - `PINS_LEGACY_IMAGE_PIPELINE=1` makes the upstream code the default for the whole process, as a fallback in the field.
 - `ImagePipeline.Use(bool)` selects a path for the current async flow until the returned scope is disposed. Tests and benchmarks use it to run both paths on the same input. `Use(true)` throws when no pipeline is registered, so a comparison cannot run the upstream code on both sides.
+- Objects keep the path they were set up with after the scope ends: a `PinsRenderedImage` stretches and debayers with the pins code, and image statistics use the path that is selected when they are first awaited.
+
+### Proving That The Pins Code Ran
+
+Every pins stage falls back to the upstream code for input it does not handle, so an equivalence test alone cannot tell a fast path from a fallback. `PipelineTrace.Record()` collects the stages that ran in the current async flow. `Equivalence.RunBoth*` in `NINA.Test` asserts that the upstream side ran none and that the pins side ran every stage the test names; the autofocus replay records whether `PinsStarDetection` took each image.
 
 ### Fall Back To The Upstream Code
 
@@ -55,7 +61,12 @@ The variable switches back everything that goes through `IImagePipeline`:
 - the built-in star detection
 - the upstream bug fixes listed in `NINA.Test/Image/Pipeline/KnownUpstreamBugs.cs`
 
-It does not switch back the changes in `System.Windows.Compat` (parallel pixel copies, banded colour remapping). They produce the same pixels as before; to remove them, install the previous PI 'N' Stars package. Plugins that use `CfaLuminance` follow the variable only if they check it themselves.
+It does not switch back the changes in `System.Windows.Compat`; to remove them, install the previous PI 'N' Stars package:
+
+- Parallel pixel copies and banded colour remapping produce the same pixels as before.
+- `BitmapSource.Format` now reports the format a bitmap was created with, for example `Bgr32` or `Pbgra32` instead of `Bgra32`. The pixel bytes are unchanged, but code that branches on the format can take another branch; see the `System.Windows.Compat` entry in `CHANGELOG.md`.
+
+Plugins that use `CfaLuminance` follow the variable only if they check it themselves.
 
 ## Layout
 

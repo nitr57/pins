@@ -429,11 +429,16 @@ namespace NINA.Benchmark {
             public string ContentId => inner.ContentId;
 
             public async Task<StarDetectionResult> Detect(IRenderedImage image, PixelFormat pf, StarDetectionParams p, IProgress<ApplicationStatus> progress, CancellationToken token) {
-                var result = await inner.Detect(image, pf, p, progress, token);
-                var index = image.RawImageData.MetaData.Image.ExposureNumber;
+                StarDetectionResult result;
+                bool fast;
 
-                // When PinsStarDetection takes an image instead of passing it on: FastStarDetection.Supports, which is internal
-                var fast = ImagePipeline.Optimized && image.Image.Format == (pf == PixelFormats.Rgb48 ? PixelFormats.Rgb48 : PixelFormats.Gray16);
+                // Observed rather than predicted: PinsStarDetection also passes an image on when its check throws
+                using (var recording = PipelineTrace.Record()) {
+                    result = await inner.Detect(image, pf, p, progress, token);
+                    fast = recording.Saw(PipelineStage.StarDetection);
+                }
+
+                var index = image.RawImageData.MetaData.Image.ExposureNumber;
 
                 lock (exposures) {
                     var exposure = exposures[index];

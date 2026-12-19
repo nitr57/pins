@@ -141,6 +141,9 @@ if (customArgs.Length > 0) {
 
 // pins performance optimizations; PINS_LEGACY_IMAGE_PIPELINE=1 still selects the upstream image code
 PerformanceModule.Register();
+Logger.Info(NINA.Image.Pipeline.ImagePipeline.Optimized
+    ? "Image pipeline: pins (PINS_LEGACY_IMAGE_PIPELINE=1 selects the upstream code after a restart)"
+    : "Image pipeline: upstream, because PINS_LEGACY_IMAGE_PIPELINE=1");
 
 // Register application services NOW that we have an active profile
 new IoCBindings(profileService, commandLineOptions).Load(builder.Services);

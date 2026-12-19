@@ -124,6 +124,8 @@ namespace NINA.Performance.Image {
 
             var result = new BitmapSource(resultMat, foreignMat: false);
             result.Freeze();
+            PipelineTrace.Ran(PipelineStage.Stretch);
+
             return result;
         }
 

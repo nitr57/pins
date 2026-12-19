@@ -14,6 +14,7 @@
 
 using NINA.Core.Enum;
 using NINA.Image.Interfaces;
+using NINA.Performance;
 
 namespace NINA.Test.Image.Pipeline {
 
@@ -104,7 +105,7 @@ namespace NINA.Test.Image.Pipeline {
                     Original: BitmapSnapshot.Of(debayered.OriginalImage),
                     Planes: DebayeredPlanesSnapshot.Of(debayered.DebayeredData),
                     Flags: (debayered.SaveColorChannels, debayered.SaveLumChannel, debayered.BayerPattern));
-            });
+            }, PipelineStage.Render, PipelineStage.Debayer);
 
             BitmapSnapshot.AssertEqual(upstream.Image, pins.Image, "debayered Image");
             BitmapSnapshot.AssertEqual(upstream.Original, pins.Original, "debayered OriginalImage");

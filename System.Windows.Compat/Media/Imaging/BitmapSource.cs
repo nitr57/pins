@@ -161,7 +161,14 @@ namespace System.Windows.Media.Imaging {
 
         // Implicit conversions
         // Clone to prevent aliased ownership — caller owns the returned Mat
-        public static implicit operator Mat(BitmapSource bmp) => bmp._mat?.Clone();
+        public static implicit operator Mat(BitmapSource bmp) {
+            var copy = bmp._mat?.Clone();
+
+            // A bitmap that wraps a pinned array (NINA.Performance) unpins it when collected, which must not happen during the copy
+            GC.KeepAlive(bmp);
+
+            return copy;
+        }
         public static implicit operator BitmapSource(Mat mat) => new BitmapSource(mat);
 
         /// <summary>

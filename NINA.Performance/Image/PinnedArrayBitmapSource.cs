@@ -52,6 +52,8 @@ namespace NINA.Performance.Image {
                 var view = Mat.FromPixelData(height, width, MatType.CV_16UC1, pin.AddrOfPinnedObject());
                 var bitmap = new PinnedArrayBitmapSource(view, pin);
                 bitmap.Freeze();
+                PipelineTrace.Ran(PipelineStage.Render);
+
                 return bitmap;
             } catch {
                 pin.Free();

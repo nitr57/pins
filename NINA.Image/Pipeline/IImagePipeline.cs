@@ -23,7 +23,7 @@ using System.Windows.Media.Imaging;
 namespace NINA.Image.Pipeline {
 
     /// <summary>
-    /// The pins image pipeline as seen from <see cref="ImageData.BaseImageData"/>.
+    /// The pins image pipeline as seen from its call sites in NINA.Image and NINA.Equipment.
     /// </summary>
     /// <remarks>
     /// The implementation lives in NINA.Performance, which references this assembly, and is
@@ -32,7 +32,8 @@ namespace NINA.Image.Pipeline {
     public interface IImagePipeline {
 
         /// <summary>
-        /// Computes the statistics of the raw pixels, identical to <see cref="ImageData.ImageStatistics.Create(IImageData)"/>.
+        /// Computes the statistics of the raw pixels as <see cref="ImageData.ImageStatistics.Create(IImageData)"/> does,
+        /// except for the upstream bugs it fixes (NINA.Test/Image/Pipeline/KnownUpstreamBugs.cs).
         /// </summary>
         IImageStatistics CreateStatistics(IImageData imageData);
 
@@ -53,9 +54,13 @@ namespace NINA.Image.Pipeline {
 
         /// <summary>
         /// Converts a camera image array in [x, y] order into exposure data with the same pixels as
-        /// <see cref="IExposureDataFactory.CreateFlipped2DExposureData"/>.
+        /// <see cref="IExposureDataFactory.CreateFlipped2DExposureData"/>, except that <c>int</c> and <c>uint</c>
+        /// values outside 0 to 65535 are clamped instead of wrapped.
         /// </summary>
-        /// <returns>The exposure data, or <see langword="null"/> for arrays that only the upstream path handles.</returns>
+        /// <returns>
+        /// Exposure data from <see cref="IExposureDataFactory.CreateImageArrayExposureData"/>, or <see langword="null"/>
+        /// for arrays that only the upstream path handles.
+        /// </returns>
         IExposureData CreateFlipped2DExposureData(IExposureDataFactory factory, Array flipped2DArray, int bitDepth, bool isBayered, ImageMetaData metaData);
     }
 }

@@ -54,6 +54,8 @@ namespace NINA.Performance.FileFormat {
             } finally {
                 ArrayPool<ushort>.Shared.Return(buffer);
             }
+
+            PipelineTrace.Ran(PipelineStage.FitsWrite);
         }
 
         private static void FlipBits(Span<ushort> values, ushort mask) {

@@ -49,8 +49,11 @@ namespace NINA.Performance.Image {
         public static IImageStatistics Create(ImageProperties imageProperties, ushort[] array) {
             using (MyStopWatch.Measure()) {
                 int[] histogram = BuildHistogram(array);
+                var statistics = FromHistogram(imageProperties.BitDepth, histogram, array.Length);
 
-                return FromHistogram(imageProperties.BitDepth, histogram, array.Length);
+                PipelineTrace.Ran(PipelineStage.Statistics);
+
+                return statistics;
             }
         }
 

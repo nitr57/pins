@@ -129,7 +129,7 @@ namespace NINA.Test.Image.Pipeline {
                     Image: BitmapSnapshot.Of(result.Image),
                     Original: BitmapSnapshot.Of(result.OriginalImage),
                     ReturnsItself: ReferenceEquals(result, rendered));
-            });
+            }, PipelineStage.StarDetection);
 
             StarDetectionComparison.AssertEquivalent(upstream.Analysis, pins.Analysis, scenario.Name);
             BitmapSnapshot.AssertEqual(upstream.Image, pins.Image, scenario.Annotate ? "annotated image" : "image");
