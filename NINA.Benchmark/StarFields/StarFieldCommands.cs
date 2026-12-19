@@ -94,6 +94,11 @@ namespace NINA.Benchmark.StarFields {
                 Console.Error.WriteLine($"Cannot write to '{output}': {e.Message}");
 
                 return 1;
+            } catch (InvalidDataException e) {
+                // Thrown after the last frame, while the table of all frames in the directory is written
+                Console.Error.WriteLine($"The frames are written, but not {StarFieldReadme.FileName}: {e.Message}");
+
+                return 1;
             }
 
             return 0;

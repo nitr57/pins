@@ -15,18 +15,25 @@
 using System.Globalization;
 using System.Text;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 
 namespace NINA.Benchmark.StarFields {
 
-    /// <summary>Writes README.md into an output directory: this folder's README followed by the table of the frames found there.</summary>
-    internal static class StarFieldReadme {
+    /// <summary>
+    /// Writes <see cref="FileName"/> into an output directory: this folder's README followed by the table of the frames found
+    /// there. The name differs from README.md, so the generator never replaces a README of the directory.
+    /// </summary>
+    internal static partial class StarFieldReadme {
+        public const string FileName = "STARFIELDS.md";
+
         private const string ResourceName = "NINA.Benchmark.StarFields.README.md";
 
+        /// <exception cref="InvalidDataException">A JSON file of the directory is not the sidecar of a frame there.</exception>
         public static void Write(string directory) {
             using var resource = typeof(StarFieldReadme).Assembly.GetManifestResourceStream(ResourceName)
                 ?? throw new InvalidOperationException($"Missing embedded resource {ResourceName}.");
             using var reader = new StreamReader(resource);
-            var text = new StringBuilder(reader.ReadToEnd().TrimEnd()).Append("\n\n## Generated files\n\n");
+            var text = new StringBuilder(WithoutRepositoryLinks(reader.ReadToEnd()).TrimEnd()).Append("\n\n## Generated files\n\n");
 
             // The JavaScript generator sorted with localeCompare; for these ASCII names that is the ordinal order
             var sidecars = Directory.EnumerateFiles(directory, "*mp_*_*_*.json")
@@ -39,16 +46,16 @@ namespace NINA.Benchmark.StarFields {
             long total = 0;
 
             foreach (var sidecar in sidecars) {
-                using var json = JsonDocument.Parse(File.ReadAllBytes(Path.Combine(directory, sidecar)));
-                var root = json.RootElement;
-                var file = root.GetProperty("file").GetString()!;
-                var sensor = root.GetProperty("sensor");
-                var size = new FileInfo(Path.Combine(directory, file)).Length;
-                total += size;
-                rows.Append(CultureInfo.InvariantCulture, $"| `{file}` | {JsMath.ToJsString(root.GetProperty("megapixels").GetDouble())} | {sensor.GetProperty("name").GetString()} ")
-                    .Append(CultureInfo.InvariantCulture, $"| {root.GetProperty("width").GetInt32()}×{root.GetProperty("height").GetInt32()} | {JsMath.ToJsString(sensor.GetProperty("pixelSizeUm").GetDouble())} ")
-                    .Append(CultureInfo.InvariantCulture, $"| {sensor.GetProperty("type").GetString()} | {root.GetProperty("variant").GetString()} | {root.GetProperty("stars").GetArrayLength()} ")
-                    .Append(CultureInfo.InvariantCulture, $"| {JsMath.ToFixed(size / 1048576.0, 1)} |\n");
+                try {
+                    total += AppendRow(rows, directory, sidecar);
+                } catch (Exception e) when (e is FileNotFoundException
+                    or JsonException
+                    or KeyNotFoundException
+                    or InvalidOperationException
+                    or FormatException) {
+
+                    throw new InvalidDataException($"{sidecar} is not the sidecar of a frame in {directory}: {e.Message}", e);
+                }
             }
 
             text.Append(CultureInfo.InvariantCulture, $"{sidecars.Length} FITS files, {JsMath.ToFixed(total / 1073741824.0, 2)} GiB.\n\n")
@@ -56,7 +63,39 @@ namespace NINA.Benchmark.StarFields {
                 .Append("|---|---|---|---|---|---|---|---|---|\n")
                 .Append(rows);
 
-            File.WriteAllText(Path.Combine(directory, "README.md"), text.ToString());
+            File.WriteAllText(Path.Combine(directory, FileName), text.ToString());
+        }
+
+        /// <summary>
+        /// Replaces the page's links into the repository, which do not resolve next to the frames, with the path they
+        /// lead to.
+        /// </summary>
+        internal static string WithoutRepositoryLinks(string page) {
+            return RepositoryLink().Replace(page, "$1 (`NINA.Benchmark/$2` in the pins repository)");
+        }
+
+        [GeneratedRegex(@"\[([^\]]+)\]\(\.\./([^)]+)\)")]
+        private static partial Regex RepositoryLink();
+
+        // Appends the table row of a sidecar and returns the size of its FITS file
+        private static long AppendRow(StringBuilder rows, string directory, string sidecar) {
+            using var json = JsonDocument.Parse(File.ReadAllBytes(Path.Combine(directory, sidecar)));
+            var root = json.RootElement;
+            var file = root.GetProperty("file").GetString()!;
+            var sensor = root.GetProperty("sensor");
+            var size = new FileInfo(Path.Combine(directory, file)).Length;
+            var megapixels = JsMath.ToJsString(root.GetProperty("megapixels").GetDouble());
+            var pixelSize = JsMath.ToJsString(sensor.GetProperty("pixelSizeUm").GetDouble());
+            var dimensions = string.Create(
+                CultureInfo.InvariantCulture,
+                $"{root.GetProperty("width").GetInt32()}×{root.GetProperty("height").GetInt32()}");
+
+            rows.Append(CultureInfo.InvariantCulture, $"| `{file}` | {megapixels} | {sensor.GetProperty("name").GetString()} ")
+                .Append(CultureInfo.InvariantCulture, $"| {dimensions} | {pixelSize} | {sensor.GetProperty("type").GetString()} ")
+                .Append(CultureInfo.InvariantCulture, $"| {root.GetProperty("variant").GetString()} | {root.GetProperty("stars").GetArrayLength()} ")
+                .Append(CultureInfo.InvariantCulture, $"| {JsMath.ToFixed(size / 1048576.0, 1)} |\n");
+
+            return size;
         }
 
         private static int LeadingNumber(string name) {
