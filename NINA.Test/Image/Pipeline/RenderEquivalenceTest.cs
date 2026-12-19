@@ -80,6 +80,36 @@ namespace NINA.Test.Image.Pipeline {
             BitmapSnapshot.AssertEqual(upstream, pins, "32-bit data");
         }
 
+        private static IEnumerable<TestCaseData> EmptyFrameCases() {
+            foreach (var (width, height) in new[] { (0, 0), (0, 4), (4, 0) }) {
+                foreach (var step in new[] { "Stretch", "Debayer", "DetectStars" }) {
+                    yield return new TestCaseData(width, height, step);
+                }
+            }
+        }
+
+        /// <summary>
+        /// Upstream renders an empty frame as an empty bitmap and fails on the next step. The pins render hands an
+        /// empty frame to the upstream render, so the failure is the upstream one rather than an early one in the render.
+        /// </summary>
+        [TestCaseSource(nameof(EmptyFrameCases))]
+        public async Task ProcessingAnEmptyFrame_FailsTheSameWay(int width, int height, string step) {
+            var (upstream, pins) = await Equivalence.RunBothCapturingAsync(async () => {
+                var imageData = new PipelineTestEnvironment().CreateImageData([], width, height, 16, isBayered: step == "Debayer");
+                var rendered = imageData.RenderImage();
+
+                var processed = step switch {
+                    "Stretch" => await rendered.Stretch(0.2, -2.8, unlinked: false),
+                    "Debayer" => rendered.Debayer(saveColorChannels: true, saveLumChannel: true, SensorType.RGGB),
+                    _ => await rendered.DetectStars(annotateImage: false, StarSensitivityEnum.Normal, NoiseReductionEnum.None)
+                };
+
+                return BitmapSnapshot.Of(processed.Image);
+            });
+
+            Equivalence.AssertSameFailure(upstream, pins, $"{step} of a {width}x{height} frame");
+        }
+
         private static IEnumerable<TestCaseData> DebayerCases() {
             foreach (var pattern in DebayerPatterns) {
                 foreach (var (width, height) in DebayerSizes) {
