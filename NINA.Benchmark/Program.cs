@@ -13,6 +13,7 @@
 #endregion "copyright"
 
 using BenchmarkDotNet.Running;
+using NINA.Benchmark.StarFields;
 using NINA.Performance;
 
 namespace NINA.Benchmark {
@@ -21,6 +22,16 @@ namespace NINA.Benchmark {
 
         [STAThread]
         private static void Main(string[] args) {
+            if (args.Length > 0 && args[0] == StarFieldCommands.GenerateArgument) {
+                Environment.ExitCode = StarFieldCommands.Generate(args[1..]);
+                return;
+            }
+
+            if (args.Length > 0 && args[0] == StarFieldCommands.ValidateArgument) {
+                Environment.ExitCode = StarFieldCommands.Validate(args[1..]);
+                return;
+            }
+
             // As at application startup; the image pipeline cases select the upstream or the pins path per call
             PerformanceModule.Register();
 

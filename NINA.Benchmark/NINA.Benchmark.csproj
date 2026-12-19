@@ -20,6 +20,7 @@
   <ItemGroup>
     <Compile Remove="StartupProbe\**\*.cs" />
     <Compile Remove="**\obj\**\*.cs" />
+    <EmbeddedResource Include="StarFields\README.md" LogicalName="NINA.Benchmark.StarFields.README.md" />
     <PackageReference Include="BenchmarkDotNet" Version="0.15.8" />
     <PackageReference Include="System.Drawing.Common" Version="*" ExcludeAssets="all" />
   </ItemGroup>

@@ -1,0 +1,3 @@
+# Synthetic star fields
+
+Placeholder.
