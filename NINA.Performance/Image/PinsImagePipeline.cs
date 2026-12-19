@@ -16,6 +16,7 @@ using NINA.Image.ImageAnalysis;
 using NINA.Image.Interfaces;
 using NINA.Image.Pipeline;
 using NINA.Performance.FileFormat;
+using NINA.Performance.StarDetection;
 using NINA.Profile.Interfaces;
 using System.IO;
 using System.Windows.Media.Imaging;
@@ -36,7 +37,7 @@ namespace NINA.Performance.Image {
         }
 
         public IRenderedImage RenderImage(IImageData imageData, IProfileService profileService, IStarDetection starDetection, IStarAnnotator starAnnotator) {
-            return new PinsRenderedImage(RenderBitmapSource(imageData), imageData, profileService, starDetection, starAnnotator);
+            return new PinsRenderedImage(RenderBitmapSource(imageData), imageData, profileService, PinsStarDetection.For(starDetection), starAnnotator);
         }
 
         public void WriteFitsData(ushort[] data, Stream stream) {
