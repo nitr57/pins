@@ -43,7 +43,7 @@ namespace NINA.Test.Image.Pipeline {
         private const int SmallWidth = 1280;
         private const int SmallHeight = 960;
 
-        // Neither the row length nor the pixel count is a multiple of a SIMD width, so vectorised code has tails
+        // Rows of 1922 px and 2,310,244 px in total leave tails after vector loops of 8 or more lanes
         private const int OddWidth = 1922;
         private const int OddHeight = 1202;
 
