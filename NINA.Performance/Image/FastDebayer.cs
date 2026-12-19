@@ -202,7 +202,9 @@ namespace NINA.Performance.Image {
             }
 
             // Every element is written by the pass
-            ushort[] Plane(bool used) => used ? GC.AllocateUninitializedArray<ushort>(pixelCount) : Array.Empty<ushort>();
+            ushort[] Plane(bool used) {
+                return used ? GC.AllocateUninitializedArray<ushort>(pixelCount) : Array.Empty<ushort>();
+            }
 
             return new LRGBArrays(
                 Plane(saveLumChannel),
@@ -277,7 +279,9 @@ namespace NINA.Performance.Image {
             private readonly ulong reciprocal0, reciprocal1, reciprocal2;
 
             public Site(int center, int horizontal, int vertical, int diagonal) {
-                int Mask(int group, int channel) => group == channel ? -1 : 0;
+                int Mask(int group, int channel) {
+                    return group == channel ? -1 : 0;
+                }
 
                 center0 = Mask(center, 0);
                 center1 = Mask(center, 1);
@@ -340,9 +344,13 @@ namespace NINA.Performance.Image {
 
             public int Columns { get; }
 
-            public ushort* SourceRow(int y) => (ushort*)(source + y * sourceStep);
+            public ushort* SourceRow(int y) {
+                return (ushort*)(source + y * sourceStep);
+            }
 
-            public ushort* ResultRow(int y) => (ushort*)(result + y * resultStep);
+            public ushort* ResultRow(int y) {
+                return (ushort*)(result + y * resultStep);
+            }
 
             /// <summary>
             /// Averages the window clipped at the image edges, exactly as BayerFilter16bpp.ProcessBorders.
