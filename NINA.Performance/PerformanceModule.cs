@@ -14,6 +14,7 @@
 
 using NINA.Image.Pipeline;
 using NINA.Performance.Image;
+using NINA.Performance.StarDetection;
 
 namespace NINA.Performance {
 
@@ -30,6 +31,18 @@ namespace NINA.Performance {
         /// </remarks>
         public static void Register() {
             ImagePipeline.Register(new PinsImagePipeline());
+        }
+
+        /// <summary>
+        /// Creates the built-in star detection for the dependency injection container, in place of
+        /// <see cref="NINA.Image.ImageAnalysis.StarDetection"/>.
+        /// </summary>
+        /// <remarks>
+        /// It runs the pins implementation while the pins pipeline is selected and the upstream detection
+        /// otherwise, and keeps the upstream ContentId that profiles store.
+        /// </remarks>
+        public static NINA.Image.ImageAnalysis.StarDetection CreateStarDetection() {
+            return new PinsStarDetection();
         }
     }
 }
