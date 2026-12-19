@@ -30,31 +30,31 @@ namespace NINA.Test.Image.Pipeline {
 
         private static readonly (int Width, int Height)[] FlipSizes = [(1, 1), (1, 4), (4, 1), (2, 2), (5, 3), (3, 5), (64, 48), (65, 47), (37, 130), (130, 129)];
 
+        // No case asks the profile for 32-bit data: Flipped2DExposureData reads Create32BitData before it assigns it, so
+        // upstream never produces 32-bit data here and such a case repeats the 16-bit one.
         private static IEnumerable<TestCaseData> FlipCases() {
             foreach (var type in ElementTypes) {
                 foreach (var (width, height) in FlipSizes) {
-                    foreach (var create32BitData in new[] { false, true }) {
-                        yield return new TestCaseData(type, width, height, create32BitData);
-                    }
+                    yield return new TestCaseData(type, width, height);
                 }
             }
         }
 
         /// <summary>
-        /// The pins pipeline produces the bits upstream produces, also when the profile asks for 32-bit data. Both
-        /// sides go through the helper <see cref="NINA.Equipment.Equipment.MyCamera.AscomCamera"/> calls. Out-of-range
-        /// int and uint values are clamped by pins (<see cref="KnownUpstreamBugs.CameraValuesWrap"/>), so upstream gets
-        /// them already clamped; signed 16-bit values wrap on both sides.
+        /// The pins pipeline produces the bits upstream produces. Both sides go through the helper
+        /// <see cref="NINA.Equipment.Equipment.MyCamera.AscomCamera"/> calls. Out-of-range int and uint values are
+        /// clamped by pins (<see cref="KnownUpstreamBugs.CameraValuesWrap"/>), so upstream gets them already clamped;
+        /// signed 16-bit values wrap on both sides.
         /// </summary>
         [TestCaseSource(nameof(FlipCases))]
-        public async Task Flipped2DExposureData_ToImageData_IsIdentical(string elementType, int width, int height, bool create32BitData) {
+        public async Task Flipped2DExposureData_ToImageData_IsIdentical(string elementType, int width, int height) {
             var source = Create2DArray(elementType, width, height);
             var reference = elementType is "int" or "uint" ? ClampTo16Bit(source) : source;
             var sourceBytes = AsBytes(source);
             var referenceBytes = AsBytes(reference);
 
             var (upstream, pins) = await Equivalence.RunBothAsync(async () => {
-                var environment = new PipelineTestEnvironment(new PipelineProfile { Create32BitData = create32BitData });
+                var environment = new PipelineTestEnvironment();
                 var input = (Array)(ImagePipeline.Optimized ? source : reference).Clone();
 
                 var exposure = ImagePipeline.CreateFlipped2DExposureData(environment.ExposureDataFactory, input, bitDepth: 16, isBayered: width % 2 == 0, TestMetaData.Create());
