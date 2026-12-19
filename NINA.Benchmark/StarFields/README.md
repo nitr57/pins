@@ -48,7 +48,7 @@ A `focus` series fails two checks on some defocused frames. The frames 6 steps f
 
 | Area | Check |
 | --- | --- |
-| Header | `SIMPLE`, `BITPIX`, `NAXIS`, image size, `BZERO = 32768`, `BSCALE = 1`, `IMAGETYP`, binning, pixel size, `EXPTIME`, `INSTRUME`, `BAYERPAT` (OSC only), `COMMENT` cards that name the variant and noise seed, header length a multiple of 2880 bytes. |
+| Header | `SIMPLE`, `BITPIX`, `NAXIS`, image size, `BZERO = 32768`, `BSCALE = 1`, `IMAGETYP`, binning, pixel size, `EXPTIME`, `INSTRUME`, `BAYERPAT` (OSC only), the `COMMENT` cards with the variant, sensor type and seeds of the sidecar, word for word, and blanks from the `END` card to the end of the header. |
 | Layout | File length is header plus data padded to 2880 bytes; the padding is zero; minimum and maximum pixel value match the sidecar. |
 | Background | Median per Bayer channel (mono: the central half of the frame) within 3 % + 3 ADU of offset + sky / gain; 15 % for `defects`, whose sky has a gradient. |
 | Reference stars | Up to 25 of the brightest unsaturated stars that are isolated, away from the edges and away from defects. At least 3 are required. |
@@ -56,7 +56,7 @@ A `focus` series fails two checks on some defocused frames. The frames 6 steps f
 | Bias | Mean centroid offset per axis below 3 standard errors + 0.02 px. |
 | Flux and HFR | Median aperture flux / sidecar `flux` within 5 % of 1; median curve-of-growth HFR / sidecar `hfrPx` within 10 % of 1. |
 | Bayer phase (OSC) | The RGGB phase explains the colour of at least 60 % of the reference stars best, with a median channel-share error below 0.05. |
-| Defects | `defects`: every listed hot and cold pixel has its exact value, the hot column is within 50 ADU of its excess, and the 6 brightened stars clip at 65535. Other variants: no saturated stars. |
+| Defects | `defects`: every listed hot and cold pixel has its exact value, the hot column is within 50 ADU of its excess, and the 6 brightened stars clip at 65535. Other variants: the sidecar marks no star as saturated; the pixels are not checked for this. |
 
 ## Benchmark the image pipeline with the frames
 
