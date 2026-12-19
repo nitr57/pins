@@ -12,7 +12,7 @@ The upstream code stays compiled and unchanged. It is the reference that every o
 | Switch | `NINA.Image/Pipeline/ImagePipeline.cs` | `Current` is the registered pipeline, or `null` while the upstream code runs |
 | Call sites | `NINA.Image/ImageData/BaseImageData.cs` | `Statistics`, `RenderImage` and `RenderBitmapSource` ask `ImagePipeline.Current` and fall back to upstream |
 | Call sites | `NINA.Image/FileFormat/FITS/FITS.cs` | `Write` hands the pixel data of the legacy FITS writer to the pipeline |
-| Call sites | `NINA.Equipment/Equipment/MyCamera/AscomCamera.cs` | `DownloadExposure` converts the `[x, y]` image array of ASCOM and Alpaca cameras through `ImagePipeline.CreateFlipped2DExposureData` |
+| Call sites | `NINA.Equipment/Equipment/MyCamera/AscomCamera.cs` | `DownloadExposure` converts the `[x, y]` image array of ASCOM and Alpaca cameras through `ImagePipeline.CreateFlipped2DExposureData`; pins clamps `int` and `uint` values outside 0 to 65535 instead of wrapping them and logs how many it clamped |
 | Star detection | `PinsImagePipeline.RenderImage` | Renders with `PinsStarDetection` when the injected detection is exactly the built-in `StarDetection`; a plugin's detection, such as Hocus Focus, is kept |
 | Star detection | `NINA/Utility/IoCBindings.cs` | Registers `PerformanceModule.CreateStarDetection()` as the built-in `StarDetection`, which also reaches callers that use it directly, such as the built-in autofocus |
 | Registration | `PerformanceModule.Register()` | Called once at startup in `NINA/Program.cs`, and in `NINA.Test/PerformanceModuleSetup.cs` for the test suite |
@@ -26,9 +26,36 @@ Images rendered by the pins pipeline are `PinsRenderedImage` and `PinsDebayeredI
 
 ## Selecting A Path
 
-- Default: the pins pipeline runs once `PerformanceModule.Register()` has been called.
+- Default: the pins pipeline runs once `PerformanceModule.Register()` has been called. At startup the log states the active path: `Image pipeline: pins …` or `Image pipeline: upstream …`.
 - `PINS_LEGACY_IMAGE_PIPELINE=1` makes the upstream code the default for the whole process, as a fallback in the field.
 - `ImagePipeline.Use(bool)` selects a path for the current async flow until the returned scope is disposed. Tests and benchmarks use it to run both paths on the same input. `Use(true)` throws when no pipeline is registered, so a comparison cannot run the upstream code on both sides.
+
+### Fall Back To The Upstream Code
+
+The variable is read once when the process starts, so a change needs a restart. For the systemd service from `packaging/systemd/pins.service`:
+
+```bash
+sudo systemctl edit pins
+```
+
+Add these lines, save, then restart with `sudo systemctl restart pins`:
+
+```ini
+[Service]
+Environment=PINS_LEGACY_IMAGE_PIPELINE=1
+```
+
+When PINS is started from a shell, prefix the command: `PINS_LEGACY_IMAGE_PIPELINE=1 ./NINA`. Remove the line, or set any other value, and restart to return to the pins pipeline.
+
+The variable switches back everything that goes through `IImagePipeline`:
+
+- image statistics, rendering, stretch and debayer
+- the FITS writer
+- the conversion of ASCOM and Alpaca image arrays, including the clamping of out-of-range values: they wrap again as upstream does
+- the built-in star detection
+- the upstream bug fixes listed in `NINA.Test/Image/Pipeline/KnownUpstreamBugs.cs`
+
+It does not switch back the changes in `System.Windows.Compat` (parallel pixel copies, banded colour remapping). Plugins that use `CfaLuminance` follow the variable only if they check it themselves.
 
 ## Layout
 
