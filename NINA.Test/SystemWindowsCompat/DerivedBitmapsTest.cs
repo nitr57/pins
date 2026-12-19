@@ -13,9 +13,12 @@
 #endregion "copyright"
 
 using NUnit.Framework;
+using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
+using DrawingImageLockMode = System.Drawing.Imaging.ImageLockMode;
+using DrawingPixelFormat = System.Drawing.Imaging.PixelFormat;
 
 namespace NINA.Test.SystemWindowsCompat {
 
@@ -134,6 +137,184 @@ namespace NINA.Test.SystemWindowsCompat {
             using BitmapSource source = mat;
 
             Assert.That(() => new FormatConvertedBitmap(source, PixelFormats.Bgr24, null, 0), Throws.InstanceOf<System.NotSupportedException>());
+        }
+
+        #endregion
+
+        #region Reported pixel format
+
+        private static readonly string[] AllFormats = { "Gray8", "Indexed8", "Gray16", "Bgr565", "Bgr24", "Bgra32", "Bgr32", "Pbgra32", "Rgb48" };
+
+        private static BitmapSource Create(string formatName, int width, int height, byte[] pixels) {
+            PixelFormat format = BitmapBufferCharacterizationTest.MediaFormat(formatName);
+
+            return BitmapSource.Create(width, height, 96, 96, format, null, pixels, width * format.BitsPerPixel / 8);
+        }
+
+        private static BitmapSource CreateRandom(string formatName, int width, int height) {
+            int bytes = width * height * BitmapBufferCharacterizationTest.MediaFormat(formatName).BitsPerPixel / 8;
+
+            return Create(formatName, width, height, CompatTestPixels.RandomBytes(bytes, seed: bytes));
+        }
+
+        private static IEnumerable<TestCaseData> CopyCases() {
+            var copies = new (string Name, Func<BitmapSource, BitmapSource> Copy)[] {
+                ("Clone", source => source.Clone()),
+                ("WriteableBitmap", source => new WriteableBitmap(source)),
+                ("CroppedBitmap", source => new CroppedBitmap(source, new Int32Rect(0, 0, 1, 1))),
+                ("TransformedBitmap", source => new TransformedBitmap(source, new ScaleTransform(2, 2))),
+                ("TransformedBitmap through EndInit", TransformThroughEndInit),
+                ("BitmapFrame", source => BitmapFrame.Create(source)),
+                ("BitmapFrame with metadata", source => BitmapFrame.Create(source, null, null, null))
+            };
+
+            foreach (var format in AllFormats) {
+                foreach (var (name, copy) in copies) {
+                    yield return new TestCaseData(format, copy).SetArgDisplayNames(format, name);
+                }
+            }
+        }
+
+        [TestCaseSource(nameof(CopyCases))]
+        public void Format_OfACopy_IsTheFormatOfItsSource(string formatName, Func<BitmapSource, BitmapSource> copy) {
+            using var source = CreateRandom(formatName, 2, 2);
+            source.Freeze();
+
+            using var result = copy(source);
+
+            Assert.That(result.Format.ToString(), Is.EqualTo(source.Format.ToString()));
+        }
+
+        private static BitmapSource TransformThroughEndInit(BitmapSource source) {
+            var transformed = new TransformedBitmap();
+            transformed.BeginInit();
+            transformed.Source = source;
+            transformed.Transform = new ScaleTransform(2, 2);
+            transformed.EndInit();
+
+            return transformed;
+        }
+
+        [Test]
+        public void Format_OfAnEmptyBitmap_IsBgr24WhateverItWasCreatedWith() {
+            using var source = BitmapSource.Create(0, 0, 96, 96, PixelFormats.Pbgra32, null, new byte[0], 0);
+
+            Assert.That(source.Format == PixelFormats.Bgr24, Is.True);
+        }
+
+        [Test]
+        public void FormatConverted_ThroughEndInit_ReportsTheDestinationFormat() {
+            // As ImageUtility.Convert16BppTo8BppSource and BaseImageData build their conversions
+            using var source = CreateRandom("Bgra32", 2, 2);
+            using var converted = new FormatConvertedBitmap();
+
+            converted.BeginInit();
+            converted.Source = source;
+            converted.DestinationFormat = PixelFormats.Pbgra32;
+            converted.EndInit();
+
+            Assert.That(converted.Format == PixelFormats.Pbgra32, Is.True);
+        }
+
+        [TestCase("Gray8")]
+        [TestCase("Gray16")]
+        [TestCase("Bgr24")]
+        [TestCase("Bgra32")]
+        [TestCase("Bgr32")]
+        [TestCase("Pbgra32")]
+        public void FormatConverted_ReportsTheDestinationFormat(string destinationName) {
+            using var source = CreateRandom("Bgra32", 2, 2);
+
+            using var converted = new FormatConvertedBitmap(source, BitmapBufferCharacterizationTest.MediaFormat(destinationName), null, 0);
+
+            Assert.That(converted.Format.ToString(), Is.EqualTo(destinationName));
+        }
+
+        /// <summary>
+        /// Formats that share a Mat layout (Bgra32, Bgr32 and Pbgra32; Gray8 and Indexed8; Gray16 and Bgr565) convert
+        /// their bytes as the first of them does, alpha below 255 included.
+        /// </summary>
+        [TestCase("Bgr32", "Bgra32", "Gray8")]
+        [TestCase("Pbgra32", "Bgra32", "Gray8")]
+        [TestCase("Pbgra32", "Bgra32", "Gray16")]
+        [TestCase("Bgr32", "Bgra32", "Bgr24")]
+        [TestCase("Pbgra32", "Bgra32", "Bgr24")]
+        [TestCase("Bgr32", "Bgra32", "Bgra32")]
+        [TestCase("Pbgra32", "Bgra32", "Bgra32")]
+        [TestCase("Pbgra32", "Bgra32", "Pbgra32")]
+        [TestCase("Bgr32", "Bgra32", "Pbgra32")]
+        [TestCase("Pbgra32", "Bgra32", "Bgr32")]
+        [TestCase("Bgr32", "Bgra32", "Bgr32")]
+        [TestCase("Indexed8", "Gray8", "Gray8")]
+        [TestCase("Indexed8", "Gray8", "Gray16")]
+        [TestCase("Indexed8", "Gray8", "Bgr24")]
+        [TestCase("Indexed8", "Gray8", "Pbgra32")]
+        [TestCase("Bgr565", "Gray16", "Gray8")]
+        [TestCase("Bgr565", "Gray16", "Gray16")]
+        [TestCase("Bgr565", "Gray16", "Bgr24")]
+        [TestCase("Bgr565", "Gray16", "Pbgra32")]
+        public void FormatConverted_FromAFormatSharingALayout_ConvertsLikeTheFirstFormatOfThatLayout(string sourceName, string layoutName, string destinationName) {
+            PixelFormat destination = BitmapBufferCharacterizationTest.MediaFormat(destinationName);
+            int bytes = 2 * 2 * BitmapBufferCharacterizationTest.MediaFormat(sourceName).BitsPerPixel / 8;
+            byte[] pixels = CompatTestPixels.RandomBytes(bytes, seed: bytes);
+            using var source = Create(sourceName, 2, 2, pixels);
+            using var layoutSource = Create(layoutName, 2, 2, pixels);
+
+            using var converted = new FormatConvertedBitmap(source, destination, null, 0);
+            using var expected = new FormatConvertedBitmap(layoutSource, destination, null, 0);
+
+            Assert.That(ReadBytes(converted), Is.EqualTo(ReadBytes(expected)));
+        }
+
+        [Test]
+        public void FormatConverted_Indexed8_To_Indexed8_Throws() {
+            // Indexed8 converts as Gray8 does, and there is no conversion from Gray8 to Indexed8.
+            using var source = CreateRandom("Indexed8", 2, 2);
+
+            Assert.That(() => new FormatConvertedBitmap(source, PixelFormats.Indexed8, null, 0), Throws.InstanceOf<NotSupportedException>());
+        }
+
+        /// <summary>
+        /// The surface plot of the Hocus Focus plugin: SurfacePlotRenderer draws into a Format32bppPArgb Bitmap through
+        /// Graphics (Clear with the background colour) and blends further pixels itself, already premultiplied,
+        /// through LockBits (BlendPixel). SurfacePlotControlBase then copies the locked bits into a Pbgra32
+        /// BitmapSource. The compat Graphics stores straight colour in a PArgb bitmap too, so the drawn pixel reaches
+        /// the Pbgra32 bitmap as 50, 100, 200, 128, where GDI+ stores it premultiplied as 25, 50, 100, 128. No
+        /// conversion premultiplies or un-premultiplies. Known behaviour, pinned as it is.
+        /// </summary>
+        [Test]
+        public void HocusFocusSurfacePlotPath_SemiTransparentPixels_KeepTheirBytes() {
+            using var bitmap = new System.Drawing.Bitmap(2, 1, DrawingPixelFormat.Format32bppPArgb);
+            using (var graphics = System.Drawing.Graphics.FromImage(bitmap)) {
+                graphics.Clear(System.Drawing.Color.FromArgb(128, 200, 100, 50));
+            }
+
+            var bounds = new System.Drawing.Rectangle(0, 0, 2, 1);
+            var blended = bitmap.LockBits(bounds, DrawingImageLockMode.ReadWrite, DrawingPixelFormat.Format32bppPArgb);
+            try {
+                // What BlendPixel leaves for (A 128, R 200, G 100, B 50) over transparent black
+                Marshal.Copy(new byte[] { 25, 50, 100, 128 }, 0, blended.Scan0 + 4, 4);
+            } finally {
+                bitmap.UnlockBits(blended);
+            }
+
+            BitmapSource source;
+            var data = bitmap.LockBits(bounds, DrawingImageLockMode.ReadOnly, DrawingPixelFormat.Format32bppPArgb);
+            try {
+                source = BitmapSource.Create(2, 1, 96, 96, PixelFormats.Pbgra32, null, data.Scan0, Math.Abs(data.Stride) * 1, data.Stride);
+                source.Freeze();
+            } finally {
+                bitmap.UnlockBits(data);
+            }
+
+            using (source)
+            using (var straight = new FormatConvertedBitmap(source, PixelFormats.Bgra32, null, 0))
+            using (var opaque = new FormatConvertedBitmap(source, PixelFormats.Bgr24, null, 0)) {
+                Assert.That(source.Format == PixelFormats.Pbgra32, Is.True);
+                Assert.That(ReadBytes(source), Is.EqualTo(new byte[] { 50, 100, 200, 128, 25, 50, 100, 128 }));
+                Assert.That(ReadBytes(straight), Is.EqualTo(new byte[] { 50, 100, 200, 128, 25, 50, 100, 128 }));
+                Assert.That(ReadBytes(opaque), Is.EqualTo(new byte[] { 50, 100, 200, 25, 50, 100 }));
+            }
         }
 
         #endregion
