@@ -28,6 +28,8 @@ using System.Runtime.CompilerServices;
 
 // The pins optimizations in NINA.Performance read and wrap pixel Mats without copying them
 [assembly: InternalsVisibleTo("NINA.Performance")]
+// The characterization tests compare the compat imaging code with its earlier versions on the raw Mats
+[assembly: InternalsVisibleTo("NINA.Test")]
 
 // Note: The public key token b03f5f7f11d50a3a belongs to Microsoft's WPF assemblies.
 // We're creating a stub assembly that mimics the same identity for compatibility.
