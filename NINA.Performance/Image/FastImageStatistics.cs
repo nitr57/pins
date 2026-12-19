@@ -127,7 +127,8 @@ namespace NINA.Performance.Image {
                 maxOccurrences = pixelValueCounts[last];
             }
 
-            // From here on the upstream ImageStatistics.Create code, unchanged
+            // From here on the upstream ImageStatistics.Create code, except that the median search
+            // includes the value 65535; upstream stops one short (ImageStatistics.cs:98)
             double mean = sum / (double)count;
             double variance = (squareSum - count * mean * mean) / (count);
             double stdev = Math.Sqrt(variance);
@@ -137,7 +138,7 @@ namespace NINA.Performance.Image {
             int median1 = 0, median2 = 0;
             var medianlength = count / 2.0;
 
-            for (ushort i = 0; i < ushort.MaxValue; i++) {
+            for (int i = 0; i <= ushort.MaxValue; i++) {
                 occurrencesSoFar += pixelValueCounts[i];
 
                 if (occurrencesSoFar > medianlength) {

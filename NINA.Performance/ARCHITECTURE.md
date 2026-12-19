@@ -36,6 +36,8 @@ Images rendered by the pins pipeline are `PinsRenderedImage` and `PinsDebayeredI
 
 Every optimization produces the same result as the upstream code path. Where an exact match is impossible, the tolerance is named in the equivalence tests and explained there.
 
+Upstream bugs are fixed in the pins path on purpose, and only there: the upstream code stays the unchanged reference. Each fix is listed in `NINA.Test/Image/Pipeline/KnownUpstreamBugs.cs`, and its test asserts both the corrected pins result and that upstream still has the bug, so an upstream fix shows up as a failing test.
+
 To add an optimization:
 
 1. Hook it in at the highest call site that pins already changed, so one hook covers the whole chain below it.

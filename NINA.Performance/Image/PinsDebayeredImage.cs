@@ -66,8 +66,9 @@ namespace NINA.Performance.Image {
         }
 
         public override async Task<IRenderedImage> Stretch(double factor, double blackClipping, bool unlinked) {
-            if (DebayeredData == null) {
-                // As upstream: without the saved colour planes only a linked stretch is possible
+            if (DebayeredData?.Red is not { Length: > 0 }) {
+                // Without saved colour planes only a linked stretch is possible. Upstream checks only for
+                // missing data and turns a luminance-only image white (DebayeredImage.cs:71)
                 unlinked = false;
             }
 

@@ -32,6 +32,11 @@ namespace NINA.Test.Image.Pipeline {
 
             public ushort[] Pixels => pixels.Value;
 
+            /// <summary>
+            /// Set when the frame hits an upstream bug that the pins pipeline fixes (see <see cref="KnownUpstreamBugs"/>).
+            /// </summary>
+            public string? FixedUpstreamBug { get; init; }
+
             public override string ToString() => Name;
         }
 
@@ -44,15 +49,15 @@ namespace NINA.Test.Image.Pipeline {
             yield return Case(new Frame("Bayer mosaic 16 bit", () => SyntheticFrames.Bayer(321, 241, SensorType.RGGB, 16, seed: 6), 321, 241, 16));
             yield return Case(new Frame("star field 2 MP 16 bit", () => SyntheticFrames.Mono(1920, 1080, 16, seed: 7), 1920, 1080, 16));
             yield return Case(new Frame("all zero", () => SyntheticFrames.Constant(64, 48, 0), 64, 48, 16));
-            yield return Case(new Frame("all 65535", () => SyntheticFrames.Constant(64, 48, ushort.MaxValue), 64, 48, 16));
+            yield return Case(new Frame("all 65535", () => SyntheticFrames.Constant(64, 48, ushort.MaxValue), 64, 48, 16) { FixedUpstreamBug = KnownUpstreamBugs.MedianNever65535 });
             yield return Case(new Frame("all 4095 at 12 bit", () => SyntheticFrames.Constant(64, 48, 4095), 64, 48, 12));
             yield return Case(new Frame("single pixel", () => new ushort[] { 1234 }, 1, 1, 16));
             yield return Case(new Frame("single pixel 0", () => new ushort[] { 0 }, 1, 1, 16));
-            yield return Case(new Frame("single pixel 65535", () => new ushort[] { ushort.MaxValue }, 1, 1, 16));
+            yield return Case(new Frame("single pixel 65535", () => new ushort[] { ushort.MaxValue }, 1, 1, 16) { FixedUpstreamBug = KnownUpstreamBugs.MedianNever65535 });
             yield return Case(new Frame("two pixels", () => new ushort[] { 100, 300 }, 2, 1, 16));
             yield return Case(new Frame("0 and 65535, equal counts", () => Alternate(64, 48, majority65535: null), 64, 48, 16));
             yield return Case(new Frame("0 and 65535, mostly 0", () => Alternate(65, 47, majority65535: false), 65, 47, 16));
-            yield return Case(new Frame("0 and 65535, mostly 65535", () => Alternate(65, 47, majority65535: true), 65, 47, 16));
+            yield return Case(new Frame("0 and 65535, mostly 65535", () => Alternate(65, 47, majority65535: true), 65, 47, 16) { FixedUpstreamBug = KnownUpstreamBugs.MedianNever65535 });
             yield return Case(new Frame("values above the 12 bit depth", () => SyntheticFrames.Ramp(200, 150, ushort.MaxValue), 200, 150, 12));
             yield return Case(new Frame("ramp over the full range", () => SyntheticFrames.Ramp(256, 256, ushort.MaxValue), 256, 256, 16));
         }
@@ -69,6 +74,14 @@ namespace NINA.Test.Image.Pipeline {
 
                 return StatisticsSnapshot.Of(await imageData.Statistics.Task);
             });
+
+            if (frame.FixedUpstreamBug == KnownUpstreamBugs.MedianNever65535) {
+                // Every frame here has its median at 65535 and more than half of its pixels there
+                Assert.That((pins.Median, pins.MedianAbsoluteDeviation), Is.EqualTo((65535d, 0d)), $"{frame.Name}: corrected median and MAD");
+                Assert.That(upstream.Median, Is.EqualTo(0d), $"{frame.Name}: {KnownUpstreamBugs.MedianNever65535}; if upstream fixed it, drop the pins fix");
+
+                upstream = upstream with { Median = pins.Median, MedianAbsoluteDeviation = pins.MedianAbsoluteDeviation };
+            }
 
             StatisticsSnapshot.AssertEqual(upstream, pins, frame.Name);
             Assert.That(upstream.HistogramY.Sum(), Is.EqualTo(frame.Pixels.Length), "the reference histogram counts every pixel");

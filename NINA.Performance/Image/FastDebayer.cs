@@ -54,8 +54,9 @@ namespace NINA.Performance.Image {
                 int rows = sourceMat.Rows;
                 int columns = sourceMat.Cols;
 
-                // Images narrower or lower than three pixels have no interior; upstream handles them
-                if (sourceMat.Type() != MatType.CV_16UC1 || rows < 3 || columns < 3) {
+                // A single row or column leaves a colour without samples; upstream throws DivideByZeroException there.
+                // Two pixels need no interior pass, which upstream runs anyway and reads past the row
+                if (sourceMat.Type() != MatType.CV_16UC1 || rows < 2 || columns < 2) {
                     return null;
                 }
 

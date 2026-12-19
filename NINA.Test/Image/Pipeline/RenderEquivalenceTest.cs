@@ -196,9 +196,10 @@ namespace NINA.Test.Image.Pipeline {
         }
 
         /// <summary>
-        /// Unlinked stretching measures each saved colour plane; without saved planes upstream falls back to a
+        /// Unlinked stretching measures each saved colour plane; without saved planes it falls back to a
         /// linked stretch. With only the luminance plane saved, upstream measures empty colour planes and the
-        /// unlinked result is a white image; the pins pipeline has to match that too.
+        /// unlinked result is a white image; the pins pipeline falls back to the linked stretch there
+        /// (<see cref="KnownUpstreamBugs.UnlinkedStretchOfLuminanceOnly"/>).
         /// </summary>
         [TestCaseSource(nameof(ColourStretchCases))]
         public async Task Stretch_Debayered_IsIdentical(SensorType pattern, int bitDepth, bool saveColorChannels, bool saveLumChannel, bool unlinked, double factor, double blackClipping) {
@@ -210,14 +211,22 @@ namespace NINA.Test.Image.Pipeline {
                 var rendered = new PipelineTestEnvironment().CreateImageData(mosaic, width, height, bitDepth, isBayered: true).RenderImage();
                 var debayered = rendered.Debayer(saveColorChannels, saveLumChannel, pattern);
                 var stretched = await debayered.Stretch(factor, blackClipping, unlinked);
+                var linked = await debayered.Stretch(factor, blackClipping, unlinked: false);
 
                 return (
                     Stretched: BitmapSnapshot.Of(stretched.Image),
+                    Linked: BitmapSnapshot.Of(linked.Image),
                     Planes: DebayeredPlanesSnapshot.Of((stretched as IDebayeredImage)?.DebayeredData),
                     IsDebayered: stretched is IDebayeredImage);
             });
 
-            BitmapSnapshot.AssertEqual(upstream.Stretched, pins.Stretched, "stretched colour image");
+            if (unlinked && saveLumChannel && !saveColorChannels) {
+                Assert.That(upstream.Stretched.Pixels, Is.All.EqualTo((byte)255), $"{KnownUpstreamBugs.UnlinkedStretchOfLuminanceOnly}; if upstream fixed it, drop the pins fix");
+                BitmapSnapshot.AssertEqual(upstream.Linked, pins.Stretched, "unlinked stretch of a luminance-only image falls back to the linked stretch");
+            } else {
+                BitmapSnapshot.AssertEqual(upstream.Stretched, pins.Stretched, "stretched colour image");
+            }
+
             DebayeredPlanesSnapshot.AssertEqual(upstream.Planes, pins.Planes, "planes kept after the stretch", width);
             Assert.That(pins.IsDebayered, Is.EqualTo(upstream.IsDebayered), "the stretched image is still debayered");
         }
