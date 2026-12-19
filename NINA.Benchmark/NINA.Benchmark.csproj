@@ -28,6 +28,7 @@
     <ProjectReference Include="..\NINA.WPF.Base\NINA.WPF.Base.csproj" />
     <ProjectReference Include="..\System.Windows.Compat\System.Windows.Compat.csproj" />
     <ProjectReference Include="..\NINA.Sequencer\NINA.Sequencer.csproj" />
+    <ProjectReference Include="..\NINA.Performance\NINA.Performance.csproj" />
   </ItemGroup>
 
   <!-- The SDK's conflict resolution drops System.Windows.dll from copy-local because the

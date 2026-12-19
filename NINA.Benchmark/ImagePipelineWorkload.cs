@@ -20,6 +20,7 @@ using NINA.Image.FileFormat.FITS;
 using NINA.Image.ImageAnalysis;
 using NINA.Image.ImageData;
 using NINA.Image.Interfaces;
+using NINA.Image.Pipeline;
 using NINA.Profile.Interfaces;
 using System.IO;
 
@@ -111,10 +112,11 @@ namespace NINA.Benchmark {
         }
 
         /// <summary>
-        /// The ASCOM camera path: the driver's column-major <c>int[,]</c> is flipped into a flat array in the constructor.
+        /// The ASCOM and Alpaca camera path: the driver's column-major <c>int[,]</c> is flipped into a flat array,
+        /// through the same helper as <c>AscomCamera.DownloadExposure</c>.
         /// </summary>
         public Task<IImageData> CreateImageDataFromAscom(int[,] imageArray, BenchmarkFrame frame) {
-            var exposureData = ExposureDataFactory.CreateFlipped2DExposureData(imageArray, bitDepth: 16, frame.IsBayered, CreateMetaData(frame));
+            var exposureData = ImagePipeline.CreateFlipped2DExposureData(ExposureDataFactory, imageArray, bitDepth: 16, frame.IsBayered, CreateMetaData(frame));
 
             return exposureData.ToImageData();
         }

@@ -13,6 +13,7 @@
 #endregion "copyright"
 
 using BenchmarkDotNet.Running;
+using NINA.Performance;
 
 namespace NINA.Benchmark {
 
@@ -20,6 +21,9 @@ namespace NINA.Benchmark {
 
         [STAThread]
         private static void Main(string[] args) {
+            // As at application startup; the image pipeline cases select the upstream or the pins path per call
+            PerformanceModule.Register();
+
             if (args.Length == 2 && args[0] == "--target-diagnostics") {
                 TargetPredictionDiagnostics.Write(args[1]);
                 return;
