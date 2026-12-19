@@ -12,6 +12,7 @@
 
 #endregion "copyright"
 
+using NINA.Core.Utility;
 using NINA.Image.ImageAnalysis;
 using NINA.Image.ImageData;
 using NINA.Image.Interfaces;
@@ -47,7 +48,11 @@ namespace NINA.Performance.Image {
         }
 
         public IExposureData CreateFlipped2DExposureData(IExposureDataFactory factory, Array flipped2DArray, int bitDepth, bool isBayered, ImageMetaData metaData) {
-            var pixels = FastFlip.TryFlipAndConvert(flipped2DArray);
+            var pixels = FastFlip.TryFlipAndConvert(flipped2DArray, out long clamped);
+
+            if (clamped > 0) {
+                Logger.Warning($"Clamped {clamped} of {flipped2DArray.Length} camera values outside 0 to 65535 ({flipped2DArray.GetType().Name})");
+            }
 
             // Upstream would only produce 32-bit data if ASCOMCreate32BitData could be true; CameraSettings pins it to false
             return pixels == null

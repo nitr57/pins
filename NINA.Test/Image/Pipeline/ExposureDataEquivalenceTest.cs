@@ -41,18 +41,21 @@ namespace NINA.Test.Image.Pipeline {
         }
 
         /// <summary>
-        /// Negative values and values above 65535 are truncated by an unchecked cast, also when the profile asks
-        /// for 32-bit data; the pins pipeline must produce the same bits. Both sides go through the helper
-        /// <see cref="NINA.Equipment.Equipment.MyCamera.AscomCamera"/> calls.
+        /// The pins pipeline produces the bits upstream produces, also when the profile asks for 32-bit data. Both
+        /// sides go through the helper <see cref="NINA.Equipment.Equipment.MyCamera.AscomCamera"/> calls. Out-of-range
+        /// int and uint values are clamped by pins (<see cref="KnownUpstreamBugs.CameraValuesWrap"/>), so upstream gets
+        /// them already clamped; signed 16-bit values wrap on both sides.
         /// </summary>
         [TestCaseSource(nameof(FlipCases))]
         public async Task Flipped2DExposureData_ToImageData_IsIdentical(string elementType, int width, int height, bool create32BitData) {
             var source = Create2DArray(elementType, width, height);
+            var reference = elementType is "int" or "uint" ? ClampTo16Bit(source) : source;
             var sourceBytes = AsBytes(source);
+            var referenceBytes = AsBytes(reference);
 
             var (upstream, pins) = await Equivalence.RunBothAsync(async () => {
                 var environment = new PipelineTestEnvironment(new PipelineProfile { Create32BitData = create32BitData });
-                var input = (Array)source.Clone();
+                var input = (Array)(ImagePipeline.Optimized ? source : reference).Clone();
 
                 var exposure = ImagePipeline.CreateFlipped2DExposureData(environment.ExposureDataFactory, input, bitDepth: 16, isBayered: width % 2 == 0, TestMetaData.Create());
                 var imageData = await exposure.ToImageData();
@@ -67,8 +70,54 @@ namespace NINA.Test.Image.Pipeline {
             Assert.That(pins.Exposure.Type, Is.EqualTo(typeof(ImageArrayExposureData)), "pins flips in its own pass");
             Assert.That(pins.Exposure.BitDepth, Is.EqualTo(upstream.Exposure.BitDepth), "bit depth");
             ImageDataSnapshot.AssertEqual(upstream.ImageData, pins.ImageData, $"{elementType}[{width},{height}]");
-            Equivalence.AssertSequenceEqual(sourceBytes, upstream.InputBytes, "upstream left the camera array unchanged");
+            Equivalence.AssertSequenceEqual(referenceBytes, upstream.InputBytes, "upstream left the camera array unchanged");
             Equivalence.AssertSequenceEqual(sourceBytes, pins.InputBytes, "pins left the camera array unchanged");
+        }
+
+        /// <summary>
+        /// Out-of-range int and uint values are clamped by pins, which logs how many it clamped, and still wrap upstream.
+        /// </summary>
+        [TestCase("int")]
+        [TestCase("uint")]
+        [NonParallelizable]
+        public async Task Flipped2DExposureData_ClampsOutOfRangeValues(string elementType) {
+            // Camera arrays are [x, y] and the expected pixels row-major. Six values: no other test in this class logs "of 6"
+            Array source = elementType == "int"
+                ? new int[,] { { -5, 70000, 1 }, { 65535, 0, 2 } }
+                : new uint[,] { { 70000, uint.MaxValue, 1 }, { 65535, 0, 2 } };
+            ushort[] expectedPins = elementType == "int" ? [0, 65535, 65535, 0, 1, 2] : [65535, 65535, 65535, 0, 1, 2];
+            ushort[] expectedUpstream = elementType == "int" ? [65531, 65535, 4464, 0, 1, 2] : [4464, 65535, 65535, 0, 1, 2];
+            var sink = new CollectingLogEventSink();
+            _ = NINA.Core.Utility.Logger.IsEnabled(NINA.Core.Enum.LogLevelEnum.ERROR);
+            var originalLogger = Serilog.Log.Logger;
+            Serilog.Log.Logger = new Serilog.LoggerConfiguration().MinimumLevel.Verbose().WriteTo.Sink(sink).CreateLogger();
+
+            try {
+                var (upstream, pins) = await Equivalence.RunBothAsync(async () => {
+                    var environment = new PipelineTestEnvironment();
+                    var exposure = ImagePipeline.CreateFlipped2DExposureData(environment.ExposureDataFactory, (Array)source.Clone(), 16, false, TestMetaData.Create());
+
+                    return (await exposure.ToImageData()).Data.FlatArray;
+                });
+
+                Assert.That(pins, Is.EqualTo(expectedPins), "pins clamps");
+                Assert.That(upstream, Is.EqualTo(expectedUpstream), KnownUpstreamBugs.CameraValuesWrap);
+                var expectedLog = $"Clamped 2 of 6 camera values outside 0 to 65535 ({source.GetType().Name})";
+                string[] messages;
+
+                // Tests in other classes keep logging in parallel
+                lock (sink.Events) {
+                    messages = sink.Events.Select(e => e.RenderMessage()).ToArray();
+                }
+
+                Assert.That(
+                    messages,
+                    Has.Exactly(1).Matches<string>(m => m.Contains(expectedLog)),
+                    "one warning per frame with the count");
+            } finally {
+                (Serilog.Log.Logger as IDisposable)?.Dispose();
+                Serilog.Log.Logger = originalLogger;
+            }
         }
 
         /// <summary>
@@ -201,11 +250,35 @@ namespace NINA.Test.Image.Pipeline {
             return array;
         }
 
+        private static Array ClampTo16Bit(Array source) {
+            var clamped = (Array)source.Clone();
+
+            for (var x = 0; x < source.GetLength(0); x++) {
+                for (var y = 0; y < source.GetLength(1); y++) {
+                    long value = Convert.ToInt64(source.GetValue(x, y));
+                    object inRange = Math.Clamp(value, 0, ushort.MaxValue);
+                    clamped.SetValue(Convert.ChangeType(inRange, source.GetType().GetElementType()!), x, y);
+                }
+            }
+
+            return clamped;
+        }
+
         private static byte[] AsBytes(Array array) {
             var bytes = new byte[Buffer.ByteLength(array)];
             Buffer.BlockCopy(array, 0, bytes, 0, bytes.Length);
 
             return bytes;
+        }
+
+        private sealed class CollectingLogEventSink : Serilog.Core.ILogEventSink {
+            public List<Serilog.Events.LogEvent> Events { get; } = [];
+
+            public void Emit(Serilog.Events.LogEvent logEvent) {
+                lock (Events) {
+                    Events.Add(logEvent);
+                }
+            }
         }
     }
 }

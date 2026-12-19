@@ -33,5 +33,11 @@ namespace NINA.Test.Image.Pipeline {
         /// the luminance plane saved, the unlinked stretch measures empty colour planes and returns a white image.
         /// </summary>
         public const string UnlinkedStretchOfLuminanceOnly = "upstream unlinked stretch of a luminance-only image is white (DebayeredImage.cs:71)";
+
+        /// <summary>
+        /// Flipped2DExposureData.cs casts int and uint camera values to ushort unchecked, so -5 becomes 65531 and
+        /// 70000 becomes 4464. pins clamps them to 0 to 65535 and logs how many values it clamped.
+        /// </summary>
+        public const string CameraValuesWrap = "upstream wraps int and uint camera values outside 0 to 65535 (Flipped2DExposureData.cs)";
     }
 }
