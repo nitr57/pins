@@ -32,6 +32,10 @@ Images rendered by the pins pipeline are `PinsRenderedImage` and `PinsDebayeredI
 | `Image/` | Statistics, rendering, stretch and debayer of `IImageData` |
 | `FileFormat/` | Writing image files |
 
+## Public API For Plugins
+
+`NINA.Performance.Image.CfaLuminance` gives plugins the luminance of a Bayer mosaic exactly as `ImageUtility.Debayer(..., saveLumChannel: true)` computes it, without the two RGB48 images upstream builds on the way, either as `ushort[]` or as a CV_32FC1 `Mat`. It exists only in PI 'N' Stars, so plugins look it up at runtime and keep the upstream path as the fallback. `CfaLuminanceTest` pins it to the upstream debayer and to `Mat.ConvertTo`.
+
 ## Contract
 
 Every optimization produces the same result as the upstream code path. Where an exact match is impossible, the tolerance is named in the equivalence tests and explained there.

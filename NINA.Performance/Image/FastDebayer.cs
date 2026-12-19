@@ -18,6 +18,7 @@ using NINA.Core.Utility;
 using NINA.Image.ImageData;
 using OpenCvSharp;
 using System;
+using System.Buffers;
 using System.Runtime.CompilerServices;
 using System.Threading.Tasks;
 using System.Windows.Media.Imaging;
@@ -113,6 +114,57 @@ namespace NINA.Performance.Image {
                     Data = planes
                 };
             }
+        }
+
+        /// <summary>
+        /// Writes the luminance plane that <see cref="TryDebayer"/> saves, without building the colour image.
+        /// </summary>
+        /// <param name="target">Start of the first output row: ushort samples, or float samples when <paramref name="scale"/> is set.</param>
+        /// <param name="scale">Factor for float output: each sample is <c>(float)luminance * (float)scale</c>.</param>
+        /// <returns><see langword="false"/> for input that only upstream handles; nothing was written then.</returns>
+        public static unsafe bool TryLuminance(nint source, long sourceStep, int rows, int columns, SensorType bayerPattern, nint target, long targetStep, double? scale) {
+            var pattern = EffectivePattern(bayerPattern);
+
+            if (pattern == null || rows < 2 || columns < 2) {
+                return false;
+            }
+
+            var sites = CreateSites(pattern);
+            bool asFloat = scale.HasValue;
+            float factor = (float)scale.GetValueOrDefault();
+
+            Parallel.For(0, (rows + RowsPerBand - 1) / RowsPerBand, band => {
+                int lastRow = Math.Min(rows, (band + 1) * RowsPerBand);
+                var rowBuffer = ArrayPool<ushort>.Shared.Rent(columns * 3);
+
+                try {
+                    fixed (ushort* row = rowBuffer) {
+                        // A step of 0 makes every result row land in this band's buffer
+                        var image = new Frame(source, sourceStep, (nint)row, 0, rows, columns, pattern);
+
+                        for (int y = band * RowsPerBand; y < lastRow; y++) {
+                            DemosaicRow(image, sites, y);
+
+                            nint targetRow = target + (nint)(y * targetStep);
+
+                            for (int x = 0; x < columns; x++) {
+                                // As Planes.Extract: integer division by 3 matches upstream's truncated (r + g + b) / 3.0
+                                ushort luminance = (ushort)((row[x * 3] + row[x * 3 + 1] + row[x * 3 + 2]) / 3);
+
+                                if (asFloat) {
+                                    ((float*)targetRow)[x] = luminance * factor;
+                                } else {
+                                    ((ushort*)targetRow)[x] = luminance;
+                                }
+                            }
+                        }
+                    }
+                } finally {
+                    ArrayPool<ushort>.Shared.Return(rowBuffer);
+                }
+            });
+
+            return true;
         }
 
         /// <summary>
