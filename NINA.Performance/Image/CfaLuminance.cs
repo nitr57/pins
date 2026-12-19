@@ -90,6 +90,10 @@ namespace NINA.Performance.Image {
                 throw new ArgumentException($"The mosaic must be CV_16UC1, not {mosaic.Type()}", nameof(mosaic));
             }
 
+            if (mosaic.Cols <= 0 || mosaic.Rows <= 0) {
+                throw new ArgumentException($"A {mosaic.Cols}x{mosaic.Rows} mosaic has no samples", nameof(mosaic));
+            }
+
             return CreateFloat(mosaic.Data, mosaic.Step(), mosaic.Cols, mosaic.Rows, bayerPattern, scale, upstreamInput: null, mosaic);
         }
 
