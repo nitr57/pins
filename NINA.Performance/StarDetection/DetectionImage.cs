@@ -42,7 +42,12 @@ namespace NINA.Performance.StarDetection {
             using var lease = source.LeaseMat();
             var result = new Mat();
 
-            lease.Mat.ConvertTo(result, MatType.CV_8UC1, 1.0 / 256.0);
+            try {
+                lease.Mat.ConvertTo(result, MatType.CV_8UC1, 1.0 / 256.0);
+            } catch {
+                result.Dispose();
+                throw;
+            }
 
             // The source may pin the raw pixel array; it must outlive the conversion
             GC.KeepAlive(source);
@@ -103,9 +108,16 @@ namespace NINA.Performance.StarDetection {
             }
 
             Mat result;
+
             if (noiseReduction == NoiseReductionEnum.Median) {
                 result = new Mat();
-                Cv2.MedianBlur(image, result, 3);
+
+                try {
+                    Cv2.MedianBlur(image, result, 3);
+                } catch {
+                    result.Dispose();
+                    throw;
+                }
             } else {
                 var radial = noiseReduction switch {
                     NoiseReductionEnum.High => 2,
@@ -132,7 +144,14 @@ namespace NINA.Performance.StarDetection {
 
             var resized = new Mat();
             var size = new Size((int)Math.Floor(image.Width * resizeFactor), (int)Math.Floor(image.Height * resizeFactor));
-            Cv2.Resize(image, resized, size, 0, 0, InterpolationFlags.Cubic);
+
+            try {
+                Cv2.Resize(image, resized, size, 0, 0, InterpolationFlags.Cubic);
+            } catch {
+                resized.Dispose();
+                throw;
+            }
+
             image.Dispose();
 
             return resized;
