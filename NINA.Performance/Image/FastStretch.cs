@@ -12,6 +12,7 @@
 
 #endregion "copyright"
 
+using Accord.Imaging;
 using NINA.Core.Utility;
 using NINA.Image.ImageAnalysis;
 using NINA.Image.Interfaces;
@@ -117,6 +118,9 @@ namespace NINA.Performance.Image {
                 resultMat.Dispose();
                 throw;
             }
+
+            // The source bitmap may pin the raw pixel array; it must outlive the pass
+            GC.KeepAlive(source);
 
             var result = new BitmapSource(resultMat, foreignMat: false);
             result.Freeze();

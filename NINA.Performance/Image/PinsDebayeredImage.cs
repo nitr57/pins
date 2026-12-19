@@ -50,7 +50,8 @@ namespace NINA.Performance.Image {
             bool saveColorChannels,
             bool saveLumChannel,
             SensorType bayerPattern) {
-            var debayered = ImageUtility.Debayer(imageData.Image, System.Drawing.Imaging.PixelFormat.Format16bppGrayScale, saveColorChannels, saveLumChannel, bayerPattern);
+            var debayered = FastDebayer.TryDebayer(imageData.Image, saveColorChannels, saveLumChannel, bayerPattern)
+                ?? ImageUtility.Debayer(imageData.Image, System.Drawing.Imaging.PixelFormat.Format16bppGrayScale, saveColorChannels, saveLumChannel, bayerPattern);
 
             return new PinsDebayeredImage(
                 image: debayered.ImageSource,
