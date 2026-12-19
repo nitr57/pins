@@ -108,6 +108,42 @@ namespace NINA.Test.Image.Pipeline {
             Assert.Throws<ArgumentException>(() => CfaLuminance.Create(new ushort[15], 4, 4, SensorType.RGGB));
         }
 
+        /// <summary>
+        /// The Mat overload hands these inputs to upstream too, through a copy of the Mat's rows.
+        /// </summary>
+        [TestCase(1, 7, SensorType.RGGB)]
+        [TestCase(7, 1, SensorType.BGGR)]
+        [TestCase(8, 8, SensorType.Monochrome)]
+        [TestCase(8, 8, SensorType.CMYG)]
+        public void CreateFloat_FromAMat_FailsLikeUpstream(int width, int height, SensorType pattern) {
+            var mosaic = Mosaic(width, height, SensorType.RGGB);
+            using var mat = Mat.FromPixelData(height, width, MatType.CV_16UC1, mosaic);
+
+            var upstream = Assert.Catch(() => UpstreamLuminance(mosaic, width, height, pattern));
+            var pins = Assert.Catch(() => CfaLuminance.CreateFloat(mat, pattern, 1.0 / 65536));
+
+            Assert.That(pins!.GetType(), Is.EqualTo(upstream!.GetType()), "exception type");
+            Assert.That(pins.Message, Is.EqualTo(upstream.Message), "exception message");
+        }
+
+        [Test]
+        public void CreateFloat_RejectsAMatThatIsNotCv16UC1() {
+            using var mosaic = new Mat(4, 4, MatType.CV_8UC1);
+
+            Assert.That(() => CfaLuminance.CreateFloat(mosaic, SensorType.RGGB, 1.0),
+                Throws.ArgumentException.With.Message.Contains("must be CV_16UC1").And.Property(nameof(ArgumentException.ParamName)).EqualTo("mosaic"));
+        }
+
+        [TestCase(0, 0)]
+        [TestCase(0, 4)]
+        [TestCase(4, 0)]
+        public void CreateFloat_RejectsAMatWithoutSamples(int width, int height) {
+            using var mosaic = new Mat(height, width, MatType.CV_16UC1);
+
+            Assert.That(() => CfaLuminance.CreateFloat(mosaic, SensorType.RGGB, 1.0),
+                Throws.ArgumentException.With.Message.Contains("has no samples").And.Property(nameof(ArgumentException.ParamName)).EqualTo("mosaic"));
+        }
+
         private static ushort[] Mosaic(int width, int height, SensorType pattern) {
             var full = SyntheticFrames.Bayer(Math.Max(width, 16), Math.Max(height, 16), pattern == SensorType.Monochrome ? SensorType.RGGB : pattern, 16, seed: (width * 31) + height);
             var mosaic = new ushort[width * height];

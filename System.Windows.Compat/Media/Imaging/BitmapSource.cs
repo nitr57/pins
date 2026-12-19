@@ -119,11 +119,15 @@ namespace System.Windows.Media.Imaging {
 
         /// <summary>
         /// The created format while the Mat still has its layout, otherwise <see cref="LayoutFormat"/>. Only the name
-        /// can differ from LayoutFormat, never the layout: the pixel bytes are the same either way.
+        /// can differ from LayoutFormat, never the layout or the bits per pixel: the pixel bytes are the same either
+        /// way, and callers derive strides from <c>BitsPerPixel</c>.
         /// </summary>
         public System.Windows.Media.PixelFormat Format {
             get {
-                if (CreatedFormat != null && !_mat.Empty() && _mat.Type() == (MatType)CreatedFormat) {
+                if (CreatedFormat != null
+                    && !_mat.Empty()
+                    && _mat.Type() == (MatType)CreatedFormat
+                    && CreatedFormat.BitsPerPixel == LayoutFormat.BitsPerPixel) {
                     return CreatedFormat;
                 }
 

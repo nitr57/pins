@@ -16,6 +16,7 @@ using NINA.Core.Utility;
 using NINA.Image.ImageData;
 using NINA.Image.Interfaces;
 using System;
+using System.Buffers;
 using System.Collections.Immutable;
 using System.Linq;
 using System.Runtime.CompilerServices;
@@ -25,14 +26,16 @@ using System.Threading.Tasks;
 namespace NINA.Performance.Image {
 
     /// <summary>
-    /// Computes the same <see cref="ImageStatistics"/> as <see cref="ImageStatistics.Create(ImageProperties, ushort[])"/>,
+    /// Computes the <see cref="ImageStatistics"/> of <see cref="ImageStatistics.Create(ImageProperties, ushort[])"/>
     /// from a histogram that is built in parallel.
     /// </summary>
     /// <remarks>
     /// Only the histogram needs a pass over the pixels. Sum, sum of squares, minimum, maximum and
     /// their occurrence counts all follow exactly from it: the sums are integer and therefore
     /// independent of order. Median, MAD and the display histogram are derived with the upstream
-    /// code, copied unchanged, so every value is bit-identical to the upstream result.
+    /// code, so every value is bit-identical to the upstream result, except for images whose median
+    /// is 65535: the median search reaches that value, which upstream skips, so median and MAD differ
+    /// there (<c>KnownUpstreamBugs.MedianNever65535</c>).
     /// </remarks>
     internal static class FastImageStatistics {
         private const int HistogramLength = ushort.MaxValue + 1;
@@ -71,13 +74,15 @@ namespace NINA.Performance.Image {
             int chunks = (array.Length + ChunkLength - 1) / ChunkLength;
             var mergeLock = new object();
 
+            // Pooled: every worker task needs its own 256 KiB histogram, which would land on the large object heap
             Parallel.For(
                 0,
                 chunks,
-                () => new int[HistogramLength],
+                RentHistogram,
                 (chunk, _, local) => {
                     int start = chunk * ChunkLength;
                     Count(array.AsSpan(start, Math.Min(ChunkLength, array.Length - start)), local);
+
                     return local;
                 },
                 local => {
@@ -86,9 +91,18 @@ namespace NINA.Performance.Image {
                             total[i] += local[i];
                         }
                     }
+
+                    ArrayPool<int>.Shared.Return(local);
                 });
 
             return total;
+        }
+
+        private static int[] RentHistogram() {
+            var histogram = ArrayPool<int>.Shared.Rent(HistogramLength);
+            Array.Clear(histogram, 0, HistogramLength);
+
+            return histogram;
         }
 
         private static void Count(ReadOnlySpan<ushort> values, int[] histogram) {

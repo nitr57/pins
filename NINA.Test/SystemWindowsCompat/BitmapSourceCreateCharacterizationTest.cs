@@ -57,7 +57,7 @@ namespace NINA.Test.SystemWindowsCompat {
 
         [TestCaseSource(nameof(PointerCases))]
         public void Create_FromPointer_CopiesLikeTheEarlierCode(string formatName, int width, int height, int strideDelta, int bufferDelta) {
-            MediaPixelFormat format = BitmapBufferCharacterizationTest.MediaFormat(formatName);
+            MediaPixelFormat format = CompatTestPixels.MediaFormat(formatName);
             int stride = (width * format.BitsPerPixel / 8) + strideDelta;
             int bufferSize = (stride * height) + bufferDelta;
             var buffer = CompatTestPixels.RandomBytes(Math.Max(stride * height, 0) + Math.Max(bufferDelta, 0), seed: width + stride);
@@ -154,7 +154,7 @@ namespace NINA.Test.SystemWindowsCompat {
 
         [TestCaseSource(nameof(ConvertBitmapCases))]
         public void ConvertBitmap_MatchesTheEarlierCode(DrawingPixelFormat bitmapFormat, string targetName, int width, int height) {
-            MediaPixelFormat target = BitmapBufferCharacterizationTest.MediaFormat(targetName);
+            MediaPixelFormat target = CompatTestPixels.MediaFormat(targetName);
             using var bitmap = new Bitmap(width, height, bitmapFormat);
             CompatTestPixels.Fill(bitmap, seed: width * 3);
             Mat bitmapMat = bitmap;
@@ -182,7 +182,7 @@ namespace NINA.Test.SystemWindowsCompat {
             CompatTestPixels.Fill(bitmap, seed: 32);
             Mat bitmapMat = bitmap;
             int stride = (int)bitmapMat.Step();
-            using var expected = LegacyCompatImaging.CreateFromBuffer(6, 2, BitmapBufferCharacterizationTest.MediaFormat(expectedTarget), bitmapMat.Data, stride * 2, stride);
+            using var expected = LegacyCompatImaging.CreateFromBuffer(6, 2, CompatTestPixels.MediaFormat(expectedTarget), bitmapMat.Data, stride * 2, stride);
 
             using var actual = ImageUtility.ConvertBitmap(bitmap);
 
@@ -219,7 +219,7 @@ namespace NINA.Test.SystemWindowsCompat {
 
         [TestCaseSource(nameof(ArrayCases))]
         public void Create_FromArray_MatchesTheEarlierCode(string formatName, int width, int height, int stride) {
-            MediaPixelFormat format = BitmapBufferCharacterizationTest.MediaFormat(formatName);
+            MediaPixelFormat format = CompatTestPixels.MediaFormat(formatName);
             int pitch = stride == 0 ? width * format.BitsPerPixel / 8 : stride;
             var pixels = CompatTestPixels.RandomBytes(pitch * height, seed: width ^ pitch);
             using var expected = new Mat(height, width, (MatType)format);
@@ -259,12 +259,30 @@ namespace NINA.Test.SystemWindowsCompat {
         [TestCase("Bgr24")]
         [TestCase("Rgb48")]
         public void Format_IsTheFormatTheBitmapWasCreatedWith(string createdAs) {
-            MediaPixelFormat format = BitmapBufferCharacterizationTest.MediaFormat(createdAs);
+            MediaPixelFormat format = CompatTestPixels.MediaFormat(createdAs);
             int stride = 2 * format.BitsPerPixel / 8;
 
             using var source = BitmapSource.Create(2, 2, 96, 96, format, null, new byte[stride * 2], stride);
 
             Assert.That(source.Format.ToString(), Is.EqualTo(createdAs));
+        }
+
+        /// <summary>
+        /// A format without a name gets the Mat layout of its bit count, or Bgr24 for a bit count no layout has. Its
+        /// bits per pixel are still reported only where they match the Mat, because callers derive strides from them.
+        /// </summary>
+        [TestCase(64, 3, "Bgr24")]
+        [TestCase(16, 2, "PixelFormat(16bpp)")]
+        public void Format_OfAnUnnamedFormat_HasTheBitsPerPixelOfTheMat(int bitsPerPixel, int bytesPerPixel, string reported) {
+            var unnamed = new MediaPixelFormat { BitsPerPixel = bitsPerPixel };
+            int stride = 2 * bytesPerPixel;
+
+            using var source = BitmapSource.Create(2, 2, 96, 96, unnamed, null, new byte[stride * 2], stride);
+            using var lease = source.LeaseMat();
+
+            Assert.That(lease.Mat.ElemSize(), Is.EqualTo(bytesPerPixel), "the Mat layout");
+            Assert.That(source.Format.BitsPerPixel, Is.EqualTo(bytesPerPixel * 8));
+            Assert.That(source.Format.ToString(), Is.EqualTo(reported));
         }
 
         private static IEnumerable<TestCaseData> NewBitmapCases() {
@@ -280,7 +298,7 @@ namespace NINA.Test.SystemWindowsCompat {
         /// </summary>
         [TestCaseSource(nameof(NewBitmapCases))]
         public void Format_OfANewBitmap_IsReportedAsByCreate(string formatName, string constructor) {
-            MediaPixelFormat format = BitmapBufferCharacterizationTest.MediaFormat(formatName);
+            MediaPixelFormat format = CompatTestPixels.MediaFormat(formatName);
             int stride = 2 * format.BitsPerPixel / 8;
             var pixels = new byte[stride * 2];
             using var created = BitmapSource.Create(2, 2, 96, 96, format, null, pixels, stride);

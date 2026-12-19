@@ -152,7 +152,7 @@ namespace NINA.Test.SystemWindowsCompat {
 
         [TestCaseSource(nameof(BitmapFromSourceCases))]
         public void BitmapFromSource_MatchesTheEarlierCode(string sourceFormatName, DrawingPixelFormat target, int width, int height) {
-            MediaPixelFormat sourceFormat = MediaFormat(sourceFormatName);
+            MediaPixelFormat sourceFormat = CompatTestPixels.MediaFormat(sourceFormatName);
             int sourceStride = width * sourceFormat.BitsPerPixel / 8;
             var pixels = CompatTestPixels.RandomBytes(sourceStride * height, seed: width + height);
             using var source = BitmapSource.Create(width, height, 96, 96, sourceFormat, null, pixels, sourceStride);
@@ -339,21 +339,6 @@ namespace NINA.Test.SystemWindowsCompat {
             } finally {
                 handle.Free();
             }
-        }
-
-        internal static MediaPixelFormat MediaFormat(string name) {
-            return name switch {
-                "Gray8" => MediaPixelFormats.Gray8,
-                "Gray16" => MediaPixelFormats.Gray16,
-                "Bgr24" => MediaPixelFormats.Bgr24,
-                "Bgra32" => MediaPixelFormats.Bgra32,
-                "Bgr32" => MediaPixelFormats.Bgr32,
-                "Pbgra32" => MediaPixelFormats.Pbgra32,
-                "Indexed8" => MediaPixelFormats.Indexed8,
-                "Bgr565" => MediaPixelFormats.Bgr565,
-                "Rgb48" => MediaPixelFormats.Rgb48,
-                _ => throw new ArgumentOutOfRangeException(nameof(name))
-            };
         }
     }
 }
