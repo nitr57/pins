@@ -1,6 +1,6 @@
 # NINA.Performance Architecture
 
-`NINA.Performance` holds the pins performance optimizations. It is not present in upstream NINA.
+`NINA.Performance` holds the pins performance optimizations. It is not present in upstream NINA. [README.md](README.md) lists the NINA bugs found on the way and what pins does about each one.
 
 The upstream code stays compiled and unchanged. It is the reference that every optimization must match, and keeping it untouched keeps upstream merges cheap. The optimizations plug into a few hooks in files that pins already changed.
 
@@ -85,6 +85,8 @@ Plugins that use `CfaLuminance` follow the variable only if they check it themse
 Every optimization produces the same result as the upstream code path. Where an exact match is impossible, the tolerance is named in the equivalence tests and explained there.
 
 Upstream bugs are fixed in the pins path on purpose, and only there: the upstream code stays the unchanged reference. Each fix is listed in `NINA.Test/Image/Pipeline/KnownUpstreamBugs.cs`, and its test asserts both the corrected pins result and that upstream still has the bug, so an upstream fix shows up as a failing test.
+
+A bug is kept when a fix would change which stars are detected, or when it is in upstream code that pins doesn't replace. [README.md](README.md#known-upstream-bugs) lists the fixed and the kept bugs with their effect and a suggested fix. Add new findings there.
 
 To add an optimization:
 
