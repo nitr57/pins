@@ -738,7 +738,7 @@ namespace NINA.INDI {
                 var token = connection.Cts.Token;
                 _blobConnections[deviceName] = connection;
                 connection.Loop = StartReceiveThread($"INDI image {deviceName}", () => {
-                    ReceiveLoop(stream, token, ProcessBlobElement, $"image connection of '{deviceName}'");
+                    ReceiveLoop(stream, token, ProcessBlobElement, $"image connection of '{deviceName}'", ProcessImage);
                     OnBlobConnectionEnded(connection);
                 });
                 Logger.Info($"INDI: receiving the images of '{deviceName}' on a dedicated connection");
@@ -831,6 +831,15 @@ namespace NINA.INDI {
             }
         }
 
+        private void ProcessImage(XElement vector, INDIProtocolParser.DecodedBlob image) {
+            // A device that fails on an image must not end the connection, as in ProcessXmlMessage
+            try {
+                ProcessElement(vector, decodedBlobs: [image]);
+            } catch (Exception ex) {
+                Logger.Error($"Error processing image: {ex.Message}");
+            }
+        }
+
         private bool IsMessageRepeat(string deviceName, string message) {
             var key = deviceName + "\n" + message;
             var now = DateTime.UtcNow;
@@ -901,10 +910,17 @@ namespace NINA.INDI {
         // was started with. Re-reading the _stream field would let a loop from a previous
         // session pick up (and corrupt) the NEW session's stream after a fast
         // Disconnect→Connect cycle. <paramref name="handleElement"/> receives every complete
-        // top-level element, in wire order.
+        // top-level element, in wire order. With <paramref name="handleImage"/>, INDIImageReader gets the
+        // bytes first: the images it decodes go to handleImage, everything else to handleElement.
         // The read blocks its thread (see StartReceiveThread) and takes no token: closing the
         // connection ends it, which every path that cancels the token does right after.
-        private void ReceiveLoop(NetworkStream stream, CancellationToken ct, Action<string> handleElement, string connectionName) {
+        // Internal, and for any stream, so tests can run it on recorded bytes.
+        internal void ReceiveLoop(
+            Stream stream,
+            CancellationToken ct,
+            Action<string> handleElement,
+            string connectionName,
+            Action<XElement, INDIProtocolParser.DecodedBlob> handleImage = null) {
             if (stream == null) return;
 
             // Fresh per connection, like the xmlBuffer: a previous connection that died
@@ -922,19 +938,38 @@ namespace NINA.INDI {
             // of garbage per iteration during BLOB transfers (noticeable on a Pi).
             var charBuffer = new char[Encoding.UTF8.GetMaxCharCount(buffer.Length)];
 
+            void ScanXml(ReadOnlySpan<byte> bytes) {
+                var charCount = decoder.GetChars(bytes, charBuffer, flush: false);
+                AppendValidXmlChars(xmlBuffer, charBuffer, charCount);
+
+                // Process complete XML elements
+                ProcessXmlMessage(xmlBuffer, scan, handleElement);
+            }
+
+            var imageReader = handleImage == null ? null : new INDIImageReader(handleImage, ScanXml);
+            // Length of the unfinished rest the image reader returned. It waits at the start of the buffer, and the
+            // next read continues behind it.
+            var kept = 0;
+
             while (!ct.IsCancellationRequested) {
                 try {
-                    var bytesRead = stream.Read(buffer, 0, buffer.Length);
+                    var bytesRead = stream.Read(buffer, kept, buffer.Length - kept);
                     if (bytesRead == 0) {
                         Logger.Error($"INDI server closed the {connectionName}");
                         break;
                     }
 
-                    var charCount = decoder.GetChars(buffer, 0, bytesRead, charBuffer, 0);
-                    AppendValidXmlChars(xmlBuffer, charBuffer, charCount);
+                    var received = buffer.AsSpan(0, kept + bytesRead);
+                    kept = 0;
 
-                    // Process complete XML elements
-                    ProcessXmlMessage(xmlBuffer, scan, handleElement);
+                    // While the scanner holds an unfinished element, the rest of it has to go there too
+                    if (imageReader != null && xmlBuffer.Length == 0) {
+                        var rest = imageReader.Read(received);
+                        rest.CopyTo(buffer);
+                        kept = rest.Length;
+                    } else {
+                        ScanXml(received);
+                    }
                 } catch (Exception ex) when (ex is not OperationCanceledException) {
                     if (ct.IsCancellationRequested) {
                         // Normal Disconnect: the stream was closed under us, so the read
@@ -1648,14 +1683,18 @@ namespace NINA.INDI {
 
         // <paramref name="session"/>: the main connection's session. Checked again under _lock, since a lost
         // session is torn down under that lock and must not apply an element after its stores were cleared.
-        private void ProcessElement(XElement element, CancellationToken session = default) {
+        // <paramref name="decodedBlobs"/>: the payload when INDIImageReader has decoded it already; the element then
+        // comes without it.
+        private void ProcessElement(
+            XElement element,
+            CancellationToken session = default,
+            List<INDIProtocolParser.DecodedBlob> decodedBlobs = null) {
             var deviceName = element.Attribute("device")?.Value ?? string.Empty;
             var propertyName = element.Attribute("name")?.Value ?? string.Empty;
 
             // Decode image payloads before taking _lock: a large camera image can take a noticeable
             // time to decode on a Pi, and the main connection's updates need _lock too.
-            List<INDIProtocolParser.DecodedBlob> decodedBlobs = null;
-            if (element.Name.LocalName == "setBLOBVector" && HasRegisteredBlobProperty(deviceName, propertyName)) {
+            if (decodedBlobs == null && element.Name.LocalName == "setBLOBVector" && HasRegisteredBlobProperty(deviceName, propertyName)) {
                 decodedBlobs = INDIProtocolParser.DecodeBlobs(element);
             }
 
