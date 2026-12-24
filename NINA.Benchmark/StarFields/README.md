@@ -30,7 +30,7 @@ For example, to write the 26 MP and 60 MP frames in focus and with coma:
 NINA.Benchmark --generate-starfields /path/to/starfields --sizes 26,60 --variants focused,coma
 ```
 
-Existing files of the same name are overwritten. At the end the generator writes `README.md` into the output directory: this page followed by a table of all frames in the directory.
+Existing files of the same name are overwritten. At the end the generator writes `STARFIELDS.md` into the output directory: this page followed by a table of all frames in the directory. It leaves a `README.md` in the directory untouched. A JSON file whose name matches `*mp_*_*_*.json` but that is not the sidecar of a frame in the directory, for example one whose FITS file was deleted, stops this last step with an error and exit code 1; the frames are already written.
 
 The output depends only on the arguments: the thread count and repeated runs do not change a byte. On the reference machine (Linux x64, .NET 10, 6 threads) the full set takes under 2 minutes; the 10 frames of one size take 4 s at 10 MP and 26 s at 120 MP, with a peak working set of 1.3 GB at 120 MP. On Linux x64 the frames match those of the original JavaScript generator pixel for pixel; only the `COMMENT Generator:` card and the last digits of three unrounded `optics.state` values in the sidecars differ. Functions such as `exp`, `pow`, `sin` and `cos` come from the platform's C runtime, so other platforms can differ in the last bit of intermediate values; this has not been checked on Windows or Arm64.
 
@@ -48,7 +48,7 @@ A `focus` series fails two checks on some defocused frames. The frames 6 steps f
 
 | Area | Check |
 | --- | --- |
-| Header | `SIMPLE`, `BITPIX`, `NAXIS`, image size, `BZERO = 32768`, `BSCALE = 1`, `IMAGETYP`, binning, pixel size, `EXPTIME`, `INSTRUME`, `BAYERPAT` (OSC only), `COMMENT` cards that name the variant and noise seed, header length a multiple of 2880 bytes. |
+| Header | `SIMPLE`, `BITPIX`, `NAXIS`, image size, `BZERO = 32768`, `BSCALE = 1`, `IMAGETYP`, binning, pixel size, `EXPTIME`, `INSTRUME`, `BAYERPAT` (OSC only), the `COMMENT` cards with the variant, sensor type and seeds of the sidecar, word for word, and blanks from the `END` card to the end of the header. |
 | Layout | File length is header plus data padded to 2880 bytes; the padding is zero; minimum and maximum pixel value match the sidecar. |
 | Background | Median per Bayer channel (mono: the central half of the frame) within 3 % + 3 ADU of offset + sky / gain; 15 % for `defects`, whose sky has a gradient. |
 | Reference stars | Up to 25 of the brightest unsaturated stars that are isolated, away from the edges and away from defects. At least 3 are required. |
@@ -56,7 +56,7 @@ A `focus` series fails two checks on some defocused frames. The frames 6 steps f
 | Bias | Mean centroid offset per axis below 3 standard errors + 0.02 px. |
 | Flux and HFR | Median aperture flux / sidecar `flux` within 5 % of 1; median curve-of-growth HFR / sidecar `hfrPx` within 10 % of 1. |
 | Bayer phase (OSC) | The RGGB phase explains the colour of at least 60 % of the reference stars best, with a median channel-share error below 0.05. |
-| Defects | `defects`: every listed hot and cold pixel has its exact value, the hot column is within 50 ADU of its excess, and the 6 brightened stars clip at 65535. Other variants: no saturated stars. |
+| Defects | `defects`: every listed hot and cold pixel has its exact value, the hot column is within 50 ADU of its excess, and the 6 brightened stars clip at 65535. Other variants: the sidecar marks no star as saturated; the pixels are not checked for this. |
 
 ## Benchmark the image pipeline with the frames
 
@@ -101,7 +101,7 @@ All variants of one size show the same star field: the same star IDs at the same
 
 ## Image model
 
-- **Stars:** 400 per megapixel at uniform random positions. Brightness follows N(<m) ∝ 10^(0.35 m) between 200 and 280,000 incident photons, an 8.3 mag range with many faint stars below the detection limit and few bright ones. The colour index B−V ~ N(0.75, 0.35), clipped to −0.25…2.0, is converted to a black-body temperature (Ballesteros 2012) and to photon fractions at 615, 540 and 465 nm for R, G and B.
+- **Stars:** 400 per megapixel at uniform random positions. Brightness follows N(<m) ∝ 10^(0.35 m) between 200 and 280,000 incident photons, a 7.9 mag range with many faint stars below the detection limit and few bright ones. The colour index B−V ~ N(0.75, 0.35), clipped to −0.25…2.0, is converted to a black-body temperature (Ballesteros 2012) and to photon fractions at 615, 540 and 465 nm for R, G and B.
 - **Optics:** each star is a bundle of 500 to 16,000 rays (more for brighter stars) traced through the exact Newtonian with obstruction, spider and vignetting. The throughput is 87 % at the centre; in the corners it is 87 % on the IMX183, 84 % on the IMX294 and down to 57 % on the IMX461 and 54 % on the KAF-50100. The coma corrector is ideal except in `coma`. The mirrors are achromatic, so mono and OSC share one PSF.
 - **Seeing:** a long-exposure Moffat profile with β = 4.765 and a FWHM of 2.2 px, the same in pixels on every sensor (1.3″ on the Canon 120MXS to 3.6″ on the KAF-50100, see `optics.seeing`). Rays are splatted bilinearly and convolved with the pixel-integrated Moffat profile, which gives an effective FWHM of about 2.6 px.
 - **Exposure:** chosen per sensor so that the mono sky background is 450 e-/px at a sky brightness of 19.5 mag/arcsec². Star magnitudes in the sidecars follow from the photometry for that exposure.

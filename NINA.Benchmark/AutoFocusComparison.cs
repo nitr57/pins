@@ -29,7 +29,9 @@ namespace NINA.Benchmark {
     /// </summary>
     /// <remarks>
     /// Under <c>PINS_LEGACY_IMAGE_PIPELINE=1</c> a third column runs without <c>ImagePipeline.Use</c>, on the process
-    /// default: the rollback path of the field. The exit code is 1 when any run differs from the upstream run in any value.
+    /// default: the rollback path of the field. The exit code is 1 when any run differs from the upstream run in any value,
+    /// or when Star HFR finds no focus position. Contrast detection may stop without one: on a sparse star field Sobel and
+    /// Laplace can leave the series.
     /// </remarks>
     internal static partial class AutoFocusComparison {
         public const string Argument = "--compare-autofocus";
@@ -49,7 +51,7 @@ namespace NINA.Benchmark {
             CoreUtil.APPLICATIONTEMPPATH = Path.GetFullPath(Environment.GetEnvironmentVariable(ImagePipelineWorkload.ScratchDirectoryVariable)
                 ?? Path.Combine("TestResults", "autofocus"));
 
-            // As at application startup; it logs which image pipeline the process uses by default
+            // As at application startup
             PerformanceModule.Register();
             Logger.SetLogLevel(LogLevelEnum.WARNING);
 
@@ -57,7 +59,15 @@ namespace NINA.Benchmark {
 
             try {
                 series = FindSeries(args[0]);
-            } catch (Exception e) when (e is IOException or InvalidDataException or KeyNotFoundException or System.Text.Json.JsonException) {
+            } catch (Exception e) when (e is IOException
+                or UnauthorizedAccessException
+                or InvalidDataException
+                or System.Text.Json.JsonException
+                or KeyNotFoundException
+                or InvalidOperationException
+                or FormatException) {
+
+                // A missing or malformed sidecar, or a sidecar field of the wrong type
                 Console.Error.WriteLine($"Cannot read the focus series: {e.Message}");
 
                 return 2;
@@ -76,15 +86,22 @@ namespace NINA.Benchmark {
             Console.WriteLine($"Log and autofocus reports: {CoreUtil.APPLICATIONTEMPPATH}");
 
             var differences = 0;
+            var failures = 0;
 
             foreach (var focusSeries in series) {
-                differences += CompareAsync(focusSeries, rollback).GetAwaiter().GetResult();
+                var (seriesDifferences, seriesFailures) = CompareAsync(focusSeries, rollback).GetAwaiter().GetResult();
+                differences += seriesDifferences;
+                failures += seriesFailures;
             }
 
             Console.WriteLine();
             Console.WriteLine(differences == 0 ? "All runs are identical." : $"DIFFERENCES: {differences} runs differ from upstream.");
 
-            return differences == 0 ? 0 : 1;
+            if (failures > 0) {
+                Console.WriteLine($"FAILURES: Star HFR found no focus position in {failures} runs.");
+            }
+
+            return differences == 0 && failures == 0 ? 0 : 1;
         }
 
         // The series of a directory, one per sensor and type: <MP>mp_<sensor>_<type>_focus<position>.fits
@@ -101,7 +118,7 @@ namespace NINA.Benchmark {
         [GeneratedRegex(@"^(?<series>.+)_focus\d{5}\.fits$")]
         private static partial Regex FocusFrameName();
 
-        private static async Task<int> CompareAsync(FocusSeries series, bool rollback) {
+        private static async Task<(int Differences, int Failures)> CompareAsync(FocusSeries series, bool rollback) {
             var watch = Stopwatch.StartNew();
             var rows = new List<(AutoFocusCase Case, AutoFocusResult[] Columns)>();
 
@@ -121,8 +138,9 @@ namespace NINA.Benchmark {
             var columnNames = string.Join(" / ", ColumnNames.Take(rollback ? 3 : 2));
 
             Console.WriteLine();
-            Console.WriteLine(FormattableString.Invariant(
-                $"## {series.Name}: {series.Width}x{series.Height}, {series.Frames.Count} frames, step {series.StepSize}, best focus at {series.BestFocusPosition}"));
+            Console.WriteLine(
+                FormattableString.Invariant($"## {series.Name}: {series.Width}x{series.Height}, {series.Frames.Count} frames, ")
+                    + FormattableString.Invariant($"step {series.StepSize}, best focus at {series.BestFocusPosition}"));
             Console.WriteLine();
             Console.WriteLine($"Measurements per frame ({columnNames}). Stars and HFR from Star HFR, contrast from contrast detection:");
             Console.WriteLine();
@@ -131,12 +149,13 @@ namespace NINA.Benchmark {
             Console.WriteLine($"Focus position ({columnNames}). Identical: every value is equal, and each run took its own code:");
             Console.WriteLine();
 
-            var differences = PrintPositions(series, rows);
+            var (differences, failures) = PrintPositions(series, rows);
 
             Console.WriteLine();
-            Console.WriteLine(FormattableString.Invariant($"{series.Name}: {differences} runs differ, {watch.Elapsed.TotalSeconds:F0} s."));
+            Console.WriteLine(FormattableString.Invariant(
+                $"{series.Name}: {differences} runs differ, {failures} Star HFR runs without focus position, {watch.Elapsed.TotalSeconds:F0} s."));
 
-            return differences;
+            return (differences, failures);
         }
 
         private static async Task<AutoFocusResult> RunAsync(FocusSeries series, AutoFocusCase autoFocusCase, bool? optimized) {
@@ -170,8 +189,12 @@ namespace NINA.Benchmark {
             }
         }
 
-        private static int PrintPositions(FocusSeries series, List<(AutoFocusCase Case, AutoFocusResult[] Columns)> rows) {
+        private static (int Differences, int Failures) PrintPositions(
+            FocusSeries series,
+            List<(AutoFocusCase Case, AutoFocusResult[] Columns)> rows) {
+
             var differences = 0;
+            var failures = 0;
             var notes = new List<string>();
 
             Console.WriteLine("| Method | Focus position | Distance to best focus, steps | Identical |");
@@ -192,14 +215,20 @@ namespace NINA.Benchmark {
                     differences++;
                 }
 
+                // Identical failures would pass the comparison; the replay's frames are made for Star HFR to find focus
+                if (autoFocusCase.Method == AFMethodEnum.STARHFR && upstream.Report == null) {
+                    failures++;
+                }
+
                 Console.WriteLine($"| {autoFocusCase} | {Cell(columns.Select(Describe))} | {distance} | {(identical ? "yes" : "NO")} |");
 
                 foreach (var i in wrongPath) {
-                    notes.Add($"{autoFocusCase}: the {ColumnNames[i]} run did not prepare and measure every exposure with the {(ColumnRunsPins[i] ? "pins" : "upstream")} code");
+                    var code = ColumnRunsPins[i] ? "pins" : "upstream";
+                    notes.Add($"{autoFocusCase}: the {ColumnNames[i]} run did not prepare and measure every exposure with the {code} code");
                 }
 
                 foreach (var result in columns.Where(result => result.Report == null)) {
-                    notes.Add($"{autoFocusCase}: {result.Errors.FirstOrDefault() ?? "AutoFocusVM rejected the fit (R² below the profile's threshold, or outside the measured range)"}");
+                    notes.Add($"{autoFocusCase}: {result.Errors.FirstOrDefault() ?? NoReport(result)}");
                 }
 
                 foreach (var exposure in columns.SelectMany(result => result.Exposures).Where(e => e.Stars == 0)) {
@@ -211,7 +240,19 @@ namespace NINA.Benchmark {
                 Console.WriteLine($"- {note}");
             }
 
-            return differences;
+            return (differences, failures);
+        }
+
+        // The replay sees only the exceptions that leave its stubs; the log has the reason for everything else
+        private static string NoReport(AutoFocusResult result) {
+            var fit = result.FinalFocusPoint.X;
+
+            if (fit == 0) {
+                return "AutoFocusVM returned no report and did not reach a fit; see the log";
+            }
+
+            return FormattableString.Invariant(
+                $"AutoFocusVM returned no report for the fit at {fit}, for example for R² below the threshold; see the log");
         }
 
         private static string Describe(AutoFocusResult result) {

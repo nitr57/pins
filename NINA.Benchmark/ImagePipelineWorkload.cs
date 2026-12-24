@@ -116,7 +116,12 @@ namespace NINA.Benchmark {
         /// through the same helper as <c>AscomCamera.DownloadExposure</c>.
         /// </summary>
         public Task<IImageData> CreateImageDataFromAscom(int[,] imageArray, BenchmarkFrame frame) {
-            var exposureData = ImagePipeline.CreateFlipped2DExposureData(ExposureDataFactory, imageArray, bitDepth: 16, frame.IsBayered, CreateMetaData(frame));
+            var exposureData = ImagePipeline.CreateFlipped2DExposureData(
+                ExposureDataFactory,
+                imageArray,
+                bitDepth: 16,
+                frame.IsBayered,
+                CreateMetaData(frame));
 
             return exposureData.ToImageData();
         }

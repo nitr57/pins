@@ -53,9 +53,10 @@ namespace NINA.Benchmark {
     /// Measures each image pipeline stage, before (<see cref="Optimized"/> false: the upstream code) and after (true: the pins pipeline).
     /// </summary>
     /// <remarks>
-    /// Each measured call creates its image data inside the <see cref="ImagePipeline.Use"/> scope, because statistics and
-    /// rendered images keep the pipeline and the results of the call that created them. Iteration setups build the
-    /// input a stage receives in the application, under the same setting, outside the measurement.
+    /// Each measured call works on new image data inside the <see cref="ImagePipeline.Use"/> scope: image data computes its
+    /// statistics once, with the pipeline selected when they are first requested, and a rendered image keeps the pipeline
+    /// that rendered it. Iteration setups build the input a stage receives in the application, under the same setting,
+    /// outside the measurement.
     /// </remarks>
     public abstract class ImagePipelineBenchmarkBase {
         protected ImagePipelineWorkload workload = null!;

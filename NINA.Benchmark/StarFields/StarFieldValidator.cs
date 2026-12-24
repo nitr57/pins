@@ -19,9 +19,10 @@ using System.Text.Json;
 namespace NINA.Benchmark.StarFields {
 
     /// <summary>
-    /// Independent check of synthetic FITS frames against their JSON sidecars, a port of validate.py with the same checks and
-    /// thresholds. It reads the FITS bytes itself and checks the header, file length and padding, pixel statistics, star
-    /// centroids, fluxes and HFR, the Bayer phase (OSC) and the listed defects.
+    /// Independent check of synthetic FITS frames against their JSON sidecars, a port of validate.py with the same thresholds.
+    /// It reads the FITS bytes itself and checks the header, file length and padding, pixel statistics, star centroids,
+    /// fluxes and HFR, the Bayer phase (OSC) and the listed defects. Unlike validate.py it requires the exact COMMENT cards
+    /// and blanks after the END card.
     /// </summary>
     internal sealed class StarFieldValidator {
         private static readonly (string Name, int X, int Y)[] Phases = [("RGGB", 0, 0), ("GRBG", 1, 0), ("GBRG", 0, 1), ("BGGR", 1, 1)];
@@ -43,7 +44,13 @@ namespace NINA.Benchmark.StarFields {
             foreach (var path in paths) {
                 try {
                     validator.Validate(path);
-                } catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException or KeyNotFoundException or InvalidOperationException or FormatException) {
+                } catch (Exception e) when (e is IOException
+                    or UnauthorizedAccessException
+                    or JsonException
+                    or KeyNotFoundException
+                    or InvalidOperationException
+                    or FormatException) {
+
                     // A missing or malformed sidecar, or a sidecar field of the wrong type
                     validator.Check(false, $"cannot validate: {e.Message}");
                 }
@@ -70,6 +77,9 @@ namespace NINA.Benchmark.StarFields {
             using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, 1 << 20);
             var fileLength = stream.Length;
             var (cards, comments, headerLength, hasEnd) = ReadHeader(stream);
+
+            // ReadHeader stops right after the END card
+            var endOfCards = stream.Position;
             int w = truth.GetProperty("width").GetInt32(), h = truth.GetProperty("height").GetInt32();
             var sensor = truth.GetProperty("sensor");
             var osc = sensor.GetProperty("type").GetString() == "osc";
@@ -93,17 +103,19 @@ namespace NINA.Benchmark.StarFields {
             Check(Math.Abs(Number("EXPTIME") - camera.GetProperty("exptime").GetDouble()) < 1e-3, $"EXPTIME {Card("EXPTIME")}");
             Check(Card("INSTRUME") == sensor.GetProperty("name").GetString(), $"INSTRUME {Card("INSTRUME") ?? "None"}");
             Check(osc ? Card("BAYERPAT") == "RGGB" : !cards.ContainsKey("BAYERPAT"), $"BAYERPAT {Card("BAYERPAT") ?? "None"}");
-            var noiseSeed = truth.GetProperty("seeds").GetProperty("noise").ToString();
-            Check(
-                comments.Any(c => c.Contains(variant, StringComparison.Ordinal)) && comments.Any(c => c.Contains(noiseSeed, StringComparison.Ordinal)),
-                "COMMENT names variant and seed");
-            Check(hasEnd && headerLength % 2880 == 0, $"header {headerLength} bytes");
+            var seeds = truth.GetProperty("seeds");
+            var defectsSeed = seeds.GetProperty("defects");
+            var seedComment = $"Seeds: stars {seeds.GetProperty("stars")}, noise {seeds.GetProperty("noise")}"
+                + (defectsSeed.ValueKind == JsonValueKind.Null ? "." : $", defects {defectsSeed}.");
+            var variantComment = $"PINS synthetic test frame. Variant: {variant}. Sensor type: {sensor.GetProperty("type").GetString()}.";
+            Check(comments.Contains(variantComment) && comments.Contains(seedComment), "COMMENT cards name the variant and the seeds");
+            Check(hasEnd && IsFilled(stream, endOfCards, headerLength, (byte)' '), $"header {headerLength} bytes, blank after END");
 
             // Length and padding
             var dataLength = (long)w * h * 2;
             var padded = (dataLength + 2879) / 2880 * 2880;
             Check(fileLength == headerLength + padded, $"file length {fileLength} = header + padded data");
-            Check(IsZeroFrom(stream, Math.Min(fileLength, headerLength + dataLength)), "data padding is zero");
+            Check(IsFilled(stream, Math.Min(fileLength, headerLength + dataLength), fileLength, 0), "data padding is zero");
 
             if (fileLength < headerLength + dataLength) {
                 return;
@@ -171,7 +183,7 @@ namespace NINA.Benchmark.StarFields {
             if (hasDefects) {
                 CheckDefects(image, w, stars, defects);
             } else {
-                Check(!stars.Any(s => s.Saturated), "no saturated stars");
+                Check(!stars.Any(s => s.Saturated), "sidecar marks no star as saturated");
             }
         }
 
@@ -376,13 +388,15 @@ namespace NINA.Benchmark.StarFields {
                 return false;
             }
 
-            Console.WriteLine($"        reference stars: flux {F(picks.Min(p => p.Star.Flux), 0)}..{F(picks.Max(p => p.Star.Flux), 0)} e-, aperture r {picks.Min(p => p.R)}..{picks.Max(p => p.R)} px");
+            var fluxRange = $"{F(picks.Min(p => p.Star.Flux), 0)}..{F(picks.Max(p => p.Star.Flux), 0)}";
+            Console.WriteLine($"        reference stars: flux {fluxRange} e-, aperture r {picks.Min(p => p.R)}..{picks.Max(p => p.R)} px");
 
             // The Rayleigh median is 0.83 sigma; 1.5 leaves room for n = 3..25 reference stars over 90 frames
             var normalizedErrors = errors.Select((err, i) => err / sigmas[i]).ToList();
             Check(
                 errors.Select((err, i) => err < 0.05 + 4 * sigmas[i]).All(ok => ok) && Median(normalizedErrors) < 1.5,
-                $"centroid vs JSON: median {F(Median(errors), 3)} px, max {F(errors.Max(), 3)} px; each within 0.05 px + 4 sigma, median {F(Median(normalizedErrors), 2)} sigma");
+                $"centroid vs JSON: median {F(Median(errors), 3)} px, max {F(errors.Max(), 3)} px; "
+                    + $"each within 0.05 px + 4 sigma, median {F(Median(normalizedErrors), 2)} sigma");
 
             // Standard error of the mean offset per axis
             var standardError = Math.Sqrt(sigmas.Sum(sigma => sigma * sigma / 2)) / sigmas.Count;
@@ -396,9 +410,10 @@ namespace NINA.Benchmark.StarFields {
 
             if (osc) {
                 var share = bestPhases.Count(p => p == "RGGB") / (double)bestPhases.Count;
+                var percent = Math.Round(share * 100).ToString("F0", CultureInfo.InvariantCulture);
                 Check(
                     Median(channelErrors) < 0.05 && share >= 0.6,
-                    $"Bayer phase: RGGB fits best for {Math.Round(share * 100).ToString("F0", CultureInfo.InvariantCulture)}% of the stars, median channel-share error {F(Median(channelErrors), 3)}");
+                    $"Bayer phase: RGGB fits best for {percent}% of the stars, median channel-share error {F(Median(channelErrors), 3)}");
             }
 
             return true;
@@ -459,7 +474,9 @@ namespace NINA.Benchmark.StarFields {
         }
 
         private static IEnumerable<int[]> DefectPixels(JsonElement defects) {
-            static int[] Pixel(JsonElement p) => p.EnumerateArray().Select(v => v.GetInt32()).ToArray();
+            static int[] Pixel(JsonElement p) {
+                return p.EnumerateArray().Select(v => v.GetInt32()).ToArray();
+            }
 
             return defects.GetProperty("hotPixels").EnumerateArray().Select(Pixel)
                 .Concat(defects.GetProperty("hotPairs").EnumerateArray().SelectMany(pair => pair.EnumerateArray().Select(Pixel)))
@@ -515,15 +532,23 @@ namespace NINA.Benchmark.StarFields {
             return image;
         }
 
-        private static bool IsZeroFrom(Stream stream, long offset) {
+        // True when every byte from start up to end, or up to the end of the stream if that comes first, equals value
+        private static bool IsFilled(Stream stream, long start, long end, byte value) {
             var buffer = new byte[1 << 16];
-            stream.Position = offset;
-            int n;
+            stream.Position = start;
 
-            while ((n = stream.Read(buffer)) > 0) {
-                if (buffer.AsSpan(0, n).IndexOfAnyExcept((byte)0) >= 0) {
+            for (var position = start; position < end;) {
+                var n = stream.Read(buffer, 0, (int)Math.Min(buffer.Length, end - position));
+
+                if (n == 0) {
+                    break;
+                }
+
+                if (buffer.AsSpan(0, n).IndexOfAnyExcept(value) >= 0) {
                     return false;
                 }
+
+                position += n;
             }
 
             return true;
