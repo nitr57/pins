@@ -65,6 +65,13 @@ namespace NINA.Test.Image.Pipeline {
         }
 
         [Test]
+        public void WithoutAScope_ThePinsPipelineRuns_UnlessTheVariableSelectsTheUpstreamCode() {
+            var legacy = Environment.GetEnvironmentVariable("PINS_LEGACY_IMAGE_PIPELINE") == "1";
+
+            Assert.That(ImagePipeline.Optimized, Is.EqualTo(!legacy));
+        }
+
+        [Test]
         public void RunBoth_RunsEachSideUnderItsOwnSetting() {
             var (upstream, pins) = Equivalence.RunBoth(() => ImagePipeline.Optimized);
 

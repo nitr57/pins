@@ -48,10 +48,15 @@ namespace NINA.Test.Image.Pipeline {
         private const int OddWidth = 1922;
         private const int OddHeight = 1202;
 
+        // Wide enough for the resize factors 2/3 and 1/2, which only apply above 2328 and 3104 px
+        private const int WideWidth = 3200;
+        private const int WideHeight = 600;
+
         private static readonly Lazy<ushort[]> MonoFrame = new(() => SyntheticFrames.Mono(Width, Height, 16, seed: 101));
         private static readonly Lazy<ushort[]> SmallMonoFrame = new(() => SyntheticFrames.Mono(SmallWidth, SmallHeight, 16, seed: 102));
         private static readonly Lazy<ushort[]> ColourFrame = new(() => SyntheticFrames.Bayer(Width, Height, SensorType.RGGB, 16, seed: 103));
         private static readonly Lazy<ushort[]> OddMonoFrame = new(() => SyntheticFrames.Mono(OddWidth, OddHeight, 16, seed: 104));
+        private static readonly Lazy<ushort[]> WideMonoFrame = new(() => SyntheticFrames.Mono(WideWidth, WideHeight, 16, seed: 107));
         private static readonly Lazy<ushort[]> OddColourFrame = new(() => SyntheticFrames.Bayer(OddWidth, OddHeight, SensorType.RGGB, 16, seed: 105));
 
         public sealed record Scenario(
@@ -59,6 +64,7 @@ namespace NINA.Test.Image.Pipeline {
             bool Colour = false,
             bool Small = false,
             bool OddSize = false,
+            bool Wide = false,
             StarSensitivityEnum Sensitivity = StarSensitivityEnum.Normal,
             NoiseReductionEnum NoiseReduction = NoiseReductionEnum.None,
             double ArcsecPerPixel = 1.2,
@@ -85,6 +91,10 @@ namespace NINA.Test.Image.Pipeline {
                 yield return Case(new Scenario(FormattableString.Invariant($"mono High at {scale} arcsec per px"), Sensitivity: StarSensitivityEnum.High, ArcsecPerPixel: scale));
                 yield return Case(new Scenario(FormattableString.Invariant($"mono High Normal at {scale} arcsec per px"), Sensitivity: StarSensitivityEnum.High, NoiseReduction: NoiseReductionEnum.Normal, ArcsecPerPixel: scale));
             }
+
+            yield return Case(new Scenario($"mono {WideWidth} px wide Highest", Wide: true, Sensitivity: StarSensitivityEnum.Highest));
+            yield return Case(new Scenario($"mono {WideWidth} px wide High at 2 arcsec per px", Wide: true, Sensitivity: StarSensitivityEnum.High, ArcsecPerPixel: 2.0));
+            yield return Case(new Scenario($"mono {WideWidth} px wide High without an image scale", Wide: true, Sensitivity: StarSensitivityEnum.High, ArcsecPerPixel: double.NaN));
 
             foreach (var sensitivity in Enum.GetValues<StarSensitivityEnum>()) {
                 foreach (var noiseReduction in new[] { NoiseReductionEnum.None, NoiseReductionEnum.Normal }) {
@@ -160,6 +170,107 @@ namespace NINA.Test.Image.Pipeline {
 
             StarDetectionComparison.AssertEquivalent(upstream, pins, "frame without stars");
             Assert.That(upstream.DetectedStars, Is.Zero, "the reference finds no stars");
+        }
+
+        /// <summary>
+        /// Structures of up to 150 px still count as stars, for example those of a strongly defocused telescope.
+        /// </summary>
+        [Test]
+        public async Task DetectStars_OnVeryLargeStars_IsIdentical() {
+            var stars = StarGrid(spacing: 300, offset: 150).Select(center => new SyntheticFrames.PlacedStar(center.X, center.Y, Radius: 60, Disc: true));
+
+            var (upstream, pins) = await DetectBoth(SyntheticFrames.Stars(Width, Height, seed: 108, stars));
+
+            StarDetectionComparison.AssertEquivalent(upstream, pins, "very large stars");
+            Assert.That(upstream.Stars, Has.Some.Matches<DetectedStar>(star => star.BoundingBox.Width > 100), "the reference finds stars wider than 100 px");
+        }
+
+        /// <summary>
+        /// Stars whose centre lies closer to the edge of the frame than the smallest measurement radius. The frame is not
+        /// resized, because small stars at the edge get lost then.
+        /// </summary>
+        [Test]
+        public async Task DetectStars_OnStarsAtTheEdge_IsIdentical() {
+            var random = new Random(109);
+            var stars = new List<SyntheticFrames.PlacedStar>();
+
+            for (var along = 20; along < SmallWidth - 20; along += 15) {
+                stars.Add(new(along + random.NextDouble(), Offset(), Radius()));
+                stars.Add(new(along + random.NextDouble(), SmallHeight - 1 - Offset(), Radius()));
+            }
+
+            for (var along = 35; along < SmallHeight - 35; along += 15) {
+                stars.Add(new(Offset(), along + random.NextDouble(), Radius()));
+                stars.Add(new(SmallWidth - 1 - Offset(), along + random.NextDouble(), Radius()));
+            }
+
+            double Offset() => (3 * random.NextDouble()) - 1;
+            double Radius() => 0.5 + (0.6 * random.NextDouble());
+
+            var (upstream, pins) = await DetectBoth(SyntheticFrames.Stars(SmallWidth, SmallHeight, seed: 109, stars), SmallWidth, SmallHeight);
+
+            StarDetectionComparison.AssertEquivalent(upstream, pins, "stars at the edge");
+            Assert.That(upstream.Stars.Count(star => DistanceToTheEdge(star) < 1.5), Is.GreaterThan(10), "the reference finds stars less than 1.5 px from the edge");
+
+            static double DistanceToTheEdge(DetectedStar star) {
+                return Math.Min(Math.Min(star.Position.X, SmallWidth - 1 - star.Position.X), Math.Min(star.Position.Y, SmallHeight - 1 - star.Position.Y));
+            }
+        }
+
+        /// <summary>
+        /// The sums behind the threshold of the structure image exceed 32 bits when a frame is full of stars.
+        /// </summary>
+        [Test]
+        public async Task DetectStars_OnACrowdedField_IsIdentical() {
+            var stars = StarGrid(spacing: 13, offset: 8).Select(center => new SyntheticFrames.PlacedStar(center.X, center.Y, Radius: 2));
+
+            var (upstream, pins) = await DetectBoth(SyntheticFrames.Stars(Width, Height, seed: 110, stars));
+
+            StarDetectionComparison.AssertEquivalent(upstream, pins, "crowded field");
+            Assert.That(upstream.DetectedStars, Is.GreaterThan(5000), "the reference finds the crowded field");
+        }
+
+        /// <summary>
+        /// A cancelled detection returns an empty result instead of throwing, and both report the same progress.
+        /// </summary>
+        [TestCase(false)]
+        [TestCase(true)]
+        public async Task Detect_ReportsProgressAndEndsOnCancellation_TheSameWay(bool cancelled) {
+            var (upstream, pins) = await Equivalence.RunBothAsync(async () => {
+                var environment = new PipelineTestEnvironment(starDetection: PerformanceModule.CreateStarDetection());
+                var rendered = Render(environment, new Scenario("progress", Small: true));
+                var progress = new RecordingProgress();
+                var result = await environment.StarDetection.Detect(rendered, rendered.Image.Format, new StarDetectionParams(), progress, new CancellationToken(cancelled));
+
+                return (Result: StarDetectionSnapshot.Of(result), progress.Statuses);
+            }, PipelineStage.Render, PipelineStage.StarDetection);
+
+            StarDetectionComparison.AssertEquivalent(upstream.Result, pins.Result, "detection with progress");
+            Assert.That(pins.Statuses, Is.EqualTo(upstream.Statuses), "progress reports");
+            Assert.That(upstream.Result.DetectedStars, cancelled ? Is.Zero : Is.GreaterThan(0), "the reference result");
+        }
+
+        private sealed class RecordingProgress : IProgress<ApplicationStatus> {
+            public List<string> Statuses { get; } = [];
+
+            public void Report(ApplicationStatus value) => Statuses.Add(value.Status);
+        }
+
+        private static IEnumerable<(int X, int Y)> StarGrid(int spacing, int offset) {
+            for (var y = offset; y < Height; y += spacing) {
+                for (var x = offset; x < Width; x += spacing) {
+                    yield return (x, y);
+                }
+            }
+        }
+
+        private static Task<(StarDetectionSnapshot Upstream, StarDetectionSnapshot Pins)> DetectBoth(ushort[] pixels, int width = Width, int height = Height) {
+            return Equivalence.RunBothAsync(async () => {
+                var rendered = new PipelineTestEnvironment().CreateImageData(pixels, width, height, 16, isBayered: false, TestMetaData.Create()).RenderImage();
+                await rendered.DetectStars(annotateImage: false, StarSensitivityEnum.Normal, NoiseReductionEnum.None);
+
+                return StarDetectionSnapshot.Of(rendered.RawImageData.StarDetectionAnalysis);
+            }, PipelineStage.StarDetection);
         }
 
         [TestCase(double.NaN)]
@@ -290,6 +401,7 @@ namespace NINA.Test.Image.Pipeline {
             var (pixels, width, height) = scenario switch {
                 { Small: true } => (SmallMonoFrame.Value, SmallWidth, SmallHeight),
                 { OddSize: true } => (OddMonoFrame.Value, OddWidth, OddHeight),
+                { Wide: true } => (WideMonoFrame.Value, WideWidth, WideHeight),
                 _ => (MonoFrame.Value, Width, Height)
             };
 

@@ -88,6 +88,33 @@ namespace NINA.Test.Image.Pipeline {
             return Quantize(mosaic, maxValue, noiseSigma: 0.004 * maxValue, random);
         }
 
+        /// <summary>
+        /// Stars at given places on a flat 16-bit sky.
+        /// </summary>
+        public static ushort[] Stars(int width, int height, int seed, IEnumerable<PlacedStar> stars) {
+            const int maxValue = ushort.MaxValue;
+            var plane = Enumerable.Repeat(0.05 * maxValue, width * height).ToArray();
+
+            foreach (var star in stars) {
+                var reach = (int)Math.Ceiling(star.Disc ? star.Radius : 5 * star.Radius);
+
+                for (var y = Math.Max(0, (int)star.Y - reach); y <= Math.Min(height - 1, (int)star.Y + reach); y++) {
+                    for (var x = Math.Max(0, (int)star.X - reach); x <= Math.Min(width - 1, (int)star.X + reach); x++) {
+                        var profile = star.Disc
+                            ? (Math.Pow(x - star.X, 2) + Math.Pow(y - star.Y, 2) <= star.Radius * star.Radius ? 1 : 0)
+                            : Gaussian(x - star.X, y - star.Y, star.Radius);
+                        plane[(y * width) + x] += 0.5 * maxValue * profile;
+                    }
+                }
+            }
+
+            return Quantize(plane, maxValue, noiseSigma: 0.004 * maxValue, new Random(seed));
+        }
+
+        /// <param name="Radius">The sigma of a Gaussian star, or the radius of a disc.</param>
+        /// <param name="Disc">A uniform disc, as of a strongly defocused telescope, instead of a Gaussian star.</param>
+        public readonly record struct PlacedStar(double X, double Y, double Radius, bool Disc = false);
+
         public static ushort[] Constant(int width, int height, ushort value) {
             return Enumerable.Repeat(value, width * height).ToArray();
         }
