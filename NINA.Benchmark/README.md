@@ -338,7 +338,7 @@ Run on 2026-12-24 at commit 30fe357, with other programs at a higher priority an
 | `LightFrame` | Mono61MP | 772.5 | 92.6 |
 | `LightFrame` | Rggb61MP | 1663.5 | 129.6 |
 
-`DetectStarsNormal` for the mono frame took between 50 and 125 ms, because the other programs took cores away.
+The times depend on how many cores the other programs leave. `DetectStarsNormal` for the mono frame took between 50 and 125 ms within this run. A second run, while the load average rose from 14 to 25, took 138.0 ms (Mono61MP) and 205.6 ms (Rggb61MP) for `LightFrame`.
 
 On four efficiency cores (`taskset -c 8-11`), both states measured right after each other. The state of `unstable` is `Optimized=False` at commit da27d19, which still had its compatibility layer:
 
@@ -374,6 +374,8 @@ Run on 2026-12-19 on `perf/image-pipeline`, with the default profile and the ser
 | Contrast, Sobel | 10054 (+0.24) | 9981 (−0.49) | stopped at 10700 | 9979 (−0.51) |
 | Contrast, Laplace | 10156 (+1.26) | stopped at 9300 | 9759 (−2.71) | 10013 (−0.17) |
 | Contrast, Statistics | 10027 (−0.03) | 10026 (−0.04) | 10027 (−0.03) | 10026 (−0.04) |
+
+Repeated on 2026-12-24 at commit 30fe357 with upstream and pins, without the rollback run: the same positions, and again identical values.
 
 Sobel and Laplace measure the gradient of the stretched frame, which on a sparse star field is dominated by background noise: across the series their values change by about 1 % or less, against a factor of about 2 for Statistics on the mono series and 7 to 9 % on the OSC series. Their curves are flat, so their positions scatter and the autofocus can extend the curve beyond the series. This is the same with both pipelines.
 
