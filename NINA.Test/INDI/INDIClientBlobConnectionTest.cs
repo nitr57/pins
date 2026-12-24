@@ -306,7 +306,7 @@ namespace NINA.Test.INDI {
         private sealed class FailingCamera(INDIDeviceInfo info) : INDIDevice(info) {
             public override void OnBlobPropertyUpdated(INDIBlobProperty p) {
                 if (p.Blobs[0].Data.Length == 1) {
-                    throw new InvalidOperationException("not this one");
+                    throw new Exception("not this one");
                 }
             }
         }

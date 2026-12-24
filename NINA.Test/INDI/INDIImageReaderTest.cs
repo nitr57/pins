@@ -61,6 +61,9 @@ namespace NINA.Test.INDI {
 
             var otherNames = Image(Bytes(100)).Replace("\"CCD Simulator\"", "\"Caméra &amp; 1\"").Replace("<oneBLOB name=\"CCD1\"", "<oneBLOB name=\"Image\"");
             yield return new TestCaseData(otherNames, Bytes(100)).SetArgDisplayNames("a device name to unescape and a BLOB named unlike its vector");
+
+            var noName = Image(Bytes(100)).Replace("<oneBLOB name=\"CCD1\"", "<oneBLOB");
+            yield return new TestCaseData(noName, Bytes(100)).SetArgDisplayNames("a BLOB without a name");
         }
 
         [TestCaseSource(nameof(Images))]
@@ -93,6 +96,7 @@ namespace NINA.Test.INDI {
             yield return Case("no size", Vector(Blob("format=\".fits\"", base64)));
             yield return Case("no format", Vector(Blob("size=\"100\"", base64)));
             yield return Case("zlib compressed", Vector(Blob("size=\"100\" format=\".fits.z\"", Convert.ToBase64String(compressed.ToArray()))));
+            yield return Case("zlib compressed, with the size of the compressed data", Vector(Blob($"size=\"{compressed.Length}\" format=\".fits.z\"", Convert.ToBase64String(compressed.ToArray()))));
             yield return Case("tile compressed", Vector(Blob("size=\"100\" format=\".fits.fz\"", base64)));
             yield return Case("another format", Vector(Blob("size=\"100\" format=\".xisf\"", base64)));
             yield return Case("two BLOBs", Vector(Blob("size=\"100\" format=\".fits\"", base64) + Blob("size=\"100\" format=\".fits\"", base64, name: "CCD2")));
@@ -107,6 +111,7 @@ namespace NINA.Test.INDI {
             yield return Case("a missing character", Vector(Blob("size=\"100\" format=\".fits\"", base64[..^1])));
             yield return Case("padding in the middle", Vector(Blob("size=\"100\" format=\".fits\"", base64[..40] + "QQ==" + base64[40..])));
             yield return Case("white space that matters to XML", Vector(Blob("size=\"100\" format=\".fits\"", base64 + "]] >")));
+            yield return Case("a '>' right behind the image", Vector(Blob("size=\"100\" format=\".fits\"", base64 + ">")));
             yield return Case("a CDATA section", Vector(Blob("size=\"100\" format=\".fits\"", $"<![CDATA[{base64}]]>")));
             yield return Case("a '>' in an attribute of the vector", Image(image).Replace("\"CCD Simulator\"", "\"a>b\""));
             yield return Case("a '>' in an attribute of the BLOB", Image(image).Replace("<oneBLOB ", "<oneBLOB label=\"a>b\" "));
@@ -149,6 +154,17 @@ namespace NINA.Test.INDI {
             var (elements, decodedFromBytes) = Receive(xml, withReader: true, wrongSize.Length, int.MaxValue);
 
             Assert.That(elements, Is.EqualTo(Receive(xml, withReader: false).Elements));
+            Assert.That(decodedFromBytes, Is.EqualTo(1));
+        }
+
+        [Test]
+        public void WhiteSpaceBetweenElements_DoesNotFillTheReceiveBuffer() {
+            // More than the receive loop reads at once; a full buffer looks like a closed connection
+            var xml = new string('\n', 1_500_000) + Image(Bytes(100));
+
+            var (elements, decodedFromBytes) = Receive(xml, withReader: true, 400_000);
+
+            Assert.That(elements, Has.Count.EqualTo(1));
             Assert.That(decodedFromBytes, Is.EqualTo(1));
         }
 
@@ -213,6 +229,7 @@ namespace NINA.Test.INDI {
             return Enumerable.Range(1, xml.Length).Select(first => new[] { first, int.MaxValue })
                 .Concat(Enumerable.Range(1, 9).Select(length => new[] { length }))
                 .AsParallel()
+                .WithDegreeOfParallelism(4) // Every receive loop allocates 3 MB of buffers
                 .Where(reads => {
                     var result = Receive(xml, withReader: true, reads);
                     return result.DecodedFromBytes != decodedFromBytes || !result.Elements.SequenceEqual(expected);
