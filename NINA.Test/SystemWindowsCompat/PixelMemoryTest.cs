@@ -12,9 +12,13 @@
 
 #endregion "copyright"
 
+using NINA.Image.ImageAnalysis;
 using NUnit.Framework;
 using OpenCvSharp;
+using System.Drawing;
+using System.Windows;
 using System.Windows.Media.Imaging;
+using MediaPixelFormats = System.Windows.Media.PixelFormats;
 
 namespace NINA.Test.SystemWindowsCompat {
 
@@ -89,6 +93,58 @@ namespace NINA.Test.SystemWindowsCompat {
             }
 
             Assert.That(actual, Is.EqualTo(expected));
+        }
+
+        /// <summary>
+        /// Threads outside the pool, such as those of the HocusFocus analysis and the internal guider, exist to be
+        /// independent of it.
+        /// </summary>
+        [Test]
+        [NonParallelizable]
+        public void LargeBuffers_AreHandledWhileTheThreadPoolIsBusy_OnAThreadOfTheirOwn() {
+            var pixels = new ushort[CompatTestPixels.LargeBytes];
+            const int width = CompatTestPixels.LargeWidth;
+            int height = pixels.Length / width;
+            using var release = new ManualResetEventSlim();
+            var blockers = Enumerable.Range(0, 1000).Select(_ => Task.Run(release.Wait)).ToArray();
+
+            try {
+                var worker = new Thread(() => {
+                    using var source = BitmapSource.Create(width, height, 96, 96, MediaPixelFormats.Gray16, null, pixels, width * 2);
+                    using var bitmap = new Bitmap(width, height, System.Drawing.Imaging.PixelFormat.Format16bppGrayScale);
+                    var data = bitmap.LockBits(new Rectangle(0, 0, width, height), System.Drawing.Imaging.ImageLockMode.ReadWrite, bitmap.PixelFormat);
+                    source.CopyPixels(Int32Rect.Empty, data.Scan0, data.Stride * height, data.Stride);
+                    using var copy = BitmapSource.Create(width, height, 96, 96, MediaPixelFormats.Gray16, null, data.Scan0, data.Stride * height, data.Stride);
+                    bitmap.UnlockBits(data);
+                    new ColorRemappingGeneral(new ushort[65536]).ApplyInPlace(bitmap);
+                }) { IsBackground = true };
+                worker.Start();
+
+                Assert.That(worker.Join(TimeSpan.FromSeconds(10)), Is.True, "the thread waited for the thread pool");
+            } finally {
+                release.Set();
+                Task.WaitAll(blockers);
+            }
+        }
+
+        [TestCaseSource(nameof(Sizes))]
+        public async Task Copy_OnAThreadPoolThread_CopiesTheSameBytes(long size) {
+            var source = CompatTestPixels.RandomBytes((int)size, seed: (int)size);
+            var destination = new byte[size];
+
+            await Task.Run(() => {
+                Assert.That(Thread.CurrentThread.IsThreadPoolThread, Is.True, "the thread that shares the work with others");
+                CopyAll(source, destination);
+            });
+
+            Assert.That(destination, Is.EqualTo(source));
+
+            static unsafe void CopyAll(byte[] source, byte[] destination) {
+                fixed (byte* from = source)
+                fixed (byte* to = destination) {
+                    PixelMemory.Copy(from, to, source.Length);
+                }
+            }
         }
 
         [TestCase(7, 5)]

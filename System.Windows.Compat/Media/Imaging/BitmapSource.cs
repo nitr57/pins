@@ -378,7 +378,7 @@ namespace System.Windows.Media.Imaging {
 
             // A large image row by row on several threads; a negative row length still throws on this thread.
             if (rowBytes > 0 && PixelMemory.IsLarge((long)rowsToCopy * rowBytes)) {
-                System.Threading.Tasks.Parallel.For(0, rowsToCopy, CopyRow);
+                PixelMemory.ForEach(rowsToCopy, y => CopyRow((int)y));
             } else {
                 for (int y = 0; y < rowsToCopy; y++) {
                     CopyRow(y);

@@ -63,7 +63,7 @@ The variable switches back everything that goes through `IImagePipeline`:
 
 It does not switch back the changes in `System.Windows.Compat`; to remove them, install the previous PI 'N' Stars package:
 
-- Parallel pixel copies and banded colour remapping produce the same pixels as before.
+- Parallel pixel copies and banded colour remapping produce the same pixels as before. They use several threads only when the caller is a thread pool thread. Any other thread would have to wait for the pool, so it does the work alone, as before.
 - `BitmapSource.Format` now reports the format a bitmap was created with, for example `Bgr32` or `Pbgra32` instead of `Bgra32`. The pixel bytes are unchanged, but code that branches on the format can take another branch; see the `System.Windows.Compat` entry in `CHANGELOG.md`.
 
 Plugins that use `CfaLuminance` follow the variable only if they check it themselves.
