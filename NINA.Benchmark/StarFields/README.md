@@ -1,6 +1,6 @@
 # Synthetic star fields
 
-`NINA.Benchmark --generate-starfields` writes 16-bit FITS light frames of a simulated Newtonian telescope, each with a JSON sidecar that holds the ground truth: star positions, fluxes, half-flux radii and the optical state. The frames serve two purposes:
+`NINA.Benchmark --generate-starfields` writes 16-bit FITS light frames of a simulated Newtonian telescope, each with a JSON sidecar that holds the ground truth: star positions, fluxes, half-flux radii and the optical state. The frames serve three purposes:
 
 - Before/after benchmarks of rendering, debayering, stretching, statistics and star detection on large images, through `PINS_BENCH_FITS_DIR`.
 - Correctness checks of star detection and of Hocus Focus (autofocus, Aberration Inspector) against known values.

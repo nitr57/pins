@@ -25,7 +25,7 @@ File names and line numbers refer to NINA `develop` at `d85f0ca` (3.3.0.1074). E
 | [Unlinked stretch returns a white image](#unlinked-stretch-returns-a-white-image) | `DebayeredImage.cs:71` | Fixed |
 | [Camera values outside 0 to 65535 wrap](#camera-values-outside-0-to-65535-wrap) | `ExposureData.cs:178`, `:197` | Fixed |
 | [Autofocus fails when a frame has no stars](#autofocus-fails-when-a-frame-has-no-stars) | `AutoFocusVM.cs:562` | Kept |
-| [High sensitivity never uses the ½ resize factor](#high-sensitivity-never-uses-the--resize-factor) | `StarDetection.cs:95` | Kept |
+| [High sensitivity skips the one-half resize factor](#high-sensitivity-skips-the-one-half-resize-factor) | `StarDetection.cs:95` | Kept |
 | [Noise reduction removes the smoothing on small frames](#noise-reduction-removes-the-smoothing-on-small-frames) | `StarDetection.cs:940`, `:959` | Kept |
 | [The edge detector reads the unprocessed border](#the-edge-detector-reads-the-unprocessed-border) | `NoBlurCannyEdgeDetector.cs:227` | Kept |
 | [Debayer fails on frames 1 px wide or high](#debayer-fails-on-frames-1-px-wide-or-high) | `BayerFilter16bpp.cs:317` | Kept |
@@ -62,13 +62,13 @@ The first four are in the built-in autofocus and star detection. pins uses Hocus
 
 The autofocus is meant to ignore a frame without stars. It recognizes one by a measurement of 0 and gives it a very high deviation. The star detection reports `NaN` for such a frame, though (`IStarDetection.cs:59`), so the check never matches and `NaN` goes into the curve fit.
 
-One frame without stars is enough to make the run fail. All 14 simulated runs with such frames failed, some of them only after 41 exposures instead of 10. With 0 in place of `NaN`, all 14 found the focus.
+One frame without stars is enough to make a Star HFR run fail. All 14 simulated runs with such frames (hyperbolic and trend hyperbolic fit) failed, some of them only after 41 exposures instead of 10. With 0 in place of `NaN`, all 14 found the focus.
 
 **Fix:** treat `NaN` like 0 in `AutoFocusVM.GetFocusPoints` and store the point as 0, which the later checks for `Y == 0` expect.
 
-### High Sensitivity Never Uses The ½ Resize Factor
+### High Sensitivity Skips The One-Half Resize Factor
 
-With High sensitivity, the image scale decides how far the frame is reduced before the star search. The last check, `if (imageScale > 1.5)`, also matches 1.5 to 2.5″/px and overwrites the ½ that was just set. Between those scales the factor is ⅔ or more, so the search runs on at least 1.7 times as many pixels as intended.
+With High sensitivity, the image scale, if it is known, decides how far the frame is reduced before the star search. The last check, `if (imageScale > 1.5)`, also matches 1.5 to 2.5″/px and overwrites the ½ that was just set. Between those scales the factor is ⅔ or more, so the search runs on at least 1.7 times as many pixels as intended.
 
 `DetectionState` copies this rule. When NINA changes it, `StarDetectionEquivalenceTest` fails at 2.0″/px.
 

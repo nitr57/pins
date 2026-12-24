@@ -30,8 +30,9 @@ namespace NINA.Test.Image.Pipeline {
     /// annotated image.
     /// </summary>
     /// <remarks>
-    /// The detection frames are wider than 1552 px: only then does the detection resize the image, reduce noise
-    /// and read the image scale, so the sensitivity, noise reduction and image scale cases take distinct paths.
+    /// Most frames are wider than 1552 px: only then does the detection resize the image, reduce noise and read
+    /// the image scale, so the sensitivity, noise reduction and image scale cases take distinct paths. The small
+    /// frames cover the detection without these steps.
     /// Stars are compared with <see cref="StarDetectionTolerance.Current"/>.
     /// </remarks>
     [TestFixture]

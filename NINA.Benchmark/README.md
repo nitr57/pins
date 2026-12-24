@@ -136,7 +136,7 @@ nice -n 19 ionice -c 3 NINA.Benchmark/bin/Release/net10.0/linux-x64/NINA.Benchma
     --filter '*ImagePipeline*' --artifacts TestResults/image-pipeline/BenchmarkDotNet.Artifacts
 ```
 
-Narrow the filter to a stage or class, for example `'*ImagePipelineBenchmark.LightFrame'`, `'*DetectStars*'` or `'*ImagePipelineBayerBenchmark*'`. The 52 default cases take about 7 minutes on the reference machine. BenchmarkDotNet cannot raise the process priority under `nice` and prints a warning for each case; that warning does not affect the run. The startup log can contain `DllLoader failed to load library libsofa_c.so` or `libcfitsio.so` when the libraries are not on `LD_LIBRARY_PATH`. The preload fails, and P/Invoke then loads the same libraries from the executable's directory.
+Narrow the filter to a stage or class, for example `'*ImagePipelineBenchmark.LightFrame'`, `'*DetectStars*'` or `'*ImagePipelineBayerBenchmark*'`. The 52 default cases take about 3 minutes on the reference machine. BenchmarkDotNet cannot raise the process priority under `nice` and prints a warning for each case; that warning does not affect the run. The startup log can contain `DllLoader failed to load library libsofa_c.so` or `libcfitsio.so` when the libraries are not on `LD_LIBRARY_PATH`. The preload fails, and P/Invoke then loads the same libraries from the executable's directory.
 
 | Variable | Effect |
 | --- | --- |
@@ -345,7 +345,7 @@ Run on 2026-12-19 on `perf/image-pipeline`, with the default profile and the ser
 | Contrast, Laplace | 10156 (+1.26) | stopped at 9300 | 9759 (−2.71) | 10013 (−0.17) |
 | Contrast, Statistics | 10027 (−0.03) | 10026 (−0.04) | 10027 (−0.03) | 10026 (−0.04) |
 
-Sobel and Laplace measure the gradient of the stretched frame, which on a sparse star field is dominated by background noise: across the series their values change by about 1 % or less, against a factor of 2 for Statistics. Their curves are flat, so their positions scatter and the autofocus can extend the curve beyond the series. This is the same with both pipelines.
+Sobel and Laplace measure the gradient of the stretched frame, which on a sparse star field is dominated by background noise: across the series their values change by about 1 % or less, against a factor of about 2 for Statistics on the mono series and 7 to 9 % on the OSC series. Their curves are flat, so their positions scatter and the autofocus can extend the curve beyond the series. This is the same with both pipelines.
 
 Measurements of the 26 MP mono series, identical in all three runs. Stars and HFR come from the Star HFR runs, the contrast values from the contrast runs; `-` marks a position the run did not measure:
 
