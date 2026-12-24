@@ -206,17 +206,20 @@ namespace NINA.Test.INDI {
 
             void HandleElement(string text) {
                 var element = XElement.Parse(text);
-                elements.Add(element.Name == "setBLOBVector" ? Describe(element, INDIProtocolParser.DecodeBlobs(element)) : text);
+                elements.Add(Describe(element, INDIProtocolParser.DecodeBlobs(element)));
             }
 
             void HandleImage(XElement vector, INDIProtocolParser.DecodedBlob image) {
                 direct++;
+                vector.Element("oneBLOB")!.Value = Convert.ToBase64String(image.Data);
                 elements.Add(Describe(vector, [image]));
             }
         }
 
-        private static string Describe(XElement vector, List<INDIProtocolParser.DecodedBlob> blobs) {
-            return string.Join(" ", vector.Attributes()) + string.Concat(blobs.Select(b => $" | {b.Name} {b.Format} {(b.Data == null ? "no data" : Convert.ToHexString(b.Data))}"));
+        // The element with its payload, but without white space, which the reader drops from base64 text; then every decoded BLOB
+        private static string Describe(XElement element, List<INDIProtocolParser.DecodedBlob> blobs) {
+            return string.Concat(element.ToString().Where(c => !char.IsWhiteSpace(c)))
+                + string.Concat(blobs.Select(b => $" | {b.Name} {b.Format} {(b.Data == null ? "no data" : Convert.ToHexString(b.Data))}"));
         }
 
         private static byte[] Bytes(int length, int seed = 0) {

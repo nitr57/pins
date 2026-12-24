@@ -182,9 +182,12 @@ namespace NINA.INDI.Protocol {
             Logger.Debug($"INDI: an image of '{vector.Attribute("device")?.Value}' is not one BLOB of {image.Length} bytes as announced, reading it as XML");
             handleText(openingTags);
 
+            // Groups of 3 bytes become 4 characters each, so only the last part can end in padding
             const int partLength = 3 * 64 * 1024;
+            var part = new byte[partLength / 3 * 4];
             for (int i = 0; i < decoded; i += partLength) {
-                handleText(Encoding.ASCII.GetBytes(Convert.ToBase64String(image, i, Math.Min(partLength, decoded - i))));
+                Base64.EncodeToUtf8(image.AsSpan(i, Math.Min(partLength, decoded - i)), part, out _, out int length);
+                handleText(part.AsSpan(0, length));
             }
 
             image = null;
