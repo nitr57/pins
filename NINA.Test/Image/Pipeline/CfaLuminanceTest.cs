@@ -144,6 +144,39 @@ namespace NINA.Test.Image.Pipeline {
                 Throws.ArgumentException.With.Message.Contains("has no samples").And.Property(nameof(ArgumentException.ParamName)).EqualTo("mosaic"));
         }
 
+        /// <summary>
+        /// The HocusFocus analysis debayers on threads of its own to be independent of the thread pool.
+        /// </summary>
+        [Test]
+        [NonParallelizable]
+        public void Debayering_OnASchedulerWithItsOwnThreads_DoesNotWaitForTheThreadPool() {
+            const int size = 1024;
+            var mosaic = Mosaic(size, size, SensorType.RGGB);
+            using var source = BitmapSource.Create(size, size, 96, 96, PixelFormats.Gray16, null, mosaic, size * sizeof(ushort));
+            using var busy = new BusyThreadPool();
+
+            var luminance = OnItsOwnThreads(() => CfaLuminance.CreateFloat(mosaic, size, size, SensorType.RGGB, 1d / 65535).Dispose());
+            var colour = OnItsOwnThreads(() => FastDebayer.TryDebayer(source, saveColorChannels: true, saveLumChannel: true, SensorType.RGGB));
+
+            Assert.That(luminance.Wait(TimeSpan.FromSeconds(10)), Is.True, "the luminance waited for the thread pool");
+            Assert.That(colour.Wait(TimeSpan.FromSeconds(10)), Is.True, "the colour image waited for the thread pool");
+
+            static Task OnItsOwnThreads(Action action) {
+                return Task.Factory.StartNew(action, CancellationToken.None, TaskCreationOptions.None, new OwnThreadScheduler());
+            }
+        }
+
+        private sealed class OwnThreadScheduler : TaskScheduler {
+
+            protected override void QueueTask(Task task) {
+                new Thread(() => TryExecuteTask(task)) { IsBackground = true }.Start();
+            }
+
+            protected override bool TryExecuteTaskInline(Task task, bool taskWasPreviouslyQueued) => TryExecuteTask(task);
+
+            protected override IEnumerable<Task> GetScheduledTasks() => [];
+        }
+
         private static ushort[] Mosaic(int width, int height, SensorType pattern) {
             var full = SyntheticFrames.Bayer(Math.Max(width, 16), Math.Max(height, 16), pattern == SensorType.Monochrome ? SensorType.RGGB : pattern, 16, seed: (width * 31) + height);
             var mosaic = new ushort[width * height];

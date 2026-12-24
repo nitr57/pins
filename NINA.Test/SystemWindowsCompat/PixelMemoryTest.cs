@@ -13,6 +13,7 @@
 #endregion "copyright"
 
 using NINA.Image.ImageAnalysis;
+using NINA.Test.Image.Pipeline;
 using NUnit.Framework;
 using OpenCvSharp;
 using System.Drawing;
@@ -105,26 +106,20 @@ namespace NINA.Test.SystemWindowsCompat {
             var pixels = new ushort[CompatTestPixels.LargeBytes];
             const int width = CompatTestPixels.LargeWidth;
             int height = pixels.Length / width;
-            using var release = new ManualResetEventSlim();
-            var blockers = Enumerable.Range(0, 1000).Select(_ => Task.Run(release.Wait)).ToArray();
+            using var busy = new BusyThreadPool();
 
-            try {
-                var worker = new Thread(() => {
-                    using var source = BitmapSource.Create(width, height, 96, 96, MediaPixelFormats.Gray16, null, pixels, width * 2);
-                    using var bitmap = new Bitmap(width, height, System.Drawing.Imaging.PixelFormat.Format16bppGrayScale);
-                    var data = bitmap.LockBits(new Rectangle(0, 0, width, height), System.Drawing.Imaging.ImageLockMode.ReadWrite, bitmap.PixelFormat);
-                    source.CopyPixels(Int32Rect.Empty, data.Scan0, data.Stride * height, data.Stride);
-                    using var copy = BitmapSource.Create(width, height, 96, 96, MediaPixelFormats.Gray16, null, data.Scan0, data.Stride * height, data.Stride);
-                    bitmap.UnlockBits(data);
-                    new ColorRemappingGeneral(new ushort[65536]).ApplyInPlace(bitmap);
-                }) { IsBackground = true };
-                worker.Start();
+            var worker = new Thread(() => {
+                using var source = BitmapSource.Create(width, height, 96, 96, MediaPixelFormats.Gray16, null, pixels, width * 2);
+                using var bitmap = new Bitmap(width, height, System.Drawing.Imaging.PixelFormat.Format16bppGrayScale);
+                var data = bitmap.LockBits(new Rectangle(0, 0, width, height), System.Drawing.Imaging.ImageLockMode.ReadWrite, bitmap.PixelFormat);
+                source.CopyPixels(Int32Rect.Empty, data.Scan0, data.Stride * height, data.Stride);
+                using var copy = BitmapSource.Create(width, height, 96, 96, MediaPixelFormats.Gray16, null, data.Scan0, data.Stride * height, data.Stride);
+                bitmap.UnlockBits(data);
+                new ColorRemappingGeneral(new ushort[65536]).ApplyInPlace(bitmap);
+            }) { IsBackground = true };
+            worker.Start();
 
-                Assert.That(worker.Join(TimeSpan.FromSeconds(10)), Is.True, "the thread waited for the thread pool");
-            } finally {
-                release.Set();
-                Task.WaitAll(blockers);
-            }
+            Assert.That(worker.Join(TimeSpan.FromSeconds(10)), Is.True, "the thread waited for the thread pool");
         }
 
         [TestCaseSource(nameof(Sizes))]
