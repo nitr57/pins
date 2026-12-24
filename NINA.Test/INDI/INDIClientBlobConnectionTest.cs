@@ -117,15 +117,29 @@ namespace NINA.Test.INDI {
             main.Send(SetBlob(image));
             await WaitUntilAsync(() => ImageOf(camera)?.Length == image.Length, "the image is applied from the main connection");
             var fromMain = ImageOf(camera);
-            var xml = SetBlob(image);
-            long before = GC.GetTotalAllocatedBytes(precise: true);
-            images.Send(xml);
+
+            images.Send(SetBlob(image));
             await WaitUntilAsync(() => ImageOf(camera) != fromMain, "the image is applied from the image connection");
-            long allocated = GC.GetTotalAllocatedBytes(precise: true) - before;
 
             Assert.That(fromMain.AsSpan().SequenceEqual(image), Is.True);
             Assert.That(ImageOf(camera).AsSpan().SequenceEqual(image), Is.True);
-            Assert.That(allocated, Is.LessThan(4 * image.Length), "2.4 times the image with the bytes sent here; reading it as XML takes more than 15 times");
+        }
+
+        [Test]
+        public async Task AnImageConnection_DecodesImagesWithoutReadingThemAsText() {
+            var camera = await RegisterCameraAsync();
+            client.EnableBLOB(Camera);
+            var images = await server.NextConnectionAsync(Timeout);
+            var image = new byte[5_000_000];
+            var xml = SetBlob(image);
+
+            long before = GC.GetTotalAllocatedBytes(precise: true);
+            images.Send(xml);
+            await WaitUntilAsync(() => ImageOf(camera)?.Length == image.Length, "the image is applied");
+            long allocated = GC.GetTotalAllocatedBytes(precise: true) - before;
+
+            // The image and the bytes sent here take 2.4 times its size, reading it as text takes more than 15 times
+            Assert.That(allocated, Is.LessThan(4 * image.Length));
         }
 
         [Test]
@@ -134,9 +148,10 @@ namespace NINA.Test.INDI {
             client.EnableBLOB(Camera);
             var images = await server.NextConnectionAsync(Timeout);
             var image = new byte[3_000_000];
+            var random = new Random(1);
 
             foreach (int error in new[] { -1000, 1000, 0 }) {
-                new Random(error).NextBytes(image);
+                random.NextBytes(image);
                 images.Send(SetBlob(image).Replace($"size=\"{image.Length}\"", $"size=\"{image.Length + error}\""));
                 await WaitUntilAsync(() => ImageOf(camera).AsSpan().SequenceEqual(image), $"the image with a size {error} bytes off is applied");
             }

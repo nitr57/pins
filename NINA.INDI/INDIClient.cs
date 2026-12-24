@@ -832,6 +832,7 @@ namespace NINA.INDI {
         }
 
         private void ProcessImage(XElement vector, INDIProtocolParser.DecodedBlob image) {
+            // A device that fails on an image must not end the connection, as in ProcessXmlMessage
             try {
                 ProcessElement(vector, decodedBlobs: [image]);
             } catch (Exception ex) {
@@ -909,8 +910,8 @@ namespace NINA.INDI {
         // was started with. Re-reading the _stream field would let a loop from a previous
         // session pick up (and corrupt) the NEW session's stream after a fast
         // Disconnect→Connect cycle. <paramref name="handleElement"/> receives every complete
-        // top-level element, in wire order. With <paramref name="handleImage"/>, INDIImageReader gets
-        // the bytes first and passes the images it decodes there; the scanner only sees the rest.
+        // top-level element, in wire order. With <paramref name="handleImage"/>, INDIImageReader gets the
+        // bytes first: the images it decodes go to handleImage, everything else to handleElement.
         // The read blocks its thread (see StartReceiveThread) and takes no token: closing the
         // connection ends it, which every path that cancels the token does right after.
         // Internal, and for any stream, so tests can run it on recorded bytes.
@@ -937,7 +938,7 @@ namespace NINA.INDI {
             // of garbage per iteration during BLOB transfers (noticeable on a Pi).
             var charBuffer = new char[Encoding.UTF8.GetMaxCharCount(buffer.Length)];
 
-            void ProcessText(ReadOnlySpan<byte> bytes) {
+            void ScanXml(ReadOnlySpan<byte> bytes) {
                 var charCount = decoder.GetChars(bytes, charBuffer, flush: false);
                 AppendValidXmlChars(xmlBuffer, charBuffer, charCount);
 
@@ -945,8 +946,9 @@ namespace NINA.INDI {
                 ProcessXmlMessage(xmlBuffer, scan, handleElement);
             }
 
-            var imageReader = handleImage == null ? null : new INDIImageReader(handleImage, ProcessText);
-            // Bytes at the start of the buffer that the image reader needs again, with more behind them
+            var imageReader = handleImage == null ? null : new INDIImageReader(handleImage, ScanXml);
+            // Length of the unfinished rest the image reader returned. It waits at the start of the buffer, and the
+            // next read continues behind it.
             var kept = 0;
 
             while (!ct.IsCancellationRequested) {
@@ -960,13 +962,13 @@ namespace NINA.INDI {
                     var received = buffer.AsSpan(0, kept + bytesRead);
                     kept = 0;
 
-                    // An element the scanner has begun also ends there
+                    // While the scanner holds an unfinished element, the rest of it has to go there too
                     if (imageReader != null && xmlBuffer.Length == 0) {
                         var rest = imageReader.Read(received);
                         rest.CopyTo(buffer);
                         kept = rest.Length;
                     } else {
-                        ProcessText(received);
+                        ScanXml(received);
                     }
                 } catch (Exception ex) when (ex is not OperationCanceledException) {
                     if (ct.IsCancellationRequested) {
@@ -1683,7 +1685,10 @@ namespace NINA.INDI {
         // session is torn down under that lock and must not apply an element after its stores were cleared.
         // <paramref name="decodedBlobs"/>: the payload when INDIImageReader has decoded it already; the element then
         // comes without it.
-        private void ProcessElement(XElement element, CancellationToken session = default, List<INDIProtocolParser.DecodedBlob> decodedBlobs = null) {
+        private void ProcessElement(
+            XElement element,
+            CancellationToken session = default,
+            List<INDIProtocolParser.DecodedBlob> decodedBlobs = null) {
             var deviceName = element.Attribute("device")?.Value ?? string.Empty;
             var propertyName = element.Attribute("name")?.Value ?? string.Empty;
 

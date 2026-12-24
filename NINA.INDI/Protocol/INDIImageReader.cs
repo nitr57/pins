@@ -27,97 +27,123 @@ namespace NINA.INDI.Protocol {
     /// Takes the images out of the bytes received on an image connection. The base64 text of a <c>setBLOBVector</c> with
     /// one uncompressed FITS image is decoded while it arrives, straight into the array the camera gets, so the image
     /// never exists as a string. Everything else goes to the XML scanner: other elements, other formats, several BLOBs
-    /// in one vector, and an image whose <c>size</c> attribute is missing or wrong.
+    /// in one vector, and an image whose <c>size</c> attribute is missing or wrong. So does whatever follows such an
+    /// element in the same read.
     /// </summary>
     /// <param name="handleImage">Receives the vector without its payload, and the decoded image.</param>
-    /// <param name="handleText">Receives the bytes for the XML scanner, in the order they arrived.</param>
+    /// <param name="scanXml">Receives the bytes for the XML scanner in the order they arrived, at most one receive buffer at once.</param>
     internal sealed class INDIImageReader(
         Action<XElement, INDIProtocolParser.DecodedBlob> handleImage,
-        Action<ReadOnlySpan<byte>> handleText) {
+        Action<ReadOnlySpan<byte>> scanXml) {
 
-        // Far more than the tags around an image need
-        private const int MaxTagsLength = 16 * 1024;
+        // Unfinished tags up to this length wait for the next read, longer ones go to the scanner; an image has a few hundred
+        // bytes of them. They wait in the receive buffer (1 MB) and must never fill it: a read into a full buffer returns 0,
+        // which the receive loop takes for a closed connection.
+        private const int MaxUnfinishedTags = 16 * 1024;
 
-        // Enough for a 250 MP camera. The array is allocated before the data arrives, so a wrong size must not ask for more.
-        private const int MaxImageLength = 512 * 1024 * 1024;
+        private static readonly SearchValues<byte> Base64Text = SearchValues.Create(
+            "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/= \t\r\n"u8);
 
-        private static ReadOnlySpan<byte> VectorStart => "<setBLOBVector"u8;
         private static ReadOnlySpan<byte> WhiteSpace => " \t\r\n"u8;
+        private static ReadOnlySpan<byte> VectorStart => "<setBLOBVector"u8;
 
-        // The image being received, null between two elements
+        // The image being received, null between two elements, and how many of its bytes are decoded
         private byte[] image;
         private int decoded;
+
+        // Its opening tags, parsed and as received
         private XElement vector;
         private byte[] openingTags;
 
         /// <summary>
-        /// Reads the received bytes and returns the ones at their end that make sense only with more bytes; the next call
-        /// has to start with them. Modifies the bytes. Must not be called while the scanner holds an incomplete element.
+        /// Reads received bytes and returns the unfinished rest at their end, which the next call has to start with.
+        /// Changes the bytes. Must not be called while the XML scanner holds an unfinished element.
         /// </summary>
         public ReadOnlySpan<byte> Read(Span<byte> bytes) {
-            while (true) {
-                if (image == null) {
-                    // Skip the line break behind the last element
-                    int start = bytes.IndexOf((byte)'<');
-                    if (start < 0) {
-                        return default;
-                    }
-
-                    bytes = bytes[start..];
-                    int end = EndOfTwoTags(bytes);
-                    if (end == 0 && MayStartImage(bytes)) {
-                        return bytes;
-                    }
-
-                    if (end == 0 || !TryStartImage(bytes[..end])) {
-                        handleText(bytes);
-                        return default;
-                    }
-
-                    bytes = bytes[end..];
-                }
-
-                if (decoded < image.Length) {
-                    int end = bytes.IndexOf((byte)'<');
-                    var text = end < 0 ? bytes : bytes[..end];
-                    text = text[..RemoveWhiteSpace(text)];
-
-                    // Without the end, up to four characters wait: they may be the last ones, the only ones with padding
-                    int length = end < 0 ? Math.Max(0, text.Length - 1) / 4 * 4 : text.Length;
-                    var status = Base64.DecodeFromUtf8(text[..length], image.AsSpan(decoded), out _, out int written, isFinalBlock: end >= 0);
-                    if (status != OperationStatus.Done || (end >= 0 && decoded + written != image.Length)) {
-                        GiveBack(text, end < 0 ? default : bytes[end..]);
-                        return default;
-                    }
-
-                    decoded += written;
-                    if (end < 0) {
-                        return text[length..];
-                    }
-
-                    bytes = bytes[end..];
-                }
-
-                int closed = EndOfTwoTags(bytes);
-                if (closed == 0 && bytes.Length <= MaxTagsLength) {
-                    return bytes;
-                }
-
-                if (closed == 0 || !AreClosingTags(bytes[..closed])) {
-                    GiveBack(default, bytes);
-                    return default;
-                }
-
-                bytes = bytes[closed..];
+            // A step that returns false leaves the unfinished rest in "bytes", or nothing if the scanner got it all
+            while (ReadOpeningTags(ref bytes) && ReadPayload(ref bytes) && ReadClosingTags(ref bytes)) {
                 var blob = vector.Element("oneBLOB");
-                var received = new INDIProtocolParser.DecodedBlob(blob.Attribute("name")?.Value ?? string.Empty, blob.Attribute("format").Value, image);
+                var name = blob.Attribute("name")?.Value ?? string.Empty;
+                var received = new INDIProtocolParser.DecodedBlob(name, blob.Attribute("format").Value, image);
                 image = null;
                 handleImage(vector, received);
             }
+
+            return bytes;
         }
 
-        // An image has two tags in front of it and two behind it. Returns where the second one ends, 0 while it is incomplete.
-        // A first tag that closes itself is a whole element, which must not wait for the next one.
+        private bool ReadOpeningTags(ref Span<byte> bytes) {
+            if (image != null) {
+                return true;
+            }
+
+            // Skip what stands between two elements, as the scanner does
+            int start = bytes.IndexOf((byte)'<');
+            if (start < 0) {
+                bytes = default;
+                return false;
+            }
+
+            bytes = bytes[start..];
+            int end = EndOfTwoTags(bytes);
+            if (end == 0 && MayStartImage(bytes)) {
+                return false;
+            }
+
+            if (end == 0 || !TryStartImage(bytes[..end])) {
+                scanXml(bytes);
+                bytes = default;
+                return false;
+            }
+
+            bytes = bytes[end..];
+            return true;
+        }
+
+        private bool ReadPayload(ref Span<byte> bytes) {
+            if (decoded == image.Length) {
+                return true;
+            }
+
+            int end = bytes.IndexOfAnyExcept(Base64Text);
+            bool complete = end >= 0;
+            var text = complete ? bytes[..end] : bytes;
+            var rest = complete ? bytes[end..] : default;
+            text = text[..RemoveWhiteSpace(text)];
+
+            // Only the last group of four can contain padding, so up to four characters wait until the text is complete
+            int length = complete ? text.Length : Math.Max(0, text.Length - 1) / 4 * 4;
+            var status = Base64.DecodeFromUtf8(text[..length], image.AsSpan(decoded), out _, out int written, isFinalBlock: complete);
+            if (status != OperationStatus.Done || (complete && decoded + written != image.Length)) {
+                GiveBack(text, rest);
+                bytes = default;
+                return false;
+            }
+
+            decoded += written;
+            bytes = complete ? rest : text[length..];
+            return complete;
+        }
+
+        private bool ReadClosingTags(ref Span<byte> bytes) {
+            int end = EndOfTwoTags(bytes);
+            if (end == 0 && bytes.Length <= MaxUnfinishedTags) {
+                return false;
+            }
+
+            if (end == 0 || !AreClosingTags(bytes[..end])) {
+                GiveBack(default, bytes);
+                bytes = default;
+                return false;
+            }
+
+            bytes = bytes[end..];
+            return true;
+        }
+
+        // An image has two tags in front of it and two behind it. Returns where the second one ends, 0 while it is unfinished.
+        // A first tag that closes itself is a whole element, which must not wait for the next one. A '>' in an attribute value
+        // counts as the end of a tag: the text up to there does not parse, so the scanner gets the element.
         private static int EndOfTwoTags(ReadOnlySpan<byte> bytes) {
             int first = bytes.IndexOf((byte)'>') + 1;
             if (first > 1 && bytes[first - 2] == '/') {
@@ -129,7 +155,7 @@ namespace NINA.INDI.Protocol {
         }
 
         private static bool MayStartImage(ReadOnlySpan<byte> bytes) {
-            return bytes.Length <= MaxTagsLength && (bytes.StartsWith(VectorStart) || VectorStart.StartsWith(bytes));
+            return bytes.Length <= MaxUnfinishedTags && (bytes.StartsWith(VectorStart) || VectorStart.StartsWith(bytes));
         }
 
         private bool TryStartImage(ReadOnlySpan<byte> tags) {
@@ -147,14 +173,20 @@ namespace NINA.INDI.Protocol {
             var blob = element.Element("oneBLOB");
             if (blob?.Attribute("format")?.Value != ".fits"
                 || !int.TryParse(blob.Attribute("size")?.Value, NumberStyles.None, CultureInfo.InvariantCulture, out int size)
-                || size is 0 or > MaxImageLength) {
+                || size == 0) {
                 return false;
             }
 
+            try {
+                image = GC.AllocateUninitializedArray<byte>(size);
+            } catch (OutOfMemoryException) {
+                // A wrong size can ask for more than there is, although the image itself is small enough for the scanner
+                return false;
+            }
+
+            decoded = 0;
             vector = element;
             openingTags = tags.ToArray();
-            image = GC.AllocateUninitializedArray<byte>(size);
-            decoded = 0;
             return true;
         }
 
@@ -164,10 +196,11 @@ namespace NINA.INDI.Protocol {
         }
 
         // Moves the characters together and returns how many there are. indiserver 2.2 sends the text of an image in one line,
-        // libindi's drivers write it with a line break after every 72 characters.
+        // libindi's drivers write it with a line break after every 72 characters. Base64.DecodeFromUtf8 skips white space too,
+        // but for text in parts it reports the wrong number of consumed characters when white space splits a group of four.
         private static int RemoveWhiteSpace(Span<byte> text) {
             int length = 0;
-            foreach (var range in ((ReadOnlySpan<byte>)text).SplitAny(WhiteSpace)) {
+            foreach (var range in text.SplitAny(WhiteSpace)) {
                 var part = text[range];
                 part.CopyTo(text[length..]);
                 length += part.Length;
@@ -177,22 +210,23 @@ namespace NINA.INDI.Protocol {
         }
 
         // The element is not an image for this reader after all, so the scanner gets it from its start. The decoded bytes
-        // encode back to the characters they came from; only the white space is gone, which base64 ignores.
+        // encode back to the characters they came from; only the white space between them is gone, which base64 ignores.
         private void GiveBack(ReadOnlySpan<byte> text, ReadOnlySpan<byte> rest) {
-            Logger.Debug($"INDI: an image of '{vector.Attribute("device")?.Value}' is not one BLOB of {image.Length} bytes as announced, reading it as XML");
-            handleText(openingTags);
+            Logger.Debug($"INDI: an image of '{vector.Attribute("device")?.Value}' is not one BLOB of {image.Length} bytes as announced, "
+                + "reading it as XML");
+            scanXml(openingTags);
 
             // Groups of 3 bytes become 4 characters each, so only the last part can end in padding
             const int partLength = 3 * 64 * 1024;
             var part = new byte[partLength / 3 * 4];
             for (int i = 0; i < decoded; i += partLength) {
                 Base64.EncodeToUtf8(image.AsSpan(i, Math.Min(partLength, decoded - i)), part, out _, out int length);
-                handleText(part.AsSpan(0, length));
+                scanXml(part.AsSpan(0, length));
             }
 
             image = null;
-            handleText(text);
-            handleText(rest);
+            scanXml(text);
+            scanXml(rest);
         }
     }
 }

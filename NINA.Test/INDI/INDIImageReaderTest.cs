@@ -27,9 +27,9 @@ using System.Xml.Linq;
 namespace NINA.Test.INDI {
 
     /// <summary>
-    /// The receive loop of an image connection decodes images from the received bytes (INDIImageReader). Every stream here
-    /// also runs through the loop without that reader, as on the main connection, and both have to hand over the same
-    /// elements with the same image bytes, wherever the reads split the stream.
+    /// The receive loop of an image connection decodes images from the received bytes (INDIImageReader). Most tests run a
+    /// stream through the loop with and without that reader, as on the main connection, and both have to hand over the
+    /// same elements with the same image bytes, wherever the reads split the stream.
     /// </summary>
     [TestFixture]
     public class INDIImageReaderTest {
@@ -52,6 +52,15 @@ namespace NINA.Test.INDI {
                 yield return new TestCaseData(Image(Bytes(length)), Bytes(length)).SetArgDisplayNames($"{length} bytes from indiserver 2.2");
                 yield return new TestCaseData(WrappedImage(Bytes(length)), Bytes(length)).SetArgDisplayNames($"{length} bytes from a libindi driver");
             }
+
+            // White space inside the groups of four characters
+            var lines = string.Join("\r\n", Convert.ToBase64String(Bytes(100)).Chunk(7).Select(line => new string(line)));
+            var blanks = string.Join(" \t", Convert.ToBase64String(Bytes(100)).ToCharArray());
+            yield return new TestCaseData(Vector(Blob("size=\"100\" format=\".fits\"", lines)), Bytes(100)).SetArgDisplayNames("lines of 7 characters");
+            yield return new TestCaseData(Vector(Blob("size=\"100\" format=\".fits\"", blanks)), Bytes(100)).SetArgDisplayNames("blanks and tabs");
+
+            var otherNames = Image(Bytes(100)).Replace("\"CCD Simulator\"", "\"Caméra &amp; 1\"").Replace("<oneBLOB name=\"CCD1\"", "<oneBLOB name=\"Image\"");
+            yield return new TestCaseData(otherNames, Bytes(100)).SetArgDisplayNames("a device name to unescape and a BLOB named unlike its vector");
         }
 
         [TestCaseSource(nameof(Images))]
@@ -63,7 +72,7 @@ namespace NINA.Test.INDI {
 
         [Test]
         public void ImagesRightBehindEachOther_AreAllDecodedFromTheBytes_InOrder() {
-            var xml = Image(Bytes(100, seed: 1)) + Image(Bytes(7, seed: 2), name: "CCD2") + WrappedImage(Bytes(101, seed: 3));
+            var xml = Image(Bytes(100, seed: 1)) + Image(Bytes(100, seed: 2), name: "CCD2") + WrappedImage(Bytes(101, seed: 3));
             Assert.That(Receive(xml, withReader: false).Elements, Has.Count.EqualTo(3));
 
             Assert.That(ReadsWithAnotherResult(xml, decodedFromBytes: 3), Is.Empty);
@@ -77,7 +86,7 @@ namespace NINA.Test.INDI {
                 zlib.Write(image);
             }
 
-            foreach (var size in new[] { "1", "3", "50", "99", "101", "200", "5000000", "536870913", "99999999999", "0", "-100", "+100", " 100", "1e2", "" }) {
+            foreach (var size in new[] { "1", "3", "50", "99", "101", "200", "5000000", "2147483647", "99999999999", "0", "-100", "+100", " 100", "1e2", "" }) {
                 yield return Case($"size '{size}'", Vector(Blob($"size=\"{size}\" format=\".fits\"", base64)));
             }
 
@@ -97,7 +106,10 @@ namespace NINA.Test.INDI {
             yield return Case("a control character", Vector(Blob("size=\"100\" format=\".fits\"", base64[..60] + "\u0001" + base64[60..])));
             yield return Case("a missing character", Vector(Blob("size=\"100\" format=\".fits\"", base64[..^1])));
             yield return Case("padding in the middle", Vector(Blob("size=\"100\" format=\".fits\"", base64[..40] + "QQ==" + base64[40..])));
+            yield return Case("white space that matters to XML", Vector(Blob("size=\"100\" format=\".fits\"", base64 + "]] >")));
             yield return Case("a CDATA section", Vector(Blob("size=\"100\" format=\".fits\"", $"<![CDATA[{base64}]]>")));
+            yield return Case("a '>' in an attribute of the vector", Image(image).Replace("\"CCD Simulator\"", "\"a>b\""));
+            yield return Case("a '>' in an attribute of the BLOB", Image(image).Replace("<oneBLOB ", "<oneBLOB label=\"a>b\" "));
             yield return Case("a comment before the BLOB", Vector("<!-- image -->" + Blob("size=\"100\" format=\".fits\"", base64)));
             yield return Case("another element", "<setNumberVector device=\"CCD Simulator\" name=\"CCD_TEMPERATURE\" state=\"Ok\"><oneNumber name=\"CCD_TEMPERATURE_VALUE\">-10</oneNumber></setNumberVector>");
             yield return Case("another element that closes itself", "<message device=\"CCD Simulator\" message=\"cooling to -10 °C\"/>");
@@ -115,10 +127,12 @@ namespace NINA.Test.INDI {
         [Test]
         public void AnyMixture_IsHandedOverAsWithoutTheReader() {
             var random = new Random(1);
-            var elements = ElementsForTheScanner().Concat(Images()).Select(c => (string)c.Arguments[0]!).ToArray();
+            var images = Images().Select(c => (string)c.Arguments[0]!).ToArray();
+            var others = ElementsForTheScanner().Select(c => (string)c.Arguments[0]!).ToArray();
 
             for (int i = 0; i < 500; i++) {
-                var xml = string.Concat(Enumerable.Range(0, 8).Select(_ => elements[random.Next(elements.Length)] + (random.Next(2) == 0 ? "\n" : "")));
+                var elements = Enumerable.Range(0, 8).Select(_ => random.GetItems(random.Next(2) == 0 ? images : others, 1)[0]);
+                var xml = string.Concat(elements.Select(element => random.Next(2) == 0 ? element : element.TrimEnd()));
                 var reads = Enumerable.Range(0, 20).Select(_ => random.Next(1, 600)).ToArray();
 
                 Assert.That(Receive(xml, withReader: true, reads).Elements, Is.EqualTo(Receive(xml, withReader: false).Elements),
@@ -127,21 +141,26 @@ namespace NINA.Test.INDI {
         }
 
         [Test]
-        public void AfterAnImageForTheScanner_TheNextOneIsDecodedFromTheBytesAgain() {
+        public void AfterAnImageForTheScanner_TheNextReadIsDecodedFromTheBytesAgain() {
             var wrongSize = Vector(Blob("size=\"99\" format=\".fits\"", Convert.ToBase64String(Bytes(100, seed: 1))));
             var xml = wrongSize + Image(Bytes(100, seed: 2));
 
-            var (elements, direct) = Receive(xml, withReader: true, wrongSize.Length, int.MaxValue);
+            // The first read ends between the images; what follows in the same read goes to the scanner as well
+            var (elements, decodedFromBytes) = Receive(xml, withReader: true, wrongSize.Length, int.MaxValue);
 
             Assert.That(elements, Is.EqualTo(Receive(xml, withReader: false).Elements));
-            Assert.That(direct, Is.EqualTo(1));
+            Assert.That(decodedFromBytes, Is.EqualTo(1));
         }
 
         [Test]
         public void TagsThatDoNotFitTheReceiveBuffer_AreLeftToTheScanner() {
+            // The receive loop reads up to 1 MB at once
             var xml = Image(Bytes(100)).Replace("state=\"Ok\"", $"state=\"Ok\" message=\"{new string('x', 1_500_000)}\"");
 
-            Assert.That(Receive(xml, withReader: true).Elements, Is.EqualTo(Receive(xml, withReader: false).Elements));
+            var (elements, decodedFromBytes) = Receive(xml, withReader: true);
+
+            Assert.That(elements, Is.EqualTo(Receive(xml, withReader: false).Elements));
+            Assert.That(decodedFromBytes, Is.Zero);
         }
 
         [Test]
@@ -150,13 +169,14 @@ namespace NINA.Test.INDI {
             var xml = opening + Convert.ToBase64String(Bytes(1_500_000)) + "</oneBLOB></setBLOBVector>";
 
             // After 5 characters the reader has decoded 3 bytes and waits for the closing tags
-            var (elements, _) = Receive(xml, withReader: true, opening.Length + 5, int.MaxValue);
+            var (elements, decodedFromBytes) = Receive(xml, withReader: true, opening.Length + 5, int.MaxValue);
 
             Assert.That(elements, Is.EqualTo(Receive(xml, withReader: false).Elements));
+            Assert.That(decodedFromBytes, Is.Zero);
         }
 
         [Test]
-        public void AConnectionThatEndsInTheMiddleOfAnImage_HandsOverNothing() {
+        public void ASessionThatEndsInTheMiddleOfAnImage_HandsOverNothing() {
             var xml = Image(Bytes(100));
 
             for (int length = 1; length < xml.TrimEnd().Length; length++) {
@@ -171,7 +191,12 @@ namespace NINA.Test.INDI {
             byte[]? received = null;
 
             long before = GC.GetAllocatedBytesForCurrentThread();
-            client.ReceiveLoop(stream, CancellationToken.None, _ => Assert.Fail("read by the scanner"), "test connection", (_, blob) => received = blob.Data);
+            client.ReceiveLoop(
+                stream,
+                CancellationToken.None,
+                _ => Assert.Fail("read by the scanner"),
+                "test connection",
+                (_, blob) => received = blob.Data);
             long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
 
             Assert.That(received.AsSpan().SequenceEqual(image), Is.True);
@@ -181,14 +206,16 @@ namespace NINA.Test.INDI {
         // Splits the stream into two reads at every position, and into reads of up to 9 bytes. Returns the read lengths with
         // which the loop hands over something else than without the reader, or decodes another number of images from the bytes.
         private List<string> ReadsWithAnotherResult(string xml, int decodedFromBytes) {
+            // The stream ends with the last element, which is missing if the loop waits for more behind it
+            xml = xml.TrimEnd();
             var expected = Receive(xml, withReader: false).Elements;
 
             return Enumerable.Range(1, xml.Length).Select(first => new[] { first, int.MaxValue })
                 .Concat(Enumerable.Range(1, 9).Select(length => new[] { length }))
                 .AsParallel()
                 .Where(reads => {
-                    var (elements, direct) = Receive(xml, withReader: true, reads);
-                    return direct != decodedFromBytes || !elements.SequenceEqual(expected);
+                    var result = Receive(xml, withReader: true, reads);
+                    return result.DecodedFromBytes != decodedFromBytes || !result.Elements.SequenceEqual(expected);
                 })
                 .Select(reads => string.Join(", ", reads))
                 .ToList();
@@ -196,23 +223,26 @@ namespace NINA.Test.INDI {
 
         // Runs the stream through the receive loop in reads of the given lengths, the last one repeated. Returns what the
         // loop hands over, in order, and how many images among it were decoded from the bytes.
-        private (List<string> Elements, int Direct) Receive(string xml, bool withReader, params int[] reads) {
-            var elements = new List<string>();
-            int direct = 0;
-            using var stream = new SplitStream(Encoding.UTF8.GetBytes(xml), reads.Length == 0 ? [int.MaxValue] : reads);
+        private (List<string> Elements, int DecodedFromBytes) Receive(string xml, bool withReader, params int[] reads) {
+            var elements = new List<(XElement Element, List<INDIProtocolParser.DecodedBlob> Blobs)>();
+            int decodedFromBytes = 0;
+            using var session = new CancellationTokenSource();
+            using var stream = new SplitStream(Encoding.UTF8.GetBytes(xml), reads.Length == 0 ? [int.MaxValue] : reads, session);
 
-            client.ReceiveLoop(stream, CancellationToken.None, HandleElement, "test connection", withReader ? HandleImage : null);
-            return (elements, direct);
+            client.ReceiveLoop(stream, session.Token, HandleElement, "test connection", withReader ? HandleImage : null);
+
+            // Only now, so an image that a later one has overwritten is noticed
+            return (elements.Select(e => Describe(e.Element, e.Blobs)).ToList(), decodedFromBytes);
 
             void HandleElement(string text) {
                 var element = XElement.Parse(text);
-                elements.Add(Describe(element, INDIProtocolParser.DecodeBlobs(element)));
+                elements.Add((element, INDIProtocolParser.DecodeBlobs(element)));
             }
 
             void HandleImage(XElement vector, INDIProtocolParser.DecodedBlob image) {
-                direct++;
+                decodedFromBytes++;
                 vector.Element("oneBLOB")!.Value = Convert.ToBase64String(image.Data);
-                elements.Add(Describe(vector, [image]));
+                elements.Add((vector, [image]));
             }
         }
 
@@ -252,11 +282,21 @@ namespace NINA.Test.INDI {
             return $"<oneBLOB name=\"{name}\" {attributes}>\n{payload}\n</oneBLOB>\n";
         }
 
-        private sealed class SplitStream(byte[] bytes, int[] reads) : MemoryStream(bytes) {
+        // Cancels the session with the last byte, as Disconnect does. The loop logs an error when a stream just ends, which
+        // would be thousands of lines here.
+        private sealed class SplitStream(byte[] bytes, int[] reads, CancellationTokenSource session) : MemoryStream(bytes) {
             private int read;
 
             public override int Read(byte[] buffer, int offset, int count) {
-                return base.Read(buffer, offset, Math.Min(count, reads[Math.Min(read++, reads.Length - 1)]));
+                int length = reads[Math.Min(read, reads.Length - 1)];
+                read++;
+                int received = base.Read(buffer, offset, Math.Min(count, length));
+
+                if (Position == Length) {
+                    session.Cancel();
+                }
+
+                return received;
             }
         }
     }
