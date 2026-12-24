@@ -28,8 +28,8 @@ File names and line numbers refer to NINA `develop` at `d85f0ca` (3.3.0.1074). E
 | [High sensitivity never uses the ½ resize factor](#high-sensitivity-never-uses-the--resize-factor) | `StarDetection.cs:95` | Kept |
 | [Noise reduction removes the smoothing on small frames](#noise-reduction-removes-the-smoothing-on-small-frames) | `StarDetection.cs:940`, `:959` | Kept |
 | [The edge detector reads the unprocessed border](#the-edge-detector-reads-the-unprocessed-border) | `NoBlurCannyEdgeDetector.cs:227` | Kept |
-| [Bitmaps become exposure data with a wrong bit depth or length](#bitmaps-become-exposure-data-with-a-wrong-bit-depth-or-length) | `ImageArrayExposureData.cs:78`, `:114` | Kept |
 | [Debayer fails on frames 1 px wide or high](#debayer-fails-on-frames-1-px-wide-or-high) | `BayerFilter16bpp.cs:317` | Kept |
+| [Bitmaps become exposure data with a wrong bit depth or length](#bugs-without-effect-in-pins) | `ImageArrayExposureData.cs:78`, `:114` | No effect |
 | [Stretch ignores the row padding](#bugs-without-effect-in-pins) | `ColorRemappingGeneral.cs:101` | No effect |
 | [Red and blue weights are swapped in star detection](#bugs-without-effect-in-pins) | `StarDetection.cs:114` | No effect |
 | [The 32-bit option for ASCOM cameras does nothing](#bugs-without-effect-in-pins) | `ExposureData.cs:78` | No effect |
@@ -88,21 +88,6 @@ With High sensitivity, the image scale decides how far the frame is reduced befo
 
 **Fix:** clear the border before the hysteresis step instead of after it.
 
-### Bitmaps Become Exposure Data With A Wrong Bit Depth Or Length
-
-`ImageArrayExposureData.FromBitmapSource` scales every 8-bit value to 16 bit but records the bit depth of the source format. Statistics and stretch then work with the wrong range:
-
-| Source | Result |
-| --- | --- |
-| 8 bit | The background is stretched to black |
-| 24 bit | The brightest pixels come out darker than they should |
-| 32 bit | The whole image is black, and the histogram has a single bin |
-| 16 bit | The bit depth is right, but the array is twice as long as the image and its second half is 0, so mean and median are wrong |
-
-In NINA, only the sky survey mode of the simulator camera uses this conversion. Real cameras deliver arrays.
-
-**Fix:** record a bit depth of 16, and allocate the 16-bit array with one element per pixel.
-
 ### Debayer Fails On Frames 1 px Wide Or High
 
 Such a frame has no sample for at least one colour, and `ProcessBorders` divides by zero. pins hands these frames to the NINA code, which throws the same `DivideByZeroException`. For frames 2 px wide, NINA also reads past the end of the image; pins doesn't, and the result is the same.
@@ -111,6 +96,7 @@ Such a frame has no sample for at least one colour, and `ProcessBorders` divides
 
 ## Bugs Without Effect In pins
 
+- **Bitmaps become exposure data with a wrong bit depth or length.** `ImageArrayExposureData.FromBitmapSource` scales 8-bit values to 16 bit but records the bit depth of the source, so statistics and stretch use the wrong range. An 8-bit source gets a black background, and a 32-bit source turns black entirely. For a 16-bit source, the array is twice as long as the image, and its second half is 0. In NINA, the sky survey mode of the simulator camera uses this conversion. pins has its own simulator camera and never calls it, but a plugin could. To fix it, record a bit depth of 16 and allocate the 16-bit array with one element per pixel.
 - **Stretch ignores the row padding.** `ColorRemappingGeneral` walks through the image as if rows had no padding. Windows pads 16-bit rows of an odd width, so the last pixels of such a mono frame stay unstretched, and the colours of an unlinked stretch shift from row to row. Images in pins have no padding. Reproduced with a padded buffer in pins, not on Windows.
 - **Red and blue weights are swapped in star detection.** On Windows, the conversion of a colour frame to gray gives blue the weight of red and red the weight of blue. `System.Windows.Compat` stores the channels in the order the filter expects. Read from the code.
 - **The 32-bit option for ASCOM cameras does nothing.** The constructor of `Flipped2DExposureData` reads `Create32BitData` before it is set. The option is also switched off in `CameraSettings` and `AscomCamera`. Repairing only the constructor changes nothing.
