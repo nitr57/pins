@@ -67,7 +67,7 @@ namespace NINA.Performance.Image {
             var pixels = GC.AllocateUninitializedArray<ushort>(width * height);
             long outOfRange = 0;
 
-            // Constant per T, so the JIT keeps only one branch below
+            // The other types cannot hold a value outside 0 to 65535, or keep their bits (short)
             bool clamps = typeof(T) == typeof(int) || typeof(T) == typeof(uint);
 
             Parallel.For(0, (height + RowsPerBand - 1) / RowsPerBand, band => {

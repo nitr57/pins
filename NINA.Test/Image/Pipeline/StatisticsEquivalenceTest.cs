@@ -61,6 +61,8 @@ namespace NINA.Test.Image.Pipeline {
             yield return Case(new Frame("0 and 65535, equal counts", () => Alternate(64, 48, majority65535: null), 64, 48, 16));
             yield return Case(new Frame("0 and 65535, mostly 0", () => Alternate(65, 47, majority65535: false), 65, 47, 16));
             yield return Case(new Frame("0 and 65535, mostly 65535", () => Alternate(65, 47, majority65535: true), 65, 47, 16) { FixedUpstreamBug = KnownUpstreamBugs.MedianNever65535 });
+            // The median is 60000, and the search for the deviation has to reach 65535 itself
+            yield return Case(new Frame("deviation decided by 65535", () => [.. Enumerable.Repeat((ushort)0, 450), .. Enumerable.Repeat((ushort)60000, 100), .. Enumerable.Repeat(ushort.MaxValue, 450)], 40, 25, 16));
             yield return Case(new Frame("values above the 12 bit depth", () => SyntheticFrames.Ramp(200, 150, ushort.MaxValue), 200, 150, 12));
             yield return Case(new Frame("ramp over the full range", () => SyntheticFrames.Ramp(256, 256, ushort.MaxValue), 256, 256, 16));
         }

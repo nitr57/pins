@@ -155,6 +155,35 @@ namespace NINA.Test.Image.Pipeline {
             Assert.That(pins.Stages, Is.EqualTo(pinsStages), "ReRender itself runs the pins stages");
         }
 
+        /// <summary>
+        /// A stretched colour image keeps its Bayer pattern and the choice of saved planes, so re-rendering it debayers
+        /// the raw data as before.
+        /// </summary>
+        [TestCase(true, false)]
+        [TestCase(false, true)]
+        public async Task ReRender_AfterAStretch_IsIdentical(bool saveColorChannels, bool saveLumChannel) {
+            const int width = 65;
+            const int height = 47;
+            const SensorType pattern = SensorType.GBRG;
+            var mosaic = Mosaic(width, height, pattern);
+
+            var (upstream, pins) = await Equivalence.RunBothAsync(async () => {
+                var rendered = new PipelineTestEnvironment().CreateImageData(mosaic, width, height, 16, isBayered: true).RenderImage();
+                var stretched = await rendered.Debayer(saveColorChannels, saveLumChannel, pattern).Stretch(0.2, -2.8, unlinked: false);
+                var reRendered = (IDebayeredImage)stretched.ReRender();
+
+                return (
+                    Image: BitmapSnapshot.Of(reRendered.Image),
+                    Planes: DebayeredPlanesSnapshot.Of(reRendered.DebayeredData),
+                    Flags: (reRendered.SaveColorChannels, reRendered.SaveLumChannel, reRendered.BayerPattern));
+            }, PipelineStage.Render, PipelineStage.Debayer, PipelineStage.Stretch);
+
+            BitmapSnapshot.AssertEqual(upstream.Image, pins.Image, "re-rendered Image");
+            DebayeredPlanesSnapshot.AssertEqual(upstream.Planes, pins.Planes, "re-rendered", width);
+            Assert.That(pins.Flags, Is.EqualTo(upstream.Flags), "debayer options");
+            Assert.That(upstream.Flags, Is.EqualTo((saveColorChannels, saveLumChannel, pattern)), "the reference keeps the options");
+        }
+
         private static IEnumerable<TestCaseData> DebayerCases() {
             foreach (var pattern in DebayerPatterns) {
                 foreach (var (width, height) in DebayerSizes) {
@@ -288,6 +317,27 @@ namespace NINA.Test.Image.Pipeline {
             Assert.That(corrected.Median, Is.EqualTo(65535d), "corrected median");
             BitmapSnapshot.AssertEqual(upstreamWithCorrectedStatistics, pins, "stretch with the corrected median");
             Assert.That(upstream.Pixels, Is.Not.EqualTo(pins.Pixels), $"{KnownUpstreamBugs.MedianNever65535}; if upstream fixed it, drop the pins fix");
+        }
+
+        /// <summary>
+        /// A stretch starts from the original image, not from the 24-bit image with the annotated stars.
+        /// </summary>
+        [Test]
+        public async Task Stretch_OfAnAnnotatedFrame_IsIdentical() {
+            const int width = 640;
+            const int height = 480;
+            var pixels = SyntheticFrames.Mono(width, height, 16, seed: 31);
+
+            var (upstream, pins) = await Equivalence.RunBothAsync(async () => {
+                var rendered = new PipelineTestEnvironment().CreateImageData(pixels, width, height, 16, isBayered: false).RenderImage();
+                var annotated = await rendered.DetectStars(annotateImage: true, StarSensitivityEnum.Normal, NoiseReductionEnum.None);
+                var stretched = await annotated.Stretch(0.2, -2.8, unlinked: false);
+
+                return (AnnotatedFormat: annotated.Image.Format.ToString(), Stretched: BitmapSnapshot.Of(stretched.Image));
+            }, PipelineStage.Render, PipelineStage.Stretch);
+
+            Assert.That(upstream.AnnotatedFormat, Is.Not.EqualTo(upstream.Stretched.Format), "the annotated image has another format");
+            BitmapSnapshot.AssertEqual(upstream.Stretched, pins.Stretched, "stretched Image");
         }
 
         private static IEnumerable<TestCaseData> ColourStretchCases() {
