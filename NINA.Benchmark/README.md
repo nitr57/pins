@@ -319,6 +319,36 @@ Peak memory, one light frame per process:
 
 The single light frame includes JIT compilation. Every run left the input frame unchanged.
 
+### Final Run
+
+Run on 2026-12-24 at commit 30fe357, with other programs at a higher priority and a load average of 18. Only the pins pipeline was measured; the `unstable` column repeats the values above.
+
+| Case | Frame | unstable, ms | pins pipeline, ms |
+| --- | --- | ---: | ---: |
+| `Statistics` | Mono61MP | 42.8 | 7.6 |
+| `Stretch` | Mono61MP | 110.7 | 8.4 |
+| `Stretch` | Rggb61MP | 303.1 | 18.8 |
+| `Debayer` | Rggb61MP | 329.2 | 31.0 |
+| `DetectStarsNormal` | Mono61MP | 509.1 | 98.2 |
+| `DetectStarsNormal` | Rggb61MP | 964.9 | 35.0 |
+| `DetectStarsHigh` | Mono61MP | 472.8 | 58.1 |
+| `DetectStarsHigh` | Rggb61MP | 838.7 | 40.7 |
+| `SaveFitsLegacy` | Mono61MP | 147.8 | 26.4 |
+| `AscomToImageData` | Mono61MP | 126.0 | 18.4 |
+| `LightFrame` | Mono61MP | 772.5 | 92.6 |
+| `LightFrame` | Rggb61MP | 1663.5 | 129.6 |
+
+`DetectStarsNormal` for the mono frame took between 50 and 125 ms, because the other programs took cores away.
+
+On four efficiency cores (`taskset -c 8-11`), both states measured right after each other. The state of `unstable` is `Optimized=False` at commit da27d19, which still had its compatibility layer:
+
+| Case | Frame | unstable, ms | pins pipeline, ms |
+| --- | --- | ---: | ---: |
+| `LightFrame` | Mono61MP | 932.5 | 180.8 |
+| `LightFrame` | Rggb61MP | 2348.3 | 380.7 |
+
+Peak working set of one light frame: Mono61MP 372 MiB, Rggb61MP 1444 MiB, with the same stars and HFR as before.
+
 ## Autofocus
 
 `--compare-autofocus` shows that the built-in autofocus finds the same focus position with the pins pipeline as with the upstream code. It runs `AutoFocusVM.StartAutoFocus` on a focus series from the [star-field generator](StarFields/README.md#variants) instead of a camera and focuser: 13 frames of one star field at focuser positions 9400 to 10600, with best focus at 10030. Each series runs with Star HFR and every curve fitting, and with contrast detection and every contrast measure. Every exposure gets the frame at the position the autofocus asks for; the exposure that validates the calculated position gets the nearest frame. A position outside the series stops the run.
