@@ -76,7 +76,7 @@ With High sensitivity, the image scale, if it is known, decides how far the fram
 
 ### Noise Reduction Removes The Smoothing On Small Frames
 
-`ReduceNoise` smooths only frames wider than 1552 px. For Normal, High and Highest, the next step still picks the edge detector without its own blur, because it assumes that the frame was already smoothed. Small frames therefore get no smoothing at all, less than with noise reduction off. On a 1280 × 960 test frame, None finds 146 stars; Normal, High and Highest all find the same 86.
+`ReduceNoise` smooths only frames wider than 1552 px. For Normal, High and Highest, the next step still picks the edge detector without its own blur, because it assumes that the frame was already smoothed. Small frames therefore get no smoothing at all, less than with noise reduction off. On the 1280 × 960 frame of `StarDetectionEquivalenceTest`, None finds 117 stars; Normal, High and Highest all find the same 33.
 
 `DetectionImage` copies this rule. When NINA changes it, `StarDetectionEquivalenceTest` fails for the frames below 1552 px.
 

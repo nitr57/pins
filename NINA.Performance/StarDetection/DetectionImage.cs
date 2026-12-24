@@ -30,9 +30,9 @@ namespace NINA.Performance.StarDetection {
     /// </summary>
     internal static class DetectionImage {
 
-        // Upstream runs AddWeighted over whole continuous planes, i.e. one row of width * height pixels, and its
-        // SIMD body rounds differently from its scalar tail. Bands that start at a multiple of every SIMD width
-        // keep each pixel on the same side of that split.
+        // Upstream runs AddWeighted over whole continuous planes, i.e. one row of width * height pixels. A build of
+        // OpenCV may round differently in its SIMD body than in its scalar tail (the one for x64 doesn't). Bands that
+        // start at a multiple of every SIMD width keep each pixel on the same side of that split.
         private const int ColourBandPixels = 64 * 1024;
 
         /// <summary>
