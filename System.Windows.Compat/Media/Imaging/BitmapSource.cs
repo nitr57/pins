@@ -13,6 +13,7 @@
 #endregion "copyright"
 
 using OpenCvSharp;
+using System.Threading.Tasks;
 
 namespace System.Windows.Media.Imaging {
     // BitmapSource wraps OpenCvSharp.Mat for headless/OpenCV mode
@@ -378,7 +379,7 @@ namespace System.Windows.Media.Imaging {
 
             // A large image row by row on several threads; a negative row length still throws on this thread.
             if (rowBytes > 0 && PixelMemory.IsLarge((long)rowsToCopy * rowBytes)) {
-                PixelMemory.ForEach(rowsToCopy, y => CopyRow((int)y));
+                Parallel.For(0, rowsToCopy, PixelLoops.Options, y => CopyRow(y));
             } else {
                 for (int y = 0; y < rowsToCopy; y++) {
                     CopyRow(y);

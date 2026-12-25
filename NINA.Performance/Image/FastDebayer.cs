@@ -38,10 +38,6 @@ namespace NINA.Performance.Image {
     internal static class FastDebayer {
         private const int RowsPerBand = 64;
 
-        // Plugins debayer on schedulers with threads of their own, as the HocusFocus analysis does. By default Parallel.For
-        // would leave them for the thread pool and wait for it.
-        private static ParallelOptions OnCurrentScheduler => new() { TaskScheduler = TaskScheduler.Current };
-
         /// <summary>
         /// Debayers the image, or returns <see langword="null"/> for input that only upstream handles.
         /// </summary>
@@ -93,7 +89,7 @@ namespace NINA.Performance.Image {
                             green: saveColorChannels ? (nint)green : 0,
                             blue: saveColorChannels ? (nint)blue : 0);
 
-                        Parallel.For(0, (rows + RowsPerBand - 1) / RowsPerBand, OnCurrentScheduler, band => {
+                        Parallel.For(0, (rows + RowsPerBand - 1) / RowsPerBand, PixelLoops.Options, band => {
                             int lastRow = Math.Min(rows, (band + 1) * RowsPerBand);
 
                             for (int y = band * RowsPerBand; y < lastRow; y++) {
@@ -138,7 +134,7 @@ namespace NINA.Performance.Image {
             bool asFloat = scale.HasValue;
             float factor = (float)scale.GetValueOrDefault();
 
-            Parallel.For(0, (rows + RowsPerBand - 1) / RowsPerBand, OnCurrentScheduler, band => {
+            Parallel.For(0, (rows + RowsPerBand - 1) / RowsPerBand, PixelLoops.Options, band => {
                 int lastRow = Math.Min(rows, (band + 1) * RowsPerBand);
                 var rowBuffer = ArrayPool<ushort>.Shared.Rent(columns * 3);
 

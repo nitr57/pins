@@ -450,8 +450,8 @@ namespace Accord.Imaging.Filters {
             int bands = (int)(((long)data.Height + RowsPerBand - 1) / RowsPerBand);
 
             try {
-                System.Windows.Media.Imaging.PixelMemory.ForEach(bands, band => {
-                    int firstRow = (int)band * RowsPerBand;
+                System.Threading.Tasks.Parallel.For(0, bands, System.Windows.Media.Imaging.PixelLoops.Options, band => {
+                    int firstRow = band * RowsPerBand;
                     int rows = System.Math.Min(RowsPerBand, data.Height - firstRow);
 
                     var bandData = new System.Drawing.Imaging.BitmapData {

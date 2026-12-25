@@ -75,6 +75,7 @@ namespace NINA.Performance.StarDetection {
                 Parallel.For(
                     0,
                     bands,
+                    PixelLoops.Options,
                     () => new ColourBand(),
                     (band, _, buffers) => {
                         long start = (long)band * ColourBandPixels;
@@ -209,6 +210,7 @@ namespace NINA.Performance.StarDetection {
             Parallel.For(
                 1,
                 height - 1,
+                PixelLoops.Options,
                 () => (Weights: 0L, Weighted: 0L),
                 (y, _, sums) => {
                     byte* above = (byte*)(data + (nint)((y - 1) * step));

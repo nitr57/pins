@@ -14,7 +14,6 @@
 
 using OpenCvSharp;
 using System.Runtime.InteropServices;
-using System.Threading;
 using System.Threading.Tasks;
 
 namespace System.Windows.Media.Imaging {
@@ -79,30 +78,10 @@ namespace System.Windows.Media.Imaging {
         private static void ForEachChunk(long byteCount, Action<long, long> action) {
             long chunks = (byteCount + ChunkBytes - 1) / ChunkBytes;
 
-            ForEach(chunks, chunk => {
+            Parallel.For(0L, chunks, PixelLoops.Options, chunk => {
                 long start = chunk * ChunkBytes;
                 action(start, Math.Min(ChunkBytes, byteCount - start));
             });
-        }
-
-        /// <summary>
-        /// Runs the action for every index below <paramref name="count"/>, on several threads if the caller is a thread
-        /// pool thread.
-        /// </summary>
-        /// <remarks>
-        /// <c>Parallel.For</c> returns only when each helper it queued has run or has been taken back. A thread pool thread
-        /// takes back the helpers that nobody has started; any other thread waits until the pool gets to them, for seconds
-        /// if the pool is busy. Such a thread, for example one of the HocusFocus analysis, does the work alone.
-        /// </remarks>
-        internal static void ForEach(long count, Action<long> action) {
-            if (Thread.CurrentThread.IsThreadPoolThread) {
-                Parallel.For(0L, count, action);
-                return;
-            }
-
-            for (long i = 0; i < count; i++) {
-                action(i);
-            }
         }
     }
 }

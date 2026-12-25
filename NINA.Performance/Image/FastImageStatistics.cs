@@ -22,6 +22,7 @@ using System.Linq;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Threading.Tasks;
+using System.Windows.Media.Imaging;
 
 namespace NINA.Performance.Image {
 
@@ -78,6 +79,7 @@ namespace NINA.Performance.Image {
             Parallel.For(
                 0,
                 chunks,
+                PixelLoops.Options,
                 RentHistogram,
                 (chunk, _, local) => {
                     int start = chunk * ChunkLength;

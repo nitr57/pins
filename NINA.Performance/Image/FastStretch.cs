@@ -101,7 +101,7 @@ namespace NINA.Performance.Image {
                 long resultStep = resultMat.Step();
                 int samplesPerRow = columns * channels;
 
-                Parallel.For(0, (rows + RowsPerBand - 1) / RowsPerBand, band => {
+                Parallel.For(0, (rows + RowsPerBand - 1) / RowsPerBand, PixelLoops.Options, band => {
                     int lastRow = Math.Min(rows, (band + 1) * RowsPerBand);
 
                     for (int y = band * RowsPerBand; y < lastRow; y++) {

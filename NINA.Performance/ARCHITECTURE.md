@@ -63,7 +63,7 @@ The variable switches back everything that goes through `IImagePipeline`:
 
 It does not switch back the changes in `System.Windows.Compat`; to remove them, install the previous PI 'N' Stars package:
 
-- Parallel pixel copies and banded colour remapping produce the same pixels as before. They use several threads only when the caller is a thread pool thread. Any other thread would have to wait for the pool, so it does the work alone, as before.
+- Parallel pixel copies and banded colour remapping produce the same pixels as before.
 - `BitmapSource.Format` now reports the format a bitmap was created with, for example `Bgr32` or `Pbgra32` instead of `Bgra32`. The pixel bytes are unchanged, but code that branches on the format can take another branch; see the `System.Windows.Compat` entry in `CHANGELOG.md`.
 
 Plugins that use `CfaLuminance` follow the variable only if they check it themselves.
@@ -80,13 +80,22 @@ Plugins that use `CfaLuminance` follow the variable only if they check it themse
 
 `NINA.Performance.Image.CfaLuminance` gives plugins the luminance of a Bayer mosaic exactly as `ImageUtility.Debayer(..., saveLumChannel: true)` computes it, without the two RGB48 images upstream builds on the way, either as `ushort[]` or as a CV_32FC1 `Mat`. It exists only in PI 'N' Stars, so plugins look it up at runtime and keep the upstream path as the fallback. `CfaLuminanceTest` pins it to the upstream debayer and to `Mat.ConvertTo`.
 
+## Threads
+
+Every parallel loop over pixels, here and in `System.Windows.Compat`, takes its options from `PixelLoops.Options`. It runs on the calling thread and on helper threads of its own, together one thread fewer than there are cores.
+
+The internal guider works next to the image processing. A guide frame needs a core, and most cameras need a thread pool thread to hand it over: the INDI camera decodes its FITS image there, most other drivers download there, and an ASCOM or Alpaca mount gets its pulse there. A loop with the default options takes every core and every thread of the pool, and the guide frame waits until the loop ends.
+
+- The caller works as well and takes back what no helper has started, so it never waits for helpers that work on another loop.
+- A caller with a scheduler of its own keeps its loops there. The Hocus Focus analysis has such a scheduler, which leaves a core free as well.
+
+`ThreadPoolStaysFreeTest` runs each step while the thread pool is blocked. Add new steps with parallel loops there.
+
 ## Contract
 
 Every optimization produces the same result as the upstream code path. Where an exact match is impossible, the tolerance is named in the equivalence tests and explained there.
 
 A bitmap rendered by the pins pipeline shows the raw pixel array itself, where upstream copies it. Code that writes to `RawImageData.Data.FlatArray` after `RenderImage()` therefore changes the bitmap as well. Copy the array before changing it, or change it before rendering.
-
-`Parallel.For` makes a thread outside the thread pool wait until the pool has time. Plugins debayer on threads of their own to avoid exactly that, so `FastDebayer` runs its loops on the scheduler of the calling task. pins calls all other steps from the pool.
 
 Upstream bugs are fixed in the pins path on purpose, and only there: the upstream code stays the unchanged reference. Each fix is listed in `NINA.Test/Image/Pipeline/KnownUpstreamBugs.cs`, and its test asserts both the corrected pins result and that upstream still has the bug, so an upstream fix shows up as a failing test.
 
@@ -95,5 +104,5 @@ A bug is kept when a fix would change which stars are detected, or when it is in
 To add an optimization:
 
 1. Hook it in at the highest call site that pins already changed, so one hook covers the whole chain below it.
-2. Put the implementation in this project, in the folder of its area.
+2. Put the implementation in this project, in the folder of its area. Give parallel loops `PixelLoops.Options` (see [Threads](#threads)).
 3. Add an equivalence test that runs both paths through `ImagePipeline.Use`, and a benchmark case in `NINA.Benchmark`.

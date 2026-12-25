@@ -122,26 +122,6 @@ namespace NINA.Test.SystemWindowsCompat {
             Assert.That(worker.Join(TimeSpan.FromSeconds(10)), Is.True, "the thread waited for the thread pool");
         }
 
-        [TestCaseSource(nameof(Sizes))]
-        public async Task Copy_OnAThreadPoolThread_CopiesTheSameBytes(long size) {
-            var source = CompatTestPixels.RandomBytes((int)size, seed: (int)size);
-            var destination = new byte[size];
-
-            await Task.Run(() => {
-                Assert.That(Thread.CurrentThread.IsThreadPoolThread, Is.True, "the thread that shares the work with others");
-                CopyAll(source, destination);
-            });
-
-            Assert.That(destination, Is.EqualTo(source));
-
-            static unsafe void CopyAll(byte[] source, byte[] destination) {
-                fixed (byte* from = source)
-                fixed (byte* to = destination) {
-                    PixelMemory.Copy(from, to, source.Length);
-                }
-            }
-        }
-
         [TestCase(7, 5)]
         [TestCase(CompatTestPixels.LargeWidth, 1100)]
         public void Clear_Mat_ZeroesEveryByte(int width, int height) {

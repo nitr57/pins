@@ -18,6 +18,7 @@ using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Threading;
 using System.Threading.Tasks;
+using System.Windows.Media.Imaging;
 
 namespace NINA.Performance.Image {
 
@@ -70,7 +71,7 @@ namespace NINA.Performance.Image {
             // The other types cannot hold a value outside 0 to 65535, or keep their bits (short)
             bool clamps = typeof(T) == typeof(int) || typeof(T) == typeof(uint);
 
-            Parallel.For(0, (height + RowsPerBand - 1) / RowsPerBand, band => {
+            Parallel.For(0, (height + RowsPerBand - 1) / RowsPerBand, PixelLoops.Options, band => {
                 ref T first = ref Unsafe.As<byte, T>(ref MemoryMarshal.GetArrayDataReference((Array)input));
                 int firstRow = band * RowsPerBand;
                 int lastRow = Math.Min(height, firstRow + RowsPerBand);

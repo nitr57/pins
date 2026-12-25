@@ -95,18 +95,18 @@ namespace NINA.Performance.Image {
         }
 
         private Task<BitmapSource> StretchUnlinked(double factor, double blackClipping) {
-            return Task.Run(async () => {
+            return Task.Run(() => {
                 if (OriginalImage.Format != PixelFormats.Rgb48) {
                     throw new NotSupportedException();
                 }
 
+                // One after the other: each one uses all threads that are free for pixel loops
                 var properties = RawImageData.Properties;
-                var red = Task.Run(() => FastImageStatistics.Create(properties, DebayeredData.Red));
-                var green = Task.Run(() => FastImageStatistics.Create(properties, DebayeredData.Green));
-                var blue = Task.Run(() => FastImageStatistics.Create(properties, DebayeredData.Blue));
-                await Task.WhenAll(red, green, blue);
+                var red = FastImageStatistics.Create(properties, DebayeredData.Red);
+                var green = FastImageStatistics.Create(properties, DebayeredData.Green);
+                var blue = FastImageStatistics.Create(properties, DebayeredData.Blue);
 
-                return FastStretch.StretchUnlinked(red.Result, green.Result, blue.Result, OriginalImage, factor, blackClipping);
+                return FastStretch.StretchUnlinked(red, green, blue, OriginalImage, factor, blackClipping);
             });
         }
     }

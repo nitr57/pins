@@ -23,6 +23,7 @@ using System.Linq;
 using System.Runtime.ExceptionServices;
 using System.Threading;
 using System.Threading.Tasks;
+using System.Windows.Media.Imaging;
 
 namespace NINA.Performance.StarDetection {
 
@@ -46,6 +47,7 @@ namespace NINA.Performance.StarDetection {
                 Parallel.For(
                     0,
                     blobs.Length,
+                    PixelLoops.Options,
                     () => new StarMeasurement(state),
                     (i, _, measurement) => {
                         if (token.IsCancellationRequested) {
