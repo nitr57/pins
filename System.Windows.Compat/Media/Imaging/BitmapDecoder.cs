@@ -106,11 +106,11 @@ namespace System.Windows.Media.Imaging {
         public BitmapMetadata Metadata { get; set; }
 
         public static BitmapFrame Create(BitmapSource source) {
-            return new BitmapFrame(ShareOrCloneMat(source), foreignMat: false);
+            return new BitmapFrame(ShareOrCloneMat(source), foreignMat: false) { CreatedFormat = source.CreatedFormat };
         }
 
         public static BitmapFrame Create(BitmapSource source, BitmapSource thumbnail, BitmapMetadata metadata, System.Collections.ObjectModel.ReadOnlyCollection<ColorContext> colorContexts) {
-            var frame = new BitmapFrame(ShareOrCloneMat(source), foreignMat: false);
+            var frame = new BitmapFrame(ShareOrCloneMat(source), foreignMat: false) { CreatedFormat = source.CreatedFormat };
             frame.Metadata = metadata;
             return frame;
         }

@@ -12,6 +12,7 @@ The solution separates foundation libraries, runtime domains, shared UI, extensi
 | Foundation | [NINA.Profile](NINA.Profile/ARCHITECTURE.md): persisted profiles and typed settings | `Profile`, `ProfileService`, defaults, known types, notifications and serialized compatibility |
 | Foundation | [NINA.Astrometry](NINA.Astrometry/ARCHITECTURE.md): coordinates, astronomy math, twilight and catalogs | SOFA/NOVAS, database/catalog callers and `NINA.Test/AstrometryTest` |
 | Runtime domain | [NINA.Image](NINA.Image/ARCHITECTURE.md): image models, formats, analysis, star detection and rendering helpers | Native assets, autofocus, plate solving, image history and sequencing |
+| Runtime domain | [NINA.Performance](NINA.Performance/ARCHITECTURE.md): pins performance optimizations of the image pipeline, plugged into hooks in `NINA.Image` | `ImagePipeline` switch, `PerformanceModule.Register()` in `NINA/Program.cs`, equivalence tests and `NINA.Benchmark` |
 | Runtime domain | [NINA.MGEN](NINA.MGEN/ARCHITECTURE.md): standalone MGEN2/MGEN3 transport and protocol | Runtime DLL layout and the `NINA.Equipment` guider adapter |
 | Runtime domain | [NINA.GuideEngine](NINA.GuideEngine/ARCHITECTURE.md): pins internal guider engine (PHD2 port and extensions), free of NINA dependencies | `NINA.GuideEngine.Test`, PHD2 golden/parity data and the host contracts in `Core/Hardware.cs` |
 | Runtime domain | [NINA.Equipment](NINA.Equipment/ARCHITECTURE.md): device abstractions and ASCOM/Alpaca/native adapters | Vendor SDKs, profile settings and device mediators |

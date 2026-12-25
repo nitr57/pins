@@ -169,6 +169,7 @@ namespace System.Windows.Media.Imaging {
             // (potentially large) transformed result.
             _mat?.Dispose();
             _mat = result;
+            CreatedFormat = _source.CreatedFormat;
             AddMemoryPressure();
         }
     }

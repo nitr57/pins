@@ -13,6 +13,7 @@
 #endregion "copyright"
 
 using OpenCvSharp;
+using System.Threading.Tasks;
 
 namespace System.Windows.Media.Imaging {
     // BitmapSource wraps OpenCvSharp.Mat for headless/OpenCV mode
@@ -110,7 +111,39 @@ namespace System.Windows.Media.Imaging {
         public override double Width => _mat.Width;
         public override double Height => _mat.Height;
 
+        /// <summary>
+        /// The format this bitmap was created with, or took over from the bitmap it copies; null when it was made
+        /// from a Mat or decoded. Several formats share a Mat layout (Bgra32, Bgr32 and Pbgra32; Gray8 and Indexed8;
+        /// Gray16 and Bgr565), so the Mat alone cannot tell them apart.
+        /// </summary>
+        internal System.Windows.Media.PixelFormat CreatedFormat { get; set; }
+
+        /// <summary>
+        /// The created format while the Mat still has its layout, otherwise <see cref="LayoutFormat"/>. Only the name
+        /// can differ from LayoutFormat, never the layout or the bits per pixel: the pixel bytes are the same either
+        /// way, and callers derive strides from <c>BitsPerPixel</c>.
+        /// </summary>
         public System.Windows.Media.PixelFormat Format {
+            get {
+                if (CreatedFormat != null
+                    && !_mat.Empty()
+                    && _mat.Type() == (MatType)CreatedFormat
+                    && CreatedFormat.BitsPerPixel == LayoutFormat.BitsPerPixel) {
+                    return CreatedFormat;
+                }
+
+                return LayoutFormat;
+            }
+            set {
+                // Optionally handle setting format (convert the Mat to the desired format)
+                // This is rarely used in practice but may be needed for compatibility
+            }
+        }
+
+        /// <summary>
+        /// The format the Mat layout implies: of the formats that share a layout, the first one.
+        /// </summary>
+        internal System.Windows.Media.PixelFormat LayoutFormat {
             get {
                 // Map OpenCV MatType to WPF PixelFormat
                 if (_mat.Empty()) return System.Windows.Media.PixelFormats.Bgr24;
@@ -129,15 +162,18 @@ namespace System.Windows.Media.Imaging {
                 else
                     return System.Windows.Media.PixelFormats.Bgr24;
             }
-            set {
-                // Optionally handle setting format (convert the Mat to the desired format)
-                // This is rarely used in practice but may be needed for compatibility
-            }
         }
 
         // Implicit conversions
         // Clone to prevent aliased ownership — caller owns the returned Mat
-        public static implicit operator Mat(BitmapSource bmp) => bmp._mat?.Clone();
+        public static implicit operator Mat(BitmapSource bmp) {
+            var copy = bmp._mat?.Clone();
+
+            // A bitmap that wraps a pinned array (NINA.Performance) unpins it when collected, which must not happen during the copy
+            GC.KeepAlive(bmp);
+
+            return copy;
+        }
         public static implicit operator BitmapSource(Mat mat) => new BitmapSource(mat);
 
         /// <summary>
@@ -175,7 +211,7 @@ namespace System.Windows.Media.Imaging {
         /// An unfrozen deep copy, as in WPF.
         /// </summary>
         public BitmapSource Clone() {
-            return new BitmapSource(_mat.Clone(), foreignMat: false) { DpiX = DpiX, DpiY = DpiY };
+            return new BitmapSource(_mat.Clone(), foreignMat: false) { DpiX = DpiX, DpiY = DpiY, CreatedFormat = CreatedFormat };
         }
 
         public override void Freeze() {
@@ -288,10 +324,15 @@ namespace System.Windows.Media.Imaging {
 
             // Copy the data
             if (sourceRect.IsEmpty && stride == _mat.Step()) {
-                // Fast path: copy entire image in one go
+                // Fast path: copy entire image in one go, a large one on several threads
                 int dataSize = (int)(_mat.Step() * _mat.Height);
+                int byteCount = Math.Min(dataSize, bufferSize);
                 unsafe {
-                    Buffer.MemoryCopy(_mat.Data.ToPointer(), buffer.ToPointer(), bufferSize, Math.Min(dataSize, bufferSize));
+                    if (PixelMemory.IsLarge(byteCount)) {
+                        PixelMemory.Copy((byte*)_mat.Data, (byte*)buffer, byteCount);
+                    } else {
+                        Buffer.MemoryCopy(_mat.Data.ToPointer(), buffer.ToPointer(), bufferSize, byteCount);
+                    }
                 }
             } else {
                 // Copy row by row
@@ -325,15 +366,27 @@ namespace System.Windows.Media.Imaging {
             int maxRowsToCopy = bufferSize / (stride > 0 ? stride : 1);
             int rowsToCopy = System.Math.Min(pixelHeight, maxRowsToCopy);
 
-            for (int y = 0; y < rowsToCopy; y++) {
+            IntPtr destination = mat.Data;
+            int destinationStep = (int)mat.Step();
+
+            void CopyRow(int y) {
                 IntPtr srcPtr = buffer + (y * stride);
-                IntPtr dstPtr = mat.Data + (y * (int)mat.Step());
+                IntPtr dstPtr = destination + (y * destinationStep);
                 unsafe {
-                    System.Buffer.MemoryCopy(srcPtr.ToPointer(), dstPtr.ToPointer(), mat.Step(), rowBytes);
+                    System.Buffer.MemoryCopy(srcPtr.ToPointer(), dstPtr.ToPointer(), destinationStep, rowBytes);
                 }
             }
 
-            return new BitmapSource(mat, foreignMat: false);
+            // A large image row by row on several threads; a negative row length still throws on this thread.
+            if (rowBytes > 0 && PixelMemory.IsLarge((long)rowsToCopy * rowBytes)) {
+                Parallel.For(0, rowsToCopy, PixelLoops.Options, y => CopyRow(y));
+            } else {
+                for (int y = 0; y < rowsToCopy; y++) {
+                    CopyRow(y);
+                }
+            }
+
+            return new BitmapSource(mat, foreignMat: false) { CreatedFormat = pixelFormat };
         }
 
         public static BitmapSource Create(int pixelWidth, int pixelHeight, double dpiX, double dpiY,
@@ -352,7 +405,7 @@ namespace System.Windows.Media.Imaging {
                 throw;
             }
 
-            return new BitmapSource(mat, foreignMat: false);
+            return new BitmapSource(mat, foreignMat: false) { CreatedFormat = pixelFormat };
         }
 
         /// <summary>
@@ -378,7 +431,12 @@ namespace System.Windows.Media.Imaging {
                 long destinationStep = mat.Step();
 
                 if (pitch == rowBytes && destinationStep == rowBytes) {
-                    Buffer.MemoryCopy(source, destination, destinationStep * mat.Rows, needed);
+                    // A large image on several threads
+                    if (PixelMemory.IsLarge(needed)) {
+                        PixelMemory.Copy(source, destination, needed);
+                    } else {
+                        Buffer.MemoryCopy(source, destination, destinationStep * mat.Rows, needed);
+                    }
                 } else {
                     for (int y = 0; y < mat.Rows; y++) {
                         Buffer.MemoryCopy(source + y * pitch, destination + y * destinationStep, destinationStep, rowBytes);
@@ -441,6 +499,7 @@ namespace System.Windows.Media.Imaging {
             MatType matType = pixelFormat;
             _mat.Dispose(); // the empty Mat base() created
             _mat = new Mat(pixelHeight, pixelWidth, matType);
+            CreatedFormat = pixelFormat;
             AddMemoryPressure();
         }
 
@@ -467,6 +526,7 @@ namespace System.Windows.Media.Imaging {
         public WriteableBitmap(BitmapSource source) : base() {
             // Implicit operator already clones — take ownership directly
             if (source != null) {
+                CreatedFormat = source.CreatedFormat;
                 Mat sourceMat = (Mat)source;
                 if (sourceMat != null && !sourceMat.Empty()) {
                     _mat.Dispose(); // the empty Mat base() created
@@ -608,6 +668,7 @@ namespace System.Windows.Media.Imaging {
             } else {
                 _mat.SetTo(OpenCvSharp.Scalar.All(0)); // Black
             }
+            CreatedFormat = pixelFormat;
             AddMemoryPressure();
         }
 

@@ -8,9 +8,19 @@
     <Nullable>enable</Nullable>
   </PropertyGroup>
 
+  <!-- Self-contained on Linux like NINA.csproj: only an app-local runtime lets the compat System.Windows.dll
+       replace the Microsoft.NETCore.App facade of the same name (see CopySystemWindowsStub below). -->
+  <PropertyGroup Condition="$([System.Runtime.InteropServices.RuntimeInformation]::IsOSPlatform($([System.Runtime.InteropServices.OSPlatform]::Linux)))">
+    <SelfContained>true</SelfContained>
+    <RuntimeIdentifier Condition="'$(RuntimeIdentifier)'=='' and $([System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString().Contains('Arm64'))">linux-arm64</RuntimeIdentifier>
+    <RuntimeIdentifier Condition="'$(RuntimeIdentifier)'==''">linux-x64</RuntimeIdentifier>
+    <PlatformTarget>AnyCPU</PlatformTarget>
+  </PropertyGroup>
+
   <ItemGroup>
     <Compile Remove="StartupProbe\**\*.cs" />
     <Compile Remove="**\obj\**\*.cs" />
+    <EmbeddedResource Include="StarFields\README.md" LogicalName="NINA.Benchmark.StarFields.README.md" />
     <PackageReference Include="BenchmarkDotNet" Version="0.15.8" />
     <PackageReference Include="System.Drawing.Common" Version="*" ExcludeAssets="all" />
   </ItemGroup>
@@ -19,6 +29,13 @@
     <ProjectReference Include="..\NINA.WPF.Base\NINA.WPF.Base.csproj" />
     <ProjectReference Include="..\System.Windows.Compat\System.Windows.Compat.csproj" />
     <ProjectReference Include="..\NINA.Sequencer\NINA.Sequencer.csproj" />
+    <ProjectReference Include="..\NINA.Performance\NINA.Performance.csproj" />
   </ItemGroup>
+
+  <!-- The SDK's conflict resolution drops System.Windows.dll from copy-local because the
+       simple name collides with a reserved framework assembly; copy it manually like NINA.csproj does. -->
+  <Target Name="CopySystemWindowsStub" AfterTargets="Build">
+    <Copy SourceFiles="$(MSBuildThisFileDirectory)\..\System.Windows.Compat\bin\$(Configuration)\net10.0\System.Windows.dll" DestinationFolder="$(OutputPath)" SkipUnchangedFiles="false" />
+  </Target>
 
 </Project>

@@ -331,6 +331,8 @@ namespace Accord.Imaging.Filters {
     /// Base class for color remapping filters
     /// </summary>
     public abstract class ColorRemapping {
+        private const int RowsPerBand = 64;
+
         /// <summary>
         /// Format translations dictionary
         /// </summary>
@@ -397,6 +399,11 @@ namespace Accord.Imaging.Filters {
                 image.PixelFormat);
 
             try {
+                if (CanProcessInBands(bitmapData)) {
+                    ProcessInBands(bitmapData);
+                    return;
+                }
+
                 // Create unmanaged image wrapper
                 var unmanagedImage = new UnmanagedImage(bitmapData);
 
@@ -404,6 +411,63 @@ namespace Accord.Imaging.Filters {
                 ProcessFilter(unmanagedImage, new Rectangle(0, 0, image.Width, image.Height));
             } finally {
                 image.UnlockBits(bitmapData);
+            }
+        }
+
+        /// <summary>
+        /// Whether the image can be remapped in row bands on several threads. Only NINA.Image's
+        /// ColorRemappingGeneral is known to map every sample on its own without changing state. Its ProcessFilter
+        /// walks width × height samples from the first one and ignores the stride, so the buffer must be packed and
+        /// in a format the filter declares; anything else, subclasses included, gets the single call as before.
+        /// Internal for the test that pins the type name.
+        /// </summary>
+        internal bool CanProcessInBands(System.Drawing.Imaging.BitmapData data) {
+            int bytesPerPixel = data.PixelFormat switch {
+                System.Drawing.Imaging.PixelFormat.Format16bppGrayScale => 2,
+                System.Drawing.Imaging.PixelFormat.Format48bppRgb => 6,
+                _ => 0
+            };
+
+            bool packedAndLarge = bytesPerPixel > 0
+                && data.Stride == data.Width * bytesPerPixel
+                && System.Windows.Media.Imaging.PixelMemory.IsLarge((long)data.Stride * data.Height);
+
+            if (!packedAndLarge) {
+                return false;
+            }
+
+            var type = GetType();
+
+            return type.FullName == "NINA.Image.ImageAnalysis.ColorRemappingGeneral"
+                && type.Assembly.GetName().Name == "NINA.Image"
+                && FormatTranslations.ContainsKey(data.PixelFormat);
+        }
+
+        /// <summary>
+        /// Calls ProcessFilter once per band of rows, in parallel, each with an image of just that band.
+        /// </summary>
+        private void ProcessInBands(System.Drawing.Imaging.BitmapData data) {
+            int bands = (int)(((long)data.Height + RowsPerBand - 1) / RowsPerBand);
+
+            try {
+                System.Threading.Tasks.Parallel.For(0, bands, System.Windows.Media.Imaging.PixelLoops.Options, band => {
+                    int firstRow = band * RowsPerBand;
+                    int rows = System.Math.Min(RowsPerBand, data.Height - firstRow);
+
+                    var bandData = new System.Drawing.Imaging.BitmapData {
+                        Width = data.Width,
+                        Height = rows,
+                        Stride = data.Stride,
+                        Scan0 = data.Scan0 + ((nint)firstRow * data.Stride),
+                        PixelFormat = data.PixelFormat
+                    };
+
+                    ProcessFilter(new UnmanagedImage(bandData), new Rectangle(0, 0, data.Width, rows));
+                });
+            } catch (System.AggregateException ex) {
+                // ColorRemappingGeneral does not throw for a format it declares; should it ever, throw its own
+                // exception, not the wrapper
+                System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(ex.InnerExceptions[0]).Throw();
             }
         }
     }
