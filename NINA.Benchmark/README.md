@@ -340,12 +340,14 @@ Run on 2026-12-24 at commit 30fe357, with other programs at a higher priority an
 
 The times depend on how many cores the other programs leave. `DetectStarsNormal` for the mono frame took between 50 and 125 ms within this run. A second run, while the load average rose from 14 to 25, took 138.0 ms (Mono61MP) and 205.6 ms (Rggb61MP) for `LightFrame`.
 
-On four efficiency cores (`taskset -c 8-11`), both states measured right after each other. The state of `unstable` is `Optimized=False` at commit da27d19, which still had its compatibility layer:
+Since commit 5875ea8, the parallel loops leave one core and the thread pool free for the internal guider. On 24 cores this makes no measurable difference. The states before and after it ran in turns on 2026-12-25, three times each, at a load average of 18 to 25. The medians of `LightFrame` were 126, 151 and 113 ms before and 106, 120 and 104 ms after it for Mono61MP, and 156, 215 and 134 ms before and 187, 140 and 138 ms after it for Rggb61MP.
+
+On four efficiency cores (`taskset -c 8-11`), the free core counts. Both states measured right after each other on 2026-12-25 at commit 5875ea8. The state of `unstable` is `Optimized=False` at commit da27d19, which still had its compatibility layer:
 
 | Case | Frame | unstable, ms | pins pipeline, ms |
 | --- | --- | ---: | ---: |
-| `LightFrame` | Mono61MP | 932.5 | 180.8 |
-| `LightFrame` | Rggb61MP | 2348.3 | 380.7 |
+| `LightFrame` | Mono61MP | 928.1 | 220.0 |
+| `LightFrame` | Rggb61MP | 1869.9 | 416.6 |
 
 Peak working set of one light frame: Mono61MP 372 MiB, Rggb61MP 1444 MiB, with the same stars and HFR as before.
 
