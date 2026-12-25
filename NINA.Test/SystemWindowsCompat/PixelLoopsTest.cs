@@ -72,7 +72,20 @@ namespace NINA.Test.SystemWindowsCompat {
         }
 
         /// <summary>
-        /// The HocusFocus analysis has a scheduler of its own, which limits its threads and leaves a core free as well.
+        /// The caller can't run a task itself when its stack is nearly full. One helper must be there for it, also on one or
+        /// two cores, where a loop needs none.
+        /// </summary>
+        [Test]
+        public void ATaskThatWaitsForAHelper_Runs() {
+            var task = Task.Factory.StartNew(() => { }, CancellationToken.None, TaskCreationOptions.None, PixelLoops.Options.TaskScheduler!);
+
+            // Task.Wait would run the task on this thread
+            Assert.That(SpinWait.SpinUntil(() => task.IsCompleted, Limit), Is.True);
+        }
+
+        /// <summary>
+        /// The autofocus analysis of HocusFocus has a scheduler of its own, which limits its threads and leaves a core free
+        /// as well.
         /// </summary>
         [Test]
         public void ALoop_OfACallerWithItsOwnScheduler_StaysThere() {

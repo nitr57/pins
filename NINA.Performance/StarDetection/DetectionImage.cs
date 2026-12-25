@@ -17,6 +17,7 @@ using NINA.Core.Enum;
 using NINA.Image.ImageAnalysis;
 using OpenCvSharp;
 using System;
+using System.Runtime.CompilerServices;
 using System.Runtime.ExceptionServices;
 using System.Threading;
 using System.Threading.Tasks;
@@ -126,14 +127,23 @@ namespace NINA.Performance.StarDetection {
                     _ => 1
                 };
 
+                var blur = new FastGaussianBlur(new System.Drawing.Bitmap(image));
+                LoopOptions(blur).TaskScheduler = PixelLoops.Options.TaskScheduler;
+
                 // The returned bitmap only wraps its Mat
-                result = new FastGaussianBlur(new System.Drawing.Bitmap(image)).Process(radial);
+                result = blur.Process(radial);
             }
 
             image.Dispose();
 
             return result;
         }
+
+        /// <summary>
+        /// The options of the parallel loops in NINA's blur, which keeps them private and runs them on the thread pool.
+        /// </summary>
+        [UnsafeAccessor(UnsafeAccessorKind.Field, Name = "_pOptions")]
+        private static extern ref ParallelOptions LoopOptions(FastGaussianBlur blur);
 
         /// <summary>
         /// <see cref="DetectionUtility.ResizeForDetection"/> on the Mat.

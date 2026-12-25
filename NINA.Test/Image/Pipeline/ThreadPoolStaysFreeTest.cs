@@ -38,6 +38,7 @@ namespace NINA.Test.Image.Pipeline {
             Debayer,
             Stretch,
             DetectStarsMono,
+            DetectStarsWithNoiseReduction,
             DetectStarsColour
         }
 
@@ -73,6 +74,10 @@ namespace NINA.Test.Image.Pipeline {
                     var mono = Render(isBayered: false);
                     return () => DetectStars(mono, PixelFormats.Gray16);
 
+                case Step.DetectStarsWithNoiseReduction:
+                    var noisy = Render(isBayered: false);
+                    return () => DetectStars(noisy, PixelFormats.Gray16, NoiseReductionEnum.High);
+
                 case Step.DetectStarsColour:
                     var colour = Render(isBayered: true).Debayer(saveColorChannels: true, saveLumChannel: true, bayerPattern: SensorType.RGGB);
                     return () => DetectStars(colour, PixelFormats.Rgb48);
@@ -90,8 +95,9 @@ namespace NINA.Test.Image.Pipeline {
             return new PipelineTestEnvironment().CreateImageData(pixels, Width, Height, 16, isBayered).RenderImage();
         }
 
-        private static void DetectStars(IRenderedImage image, PixelFormat format) {
-            var result = FastStarDetection.Detect(image, format, new StarDetectionParams { Sensitivity = StarSensitivityEnum.Normal }, null, CancellationToken.None);
+        private static void DetectStars(IRenderedImage image, PixelFormat format, NoiseReductionEnum noiseReduction = NoiseReductionEnum.None) {
+            var parameters = new StarDetectionParams { Sensitivity = StarSensitivityEnum.Normal, NoiseReduction = noiseReduction };
+            var result = FastStarDetection.Detect(image, format, parameters, null, CancellationToken.None);
 
             Assert.That(result.DetectedStars, Is.GreaterThan(0));
         }

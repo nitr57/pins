@@ -82,12 +82,12 @@ Plugins that use `CfaLuminance` follow the variable only if they check it themse
 
 ## Threads
 
-Every parallel loop over pixels, here and in `System.Windows.Compat`, takes its options from `PixelLoops.Options`. It runs on the calling thread and on helper threads of its own, together one thread fewer than there are cores.
+Every parallel loop over pixels, here and in `System.Windows.Compat`, takes its options from `PixelLoops.Options`. It runs on the calling thread and on helper threads that all loops share. One loop uses one thread fewer than there are cores; each further loop at the same time adds its calling thread, for example the statistics of a frame that is being debayered.
 
 The internal guider works next to the image processing. A guide frame needs a core, and most cameras need a thread pool thread to hand it over: the INDI camera decodes its FITS image there, most other drivers download there, and an ASCOM or Alpaca mount gets its pulse there. A loop with the default options takes every core and every thread of the pool, and the guide frame waits until the loop ends.
 
 - The caller works as well and takes back what no helper has started, so it never waits for helpers that work on another loop.
-- A caller with a scheduler of its own keeps its loops there. The Hocus Focus analysis has such a scheduler, which leaves a core free as well.
+- A caller with a scheduler of its own keeps its loops there. The autofocus analysis of Hocus Focus has such a scheduler, which leaves a core free as well.
 
 `ThreadPoolStaysFreeTest` runs each step while the thread pool is blocked. Add new steps with parallel loops there.
 

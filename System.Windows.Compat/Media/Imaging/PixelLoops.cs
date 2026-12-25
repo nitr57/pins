@@ -20,19 +20,19 @@ using System.Threading.Tasks;
 namespace System.Windows.Media.Imaging {
 
     /// <summary>
-    /// Where the parallel loops over pixels run: on the calling thread and on helper threads of their own, together one
-    /// thread fewer than there are cores.
+    /// Where the parallel loops over pixels run: on the calling thread and on helper threads that all loops share. One
+    /// loop uses one thread fewer than there are cores; each further loop at the same time adds its calling thread.
     /// </summary>
     /// <remarks>
     /// The internal guider works next to the image processing. A guide frame needs a core, and most cameras need a thread
     /// pool thread to hand it over. A loop on the thread pool takes both, and the frame waits until the loop ends.
     /// </remarks>
     internal static class PixelLoops {
-        private static readonly HelperThreads Helpers = new(Math.Max(0, Environment.ProcessorCount - 2));
+        private static readonly HelperThreads Helpers = new(Math.Max(1, Environment.ProcessorCount - 1));
 
         /// <summary>
         /// The options for a loop that starts here. A caller with a scheduler of its own keeps its loops there, for
-        /// example the HocusFocus analysis, which has its own threads and leaves a core free as well.
+        /// example the autofocus analysis of HocusFocus, which has its own threads and leaves a core free as well.
         /// </summary>
         public static ParallelOptions Options => new() {
             TaskScheduler = TaskScheduler.Current == TaskScheduler.Default ? Helpers : TaskScheduler.Current
@@ -41,17 +41,17 @@ namespace System.Windows.Media.Imaging {
         private sealed class HelperThreads : TaskScheduler {
             private readonly BlockingCollection<Task> tasks = new();
 
-            public HelperThreads(int count) {
-                MaximumConcurrencyLevel = count + 1;
+            /// <param name="threadsPerLoop">The most threads one loop uses, the calling thread included.</param>
+            public HelperThreads(int threadsPerLoop) {
+                MaximumConcurrencyLevel = threadsPerLoop;
 
-                for (int i = 0; i < count; i++) {
+                // One helper even if a loop needs none: a task that can't run on the calling thread, for example because
+                // the stack is nearly full, would otherwise wait forever
+                for (int i = 0; i < Math.Max(1, threadsPerLoop - 1); i++) {
                     new Thread(Run) { IsBackground = true, Name = "Pixel loop" }.Start();
                 }
             }
 
-            /// <summary>
-            /// The helpers and the thread that called the loop.
-            /// </summary>
             public override int MaximumConcurrencyLevel { get; }
 
             protected override void QueueTask(Task task) {
