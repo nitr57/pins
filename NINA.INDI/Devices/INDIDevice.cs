@@ -313,6 +313,25 @@ namespace NINA.INDI.Devices
             }
         }
 
+        /// <summary>
+        /// Whether all switches of a motion property are off because the driver said so. Not after an Alert, when the driver
+        /// may have failed to stop, and not while a stop waits: the switches are already off then, but nothing is confirmed.
+        /// </summary>
+        protected bool IsKnownToRest(INDISwitchProperty motion)
+        {
+            var rests = false;
+            // A stop that fails restores the switches under the same lock before it ends its wait
+            INDIClient.RunUnderPropertyLock(() =>
+            {
+                lock (_asyncOperationsLock)
+                {
+                    rests = motion.Switches.All(sw => !sw.Value) && motion.State != PropertyState.Alert
+                        && _stopWaits.All(w => w.Property.Name != motion.Name);
+                }
+            });
+            return rests;
+        }
+
         private static bool[] ChangeSwitches(INDISwitchProperty prop, Action<INDISwitch> change, out System.Xml.Linq.XElement xml)
         {
             bool[] before = null;

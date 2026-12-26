@@ -902,14 +902,14 @@ namespace NINA.INDI.Devices {
         }
 
         /// <summary>
-        /// Stops an axis. Only sent if it moves or its last command failed (Alert): the driver may have failed to stop it then.
+        /// Stops an axis. Not sent if it is known to be at rest.
         /// </summary>
         private void StopAxisMotion(TelescopeAxes axis) {
             var what = axis == TelescopeAxes.Primary ? "Stopping the mount's RA axis" : "Stopping the mount's Dec axis";
             var prop = GetSwitchProperty(MotionProperty(axis));
             // Checked after the lookup: a lost connection removes the properties, which must not look like an axis at rest
             ThrowIfServerConnectionLost(what);
-            if (prop == null || (prop.Switches.All(sw => !sw.Value) && prop.State != PropertyState.Alert)) {
+            if (prop == null || IsKnownToRest(prop)) {
                 return;
             }
 

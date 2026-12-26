@@ -20,10 +20,12 @@ using NINA.INDI;
 using NINA.INDI.Devices;
 using NINA.INDI.Enums;
 using NINA.INDI.Interfaces;
+using NINA.INDI.Protocol;
 using NINA.Profile.Interfaces;
 using NUnit.Framework;
 using System;
 using System.Diagnostics;
+using System.Linq;
 using System.Net.Sockets;
 using System.Reflection;
 using System.Threading;
@@ -168,6 +170,21 @@ namespace NINA.Test.INDI {
             main.Send(SetAbort(Mount, "TELESCOPE_ABORT_MOTION", "Ok"));
 
             Assert.That(async () => await abort.WaitAsync(Timeout), Throws.Nothing);
+        }
+
+        [Test]
+        public async Task A_second_stop_while_the_first_waits_does_not_succeed_before_the_driver_answers() {
+            var telescope = await MovingNorthAsync();
+            var before = Commands();
+
+            var first = Task.Run(() => telescope.MoveAxisDirection(TelescopeAxes.Secondary, 0));
+            await WaitUntilAsync(() => Commands() > before, "the first stop is sent");
+            var second = Task.Run(() => telescope.MoveAxisDirection(TelescopeAxes.Secondary, 0));
+            await Task.Delay(300);
+            Assert.That(second.IsCompleted, Is.False);
+            main.Send(SetMotionNs("Idle", north: false));
+
+            Assert.That(async () => await Task.WhenAll(first, second).WaitAsync(Timeout), Throws.Nothing);
         }
 
         [Test]
@@ -340,8 +357,9 @@ namespace NINA.Test.INDI {
             return telescope;
         }
 
-        private async Task<INDITelescope> RegisterTelescopeAsync() {
-            var create = Task.Run(() => new INDITelescope(new INDIDeviceInfo { Id = Mount, Name = Mount, Interface = DeviceInterface.TELESCOPE_INTERFACE }));
+        private async Task<INDITelescope> RegisterTelescopeAsync(Func<INDIDeviceInfo, INDITelescope>? make = null) {
+            var info = new INDIDeviceInfo { Id = Mount, Name = Mount, Interface = DeviceInterface.TELESCOPE_INTERFACE };
+            var create = Task.Run(() => make?.Invoke(info) ?? new INDITelescope(info));
             await main.WaitForAsync($"<getProperties version=\"1.7\" device=\"{Mount}\" />", Timeout);
             main.Send(DefineConnection(Mount)
                 + DefineAbort(Mount, "TELESCOPE_ABORT_MOTION")
