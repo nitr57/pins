@@ -18,3 +18,5 @@ using System.Runtime.CompilerServices;
 // The pins fork dropped that file; NINA.Astrometry needs the internal
 // CustomHorizon search helpers used by TargetCrossingCalculator.
 [assembly: InternalsVisibleTo("NINA.Astrometry")]
+// The dialog broadcast tests set DialogData.DialogId.
+[assembly: InternalsVisibleTo("NINA.Test")]

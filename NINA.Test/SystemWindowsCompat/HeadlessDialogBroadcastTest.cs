@@ -45,20 +45,32 @@ namespace NINA.Test.SystemWindowsCompat {
     [NonParallelizable]
     public class HeadlessDialogBroadcastTest {
         private readonly List<DialogData> sent = [];
+        private readonly List<string> messages = [];
+        private Action<string> onSend;
 
         [SetUp]
         public void SetUp() {
             DialogService.CloseAllDialogs();
             lock (sent) {
                 sent.Clear();
+                messages.Clear();
             }
 
+            onSend = null;
+
             var proxy = new Mock<IClientProxy>();
-            proxy.Setup(p => p.SendCoreAsync("ReceiveDialog", It.IsAny<object[]>(), It.IsAny<CancellationToken>()))
-                .Callback<string, object[], CancellationToken>((_, args, _) => {
+            proxy.Setup(p => p.SendCoreAsync(It.IsAny<string>(), It.IsAny<object[]>(), It.IsAny<CancellationToken>()))
+                .Callback<string, object[], CancellationToken>((method, args, _) => {
                     lock (sent) {
-                        sent.Add((DialogData)args[0]);
+                        if (args[0] is DialogData data) {
+                            sent.Add(data);
+                            messages.Add($"{method} {data.Title}");
+                        } else {
+                            messages.Add($"{method} {args[0]}");
+                        }
                     }
+
+                    onSend?.Invoke(args[0] is DialogData dialog ? $"{method} {dialog.Title}" : method);
                 })
                 .Returns(Task.CompletedTask);
             var clients = new Mock<IHubClients>();
@@ -193,6 +205,118 @@ namespace NINA.Test.SystemWindowsCompat {
 
             Assert.That(new DialogHub().ClickDialogButton("Other", "OK").Result, Is.False);
             Assert.That(new DialogHub().ClickDialogButton("Type", "Apply").Result, Is.False);
+        }
+
+        [Test]
+        public async Task ADialogOpenedWhileThePreviousOneCloses_StaysVisible() {
+            // The close starts its clear after the result callback: a second dialog that is shown and broadcast in the
+            // callback is always ahead of the first one's clear, as happened by chance with two message boxes in a row
+            var second = new WindowService();
+            int first = DialogService.RegisterDialog(new DialogService.DialogInfo {
+                Title = "first",
+                ContentType = typeof(ValueVM).FullName,
+                ResultCallback = _ => {
+                    second.ShowDialog(new ValueVM(), "second");
+                    Assert.That(SpinWait.SpinUntil(() => ActiveTitle() == "second", 5000), Is.True, "the second dialog is broadcast");
+                }
+            });
+
+            DialogService.CloseDialog(first);
+            await Task.Delay(300);
+
+            Assert.That(ActiveTitle(), Is.EqualTo("second"), "an app that connects now is shown the second dialog");
+            Assert.That(Messages().Last(), Is.EqualTo("ReceiveDialog second"), "no clear follows it");
+
+            await second.Close();
+            await WaitUntilAsync(() => Messages().Last() == ClearMessage, "the second dialog is cleared by its own close");
+            Assert.That(ActiveTitle(), Is.Null);
+        }
+
+        [Test]
+        public async Task ADialogWaitingToBeSent_IsNotSuppressedByTheClearOfThePreviousOne() {
+            // Another dialog's send holds the broadcast lock, the second dialog queues behind it, and then the first one's
+            // clear arrives
+            var release = new ManualResetEventSlim();
+            var blocked = new ManualResetEventSlim();
+            onSend = message => {
+                if (message == "ReceiveDialog blocker") {
+                    blocked.Set();
+                    release.Wait(5000);
+                }
+            };
+            var broadcaster = (DialogBroadcaster)DialogBroadcaster.Instance;
+            var blocker = Task.Run(() => broadcaster.BroadcastDialogAsync(new DialogData { Title = "blocker", ContentType = "Blocker", Active = true }));
+            Assert.That(blocked.Wait(5000), Is.True);
+
+            var second = Task.CompletedTask;
+            int first = DialogService.RegisterDialog(new DialogService.DialogInfo {
+                Title = "first",
+                ContentType = typeof(ValueVM).FullName,
+                ResultCallback = _ => {
+                    int id = DialogService.RegisterDialog("second", "", typeof(ValueVM).FullName);
+                    second = broadcaster.BroadcastDialogAsync(Data(id, "second"));
+                }
+            });
+            DialogService.CloseDialog(first);
+            await Task.Delay(300);
+            release.Set();
+            await Task.WhenAll(blocker, second);
+            await Task.Delay(300);
+            await broadcaster.ClearDialogAsync("Blocker");
+
+            Assert.That(ActiveTitle(), Is.EqualTo("second"));
+            Assert.That(Messages(), Has.Member("ReceiveDialog second"));
+        }
+
+        [Test]
+        public async Task ALateBroadcastOfAClosedDialog_IsNotSent() {
+            int id = DialogService.RegisterDialog("closed", "", typeof(ValueVM).FullName);
+            DialogService.CloseDialog(id);
+            await WaitUntilAsync(() => Messages().Contains(ClearMessage), "the close is broadcast");
+
+            await DialogBroadcaster.Instance.BroadcastDialogAsync(Data(id, "closed"));
+
+            Assert.That(Messages().Last(), Is.EqualTo(ClearMessage));
+            Assert.That(ActiveTitle(), Is.Null);
+        }
+
+        [Test]
+        public async Task OfTwoOpenDialogs_TheNewerIsClearedAlsoWhenTheOlderClosesLast() {
+            int older = DialogService.RegisterDialog("older", "", typeof(ValueVM).FullName);
+            int newer = DialogService.RegisterDialog("newer", "", typeof(ValueVM).FullName);
+            await DialogBroadcaster.Instance.BroadcastDialogAsync(Data(newer, "newer"));
+
+            DialogService.CloseDialog(newer);
+            DialogService.CloseDialog(older);
+
+            await WaitUntilAsync(() => Messages().Last() == ClearMessage, "the clear is broadcast");
+            Assert.That(ActiveTitle(), Is.Null);
+        }
+
+        [Test]
+        public void TheDialogId_IsNotSentToTheClients() {
+            var data = Data(5, "t");
+
+            Assert.That(System.Text.Json.JsonSerializer.Serialize(data), Does.Not.Contain("DialogId"));
+            Assert.That(Newtonsoft.Json.JsonConvert.SerializeObject(data), Does.Not.Contain("DialogId"));
+        }
+
+        private static readonly string ClearMessage = $"ClearDialog {typeof(ValueVM).FullName}";
+
+        private static DialogData Data(int dialogId, string title) => new() {
+            DialogId = dialogId,
+            Title = title,
+            ContentType = typeof(ValueVM).FullName,
+            Active = true
+        };
+
+        private static string ActiveTitle() =>
+            DialogBroadcaster.GetActiveDialogs().SingleOrDefault(data => data.ContentType == typeof(ValueVM).FullName)?.Title;
+
+        private List<string> Messages() {
+            lock (sent) {
+                return [.. messages];
+            }
         }
 
         private List<DialogData> Sent() {
