@@ -261,6 +261,18 @@ namespace NINA.Test.Dome {
             Assert.That(closedCount, Is.Zero);
         }
 
+        [TestCase(false)]
+        [TestCase(true)]
+        public async Task Test_StopCommand_ReportsWhetherTheDomeWasStopped(bool fails) {
+            var sut = await CreateSUT();
+            mockDome.Setup(x => x.StopAll()).Returns(fails ? Task.FromException(new InvalidOperationException("not confirmed")) : Task.CompletedTask);
+
+            var stop = (AsyncCommand<bool>)sut.StopCommand;
+            await stop.ExecuteAsync(null);
+
+            Assert.That(stop.Execution.Result, Is.EqualTo(!fails));
+        }
+
         [Test]
         public async Task Test_CloseShutter_DisconnectedWhileClosing_ReportsFailure() {
             var sut = await CreateSUT();

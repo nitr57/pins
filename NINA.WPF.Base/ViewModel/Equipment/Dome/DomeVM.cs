@@ -612,18 +612,23 @@ namespace NINA.WPF.Base.ViewModel.Equipment.Dome {
 
         private async Task<bool> StopAll(object p) {
             Logger.Info("Stopping all dome movement");
+            var stopped = true;
             try {
                 await this.domeFollower.Stop();
             } catch (Exception ex) {
                 Logger.Error("Stopping dome follower failed", ex);
             }
             try {
-                await Dome?.StopAll();
+                if (Dome != null) {
+                    await Dome.StopAll();
+                }
             } catch (Exception ex) {
                 Logger.Error("Stopping all Dome actions failed", ex);
+                Notification.ShowError(ex.Message);
+                stopped = false;
             }
             FollowEnabled = false;
-            return true;
+            return stopped;
         }
 
         private void SetParkPosition(object p) {

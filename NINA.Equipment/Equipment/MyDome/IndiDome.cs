@@ -91,19 +91,22 @@ namespace NINA.Equipment.Equipment.MyDome {
             return device?.SlewToAzimuth(azimuth, ct) ?? Task.CompletedTask;
         }
 
+        // The abort waits for the driver's answer; its failure ends up in the returned task
+        private Task AbortAsync() {
+            var current = device;
+            return current == null ? Task.CompletedTask : Task.Run(current.Abort);
+        }
+
         public Task StopSlewing() {
-            device?.Abort();
-            return Task.CompletedTask;
+            return AbortAsync();
         }
 
         public Task StopShutter() {
-            device?.Abort();
-            return Task.CompletedTask;
+            return AbortAsync();
         }
 
         public Task StopAll() {
-            device?.Abort();
-            return Task.CompletedTask;
+            return AbortAsync();
         }
 
         public Task OpenShutter(CancellationToken ct) {
