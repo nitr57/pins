@@ -286,6 +286,22 @@ namespace NINA.Test.INDI {
             Assert.That(async () => await slew.WaitAsync(Timeout), Throws.InstanceOf<OperationCanceledException>());
         }
 
+        // As after waiting for another slew: neither the target may go out nor an abort, which would stop that other slew
+        [TestCase(false)]
+        [TestCase(true)]
+        public async Task A_slew_that_is_already_cancelled_sends_nothing(bool altAz) {
+            var telescope = await RegisterTelescopeAsync();
+            telescope.StopAnswerTimeout = TimeSpan.FromMilliseconds(300);
+            var before = main.Received;
+            var cancelled = new CancellationToken(canceled: true);
+
+            var slew = altAz ? telescope.SlewToAltAzTaskAsync(180, 45, cancelled) : telescope.SlewToCoordinatesTaskAsync(5.5, 22.0, cancelled);
+
+            Assert.That(async () => await slew.WaitAsync(Timeout), Throws.InstanceOf<OperationCanceledException>());
+            await Task.Delay(200);
+            Assert.That(main.Received, Is.EqualTo(before));
+        }
+
         [Test]
         public async Task A_dome_stop_right_after_the_connection_dropped_fails_at_once() {
             var dome = await RegisterDomeAsync();
@@ -402,6 +418,8 @@ namespace NINA.Test.INDI {
                 + "<defSwitch name=\"TRACK\" label=\"Track\">On</defSwitch><defSwitch name=\"SLEW\" label=\"Slew\">Off</defSwitch><defSwitch name=\"SYNC\" label=\"Sync\">Off</defSwitch></defSwitchVector>\n"
                 + $"<defNumberVector device=\"{Mount}\" name=\"EQUATORIAL_EOD_COORD\" label=\"Eq. Coordinates\" group=\"Main Control\" state=\"Idle\" perm=\"rw\" timeout=\"60\" timestamp=\"2026-11-01T20:00:00\">"
                 + "<defNumber name=\"RA\" label=\"RA\" format=\"%010.6m\" min=\"0\" max=\"24\" step=\"0\">5.5</defNumber><defNumber name=\"DEC\" label=\"DEC\" format=\"%010.6m\" min=\"-90\" max=\"90\" step=\"0\">22</defNumber></defNumberVector>\n"
+                + $"<defNumberVector device=\"{Mount}\" name=\"HORIZONTAL_COORD\" label=\"Horizontal Coordinates\" group=\"Main Control\" state=\"Idle\" perm=\"rw\" timeout=\"60\" timestamp=\"2026-11-01T20:00:00\">"
+                + "<defNumber name=\"ALT\" label=\"Alt\" format=\"%010.6m\" min=\"-90\" max=\"90\" step=\"0\">40</defNumber><defNumber name=\"AZ\" label=\"Az\" format=\"%010.6m\" min=\"0\" max=\"360\" step=\"0\">170</defNumber></defNumberVector>\n"
                 + $"<defSwitchVector device=\"{Mount}\" name=\"TELESCOPE_MOTION_WE\" label=\"Motion W/E\" group=\"Motion Control\" state=\"Idle\" perm=\"rw\" rule=\"AtMostOne\" timeout=\"60\">"
                 + "<defSwitch name=\"MOTION_WEST\" label=\"West\">Off</defSwitch><defSwitch name=\"MOTION_EAST\" label=\"East\">Off</defSwitch></defSwitchVector>\n"
                 + $"<defSwitchVector device=\"{Mount}\" name=\"TELESCOPE_MOTION_NS\" label=\"Motion N/S\" group=\"Motion Control\" state=\"Idle\" perm=\"rw\" rule=\"AtMostOne\" timeout=\"60\">"

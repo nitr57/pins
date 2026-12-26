@@ -1234,6 +1234,9 @@ namespace NINA.INDI.Devices {
 
         public async Task SlewToCoordinatesTaskAsync(double ra, double dec, CancellationToken ct = default) {
             const int maxSlewAttempts = 2;
+            // Cancelled before anything was sent, e.g. while waiting for another slew: there is nothing to abort either
+            ct.ThrowIfCancellationRequested();
+
             try {
                 GotoSent sent = default;
                 for (int attempt = 1; ; attempt++) {
@@ -1389,6 +1392,9 @@ namespace NINA.INDI.Devices {
         }
 
         public async Task SlewToAltAzTaskAsync(double azimuth, double altitude, CancellationToken ct = default) {
+            // Cancelled before anything was sent, e.g. while waiting for another slew: there is nothing to abort either
+            ct.ThrowIfCancellationRequested();
+
             try {
                 // Captured BEFORE the send: the busy-start loop below must distinguish a
                 // fresh driver response from state left over by an earlier operation (same
