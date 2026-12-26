@@ -242,6 +242,27 @@ namespace NINA.Test.Dome {
             mockDome.Verify(x => x.CloseShutter(It.IsAny<CancellationToken>()), Times.Once, "a failed close is not repeated");
         }
 
+        // A slow poll read the shutter while it was still closing, but ended only after the close returned
+        [Test]
+        public async Task Test_CloseShutter_ThePollIsOlderThanTheClosedShutter_ReportsSuccess() {
+            var sut = await CreateSUT();
+            CountClosed(sut);
+            mockDome.Setup(x => x.CloseShutter(It.IsAny<CancellationToken>()))
+                .Callback(() => {
+                    PollAfterClose(ShutterState.ShutterClosing);
+                    var slowPoll = getValues();
+                    mockDeviceUpdateTimer.Setup(x => x.WaitForNextUpdate(It.IsAny<CancellationToken>()))
+                        .Callback(() => updateValues(slowPoll))
+                        .Returns(Task.CompletedTask);
+                    domeShutterState = ShutterState.ShutterClosed;
+                })
+                .Returns(Task.CompletedTask);
+
+            Assert.That(await sut.CloseShutter(CancellationToken.None), Is.True);
+            Assert.That(closedCount, Is.EqualTo(1));
+            mockDome.Verify(x => x.CloseShutter(It.IsAny<CancellationToken>()), Times.Once);
+        }
+
         [Test]
         public async Task Test_CloseShutter_StoppedWhileClosing_ReportsFailure() {
             var sut = await CreateSUT();
@@ -347,6 +368,9 @@ namespace NINA.Test.Dome {
         private void PollAfterClose(ShutterState state) {
             domeShutterState = state;
             mockDeviceUpdateTimer.Setup(x => x.WaitForNextUpdate(It.IsAny<CancellationToken>()))
+                .Callback(() => updateValues(getValues()))
+                .Returns(Task.CompletedTask);
+            mockDeviceUpdateTimer.Setup(x => x.UpdateNow(It.IsAny<CancellationToken>()))
                 .Callback(() => updateValues(getValues()))
                 .Returns(Task.CompletedTask);
         }

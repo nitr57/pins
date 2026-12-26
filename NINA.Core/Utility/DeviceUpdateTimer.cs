@@ -48,6 +48,7 @@ namespace NINA.Core.Utility {
         Task Stop();
         Task Run();
         Task WaitForNextUpdate(CancellationToken ct);
+        Task UpdateNow(CancellationToken ct);
     }
 
     public class DeviceUpdateTimer : IDeviceUpdateTimer {

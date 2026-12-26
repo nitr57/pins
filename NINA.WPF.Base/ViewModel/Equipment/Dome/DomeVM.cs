@@ -548,6 +548,8 @@ namespace NINA.WPF.Base.ViewModel.Equipment.Dome {
                         var waitForUpdate = updateTimer.WaitForNextUpdate(cancellationToken);
                         await CoreUtil.Wait(TimeSpan.FromSeconds(this.profileService.ActiveProfile.DomeSettings.SettleTimeSeconds), true, cancellationToken, progress, Loc.Instance["LblSettle"]);
                         await waitForUpdate;
+                        // That update can have read the shutter before it was closed
+                        await updateTimer.UpdateNow(cancellationToken);
 
                         // The driver may return without the shutter being closed (e.g. ASCOM only logs that it is still open)
                         if (!DomeInfo.Connected || DomeInfo.ShutterStatus != ShutterState.ShutterClosed) {
