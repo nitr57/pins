@@ -849,12 +849,8 @@ namespace NINA.WPF.Base.ViewModel.Equipment.Telescope {
         [RelayCommand]
         public void StopSlew() {
             try {
-                try {
-                    Telescope.StopSlew();
-                } finally {
-                    // Also after a failed stop: the running slew command must end
-                    CancelSlewTelescope();
-                }
+                Telescope.StopSlew();
+                CancelSlewTelescope();
             } catch (Exception e) {
                 Logger.Error(e);
                 Notification.ShowError(e.Message);
