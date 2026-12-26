@@ -13,6 +13,7 @@
 #endregion "copyright"
 
 using NINA.Core.Utility;
+using NINA.Core.Utility.Notification;
 using NINA.INDI.Enums;
 using NINA.INDI.Interfaces;
 using NINA.INDI.Protocol;
@@ -198,6 +199,15 @@ namespace NINA.INDI.Devices {
                 p => _shutterState == ShutterState.ShutterClosing || p?.State == PropertyState.Busy, ct);
 
             ThrowIfServerConnectionLost("Closing the dome shutter");
+
+            // The motion also ends when the shutter was stopped on its way or is still open. Shown here as well: the
+            // closing on unsafe conditions has nobody who sees the exception
+            if (_shutterState != ShutterState.ShutterClosed) {
+                var message = $"The dome shutter was ordered to close, but is not closed ({_shutterState})";
+                Logger.Error($"INDIDome: {message}");
+                Notification.ShowError(message);
+                throw new InvalidOperationException(message);
+            }
         }
 
         public async Task Park(CancellationToken ct) {
@@ -268,14 +278,18 @@ namespace NINA.INDI.Devices {
                 ct.ThrowIfCancellationRequested();
             } catch (OperationCanceledException) {
                 Logger.Info($"INDIDome: {what} cancelled, aborting the dome's motion");
-                Abort();
+                AbortQuietly();
                 throw;
             }
         }
 
+        // The timeout or cancellation goes on after a failure, so a stop that was not sent or not confirmed is shown here
         private void AbortQuietly() {
             try {
                 Abort();
+            } catch (INDICommandException ex) {
+                Logger.Error($"INDIDome: could not abort the dome's motion: {ex.Message}");
+                Notification.ShowError(ex.Message);
             } catch (Exception ex) {
                 Logger.Warning($"INDIDome: could not abort the dome's motion: {ex.Message}");
             }
@@ -316,12 +330,21 @@ namespace NINA.INDI.Devices {
         }
 
         public void Abort() {
-            if (!Connected) return;
-            try {
-                SetSwitchValue("DOME_ABORT_MOTION", "ABORT", true);
-            } catch (ArgumentException ex) {
-                Logger.Warning($"INDIDome: Cannot abort — {ex.Message}");
+            const string what = "Stopping the dome";
+            var prop = GetSwitchProperty("DOME_ABORT_MOTION");
+            // Checked after the lookup: a lost connection removes the properties, which must not look like a dome without abort
+            ThrowIfCommandLost(what);
+            if (!Connected) {
+                throw new INDICommandException($"{what} failed: the dome is not connected");
             }
+
+            if (prop == null || prop.Switches.All(sw => sw.Name != "ABORT")) {
+                Logger.Warning("INDIDome: Cannot abort — the driver has no DOME_ABORT_MOTION.ABORT");
+                return;
+            }
+
+            // Drivers send DOME_ABORT_MOTION only as the answer to an abort
+            SendStop(what, prop, sw => sw.Value = sw.Name == "ABORT", _ => true);
         }
 
         // Action/Command* are inherited from INDIDevice — the redeclarations that used to

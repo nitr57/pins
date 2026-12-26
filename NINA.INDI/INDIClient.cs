@@ -643,19 +643,44 @@ namespace NINA.INDI {
             SendMessage(element);
         }
 
-        private void SendMessage(XElement element) {
+        /// <returns>
+        /// False when the message was not written. True is no proof that it arrived: the system still accepts the first
+        /// write after the server is gone.
+        /// </returns>
+        private bool SendMessage(XElement element) {
             if (!IsConnected) {
-                return;
+                return false;
+            }
+
+            byte[] bytes;
+            try {
+                bytes = Encoding.UTF8.GetBytes(element.ToString(SaveOptions.DisableFormatting));
+            } catch (Exception ex) {
+                // e.g. a control character in a text: nothing was written, so the connection is still good
+                Logger.Error($"Not sent, the message can't be written as XML: {ex.Message}");
+                return false;
             }
 
             lock (_operationLock) {
+                var stream = _stream;
+                var tcpClient = _tcpClient;
+                if (stream == null || tcpClient == null) {
+                    // Torn down while this waited for the lock
+                    return false;
+                }
+
                 try {
-                    var xml = element.ToString(SaveOptions.DisableFormatting);
-                    var bytes = Encoding.UTF8.GetBytes(xml);
-                    _stream.Write(bytes, 0, bytes.Length);
-                    _stream.Flush();
+                    stream.Write(bytes, 0, bytes.Length);
+                    stream.Flush();
+                    return true;
                 } catch (Exception ex) {
-                    Logger.Error($"Send error: {ex.Message}");
+                    Logger.Error($"Send error: {ex.Message}. Closing the connection to the INDI server");
+                    // A failed write is final and may have left half an element on the connection, so nothing more may
+                    // follow on it. Closing it ends the receive loop, which reports the lost connection from its own
+                    // thread (OnMainConnectionEnded), with its checks for a session that was replaced or closed on purpose.
+                    stream.Close();
+                    tcpClient.Close();
+                    return false;
                 }
             }
         }
@@ -665,8 +690,8 @@ namespace NINA.INDI {
         }
 
         // For a property serialized under the property lock (INDIDevice.ChangeAndSend)
-        internal void SendElement(XElement element) {
-            SendMessage(element);
+        internal bool SendElement(XElement element) {
+            return SendMessage(element);
         }
 
         // Every camera receives its images on a connection of its own (enableBLOB Only), so the
@@ -1784,8 +1809,10 @@ namespace NINA.INDI {
                             if (GetStoredProperty(deviceName, propertyName) is INDISwitchProperty sp) {
                                 INDIProtocolParser.UpdateSwitchProperty(sp, element);
                                 if (_registeredDevices.TryGetValue(deviceName, out var setSwDevices)) {
-                                    foreach (var deviceInstance in setSwDevices)
+                                    foreach (var deviceInstance in setSwDevices) {
+                                        deviceInstance.AnswerStops(sp);
                                         deviceInstance.OnSwitchPropertyUpdated(sp);
+                                    }
                                 }
                             }
                             break;

@@ -15,6 +15,7 @@
 using NINA.Astrometry;
 using NINA.Core.Enum;
 using NINA.Core.Utility;
+using NINA.Core.Utility.Notification;
 using NINA.INDI.Enums;
 using NINA.INDI.Interfaces;
 using NINA.INDI.Model;
@@ -618,14 +619,23 @@ namespace NINA.INDI.Devices {
 
 
         public void AbortSlew() {
-            try {
-                // libindi's standard element is TELESCOPE_ABORT_MOTION.ABORT (inditelescope.cpp:
-                // AbortSP[0].fill("ABORT", ...)). The previous "ABORT_MOTION" element name exists
-                // in no driver, so aborts were silently skipped by the element guard.
-                SetSwitchValue("TELESCOPE_ABORT_MOTION", "ABORT", true);
-            } catch (ArgumentException ex) {
-                throw new NotImplementedException(ex.Message, ex);
+            // libindi's standard element is TELESCOPE_ABORT_MOTION.ABORT (inditelescope.cpp:
+            // AbortSP[0].fill("ABORT", ...)). The previous "ABORT_MOTION" element name exists
+            // in no driver, so aborts were silently skipped by the element guard.
+            var prop = GetSwitchProperty("TELESCOPE_ABORT_MOTION");
+            // Checked after the lookup: a lost connection removes the properties, which must not look like a mount without abort
+            ThrowIfCommandLost("Stopping the mount");
+            if (prop == null) {
+                throw new NotImplementedException("Switch property 'TELESCOPE_ABORT_MOTION' not found");
             }
+
+            if (prop.Switches.All(sw => sw.Name != "ABORT")) {
+                Logger.Warning($"[{DeviceName}] Switch element 'ABORT' not found on 'TELESCOPE_ABORT_MOTION' — not sending");
+                return;
+            }
+
+            // Drivers send TELESCOPE_ABORT_MOTION only as the answer to an abort
+            SendStop("Stopping the mount", prop, sw => sw.Value = sw.Name == "ABORT", _ => true);
         }
 
         public IAxisRates AxisRates(TelescopeAxes axis) {
@@ -813,6 +823,7 @@ namespace NINA.INDI.Devices {
                 }
 
                 Logger.Debug($"INDITelescope.MoveAxis: axis={axis}, rate={rate}, absRate={absRate}");
+                ThrowIfCommandLost(rate == 0 ? "Stopping the mount" : "Moving the mount");
 
                 switch (axis) {
                     case TelescopeAxes.Primary:
@@ -826,24 +837,10 @@ namespace NINA.INDI.Devices {
                             if (prop != null) {
                                 // Negative rate = West, positive rate = East
                                 var direction = rate < 0 ? "MOTION_WEST" : "MOTION_EAST";
-                                ChangeAndSend(prop, () => {
-                                    foreach (var sw in prop.Switches) {
-                                        sw.Value = (sw.Name == direction);
-                                    }
-                                });
+                                SendMove("Moving the mount", prop, sw => sw.Value = sw.Name == direction);
                             }
                         } else {
-                            // Stop motion - only send if actually moving
-                            var prop = GetSwitchProperty("TELESCOPE_MOTION_WE");
-                            if (prop != null) {
-                                if (prop.Switches.Any(sw => sw.Value)) {
-                                    ChangeAndSend(prop, () => {
-                                        foreach (var sw in prop.Switches) {
-                                            sw.Value = false;
-                                        }
-                                    });
-                                }
-                            }
+                            StopAxisMotion(TelescopeAxes.Primary);
                         }
                         break;
                     case TelescopeAxes.Secondary:
@@ -857,24 +854,10 @@ namespace NINA.INDI.Devices {
                             if (prop != null) {
                                 // Positive rate = North, negative rate = South
                                 var direction = rate > 0 ? "MOTION_NORTH" : "MOTION_SOUTH";
-                                ChangeAndSend(prop, () => {
-                                    foreach (var sw in prop.Switches) {
-                                        sw.Value = (sw.Name == direction);
-                                    }
-                                });
+                                SendMove("Moving the mount", prop, sw => sw.Value = sw.Name == direction);
                             }
                         } else {
-                            // Stop motion - only send if actually moving
-                            var prop = GetSwitchProperty("TELESCOPE_MOTION_NS");
-                            if (prop != null) {
-                                if (prop.Switches.Any(sw => sw.Value)) {
-                                    ChangeAndSend(prop, () => {
-                                        foreach (var sw in prop.Switches) {
-                                            sw.Value = false;
-                                        }
-                                    });
-                                }
-                            }
+                            StopAxisMotion(TelescopeAxes.Secondary);
                         }
                         break;
                 }
@@ -893,21 +876,14 @@ namespace NINA.INDI.Devices {
                     atHome = false;
                 }
 
-                string property = axis == TelescopeAxes.Primary ? "TELESCOPE_MOTION_WE" : "TELESCOPE_MOTION_NS";
-                var prop = GetSwitchProperty(property);
-                if (prop == null) {
+                if (sign == 0) {
+                    StopAxisMotion(axis);
                     return;
                 }
 
-                if (sign == 0) {
-                    // Stop this axis — only send if it was actually moving.
-                    if (prop.Switches.Any(sw => sw.Value)) {
-                        ChangeAndSend(prop, () => {
-                            foreach (var sw in prop.Switches) {
-                                sw.Value = false;
-                            }
-                        });
-                    }
+                var prop = GetSwitchProperty(MotionProperty(axis));
+                ThrowIfCommandLost("Moving the mount");
+                if (prop == null) {
                     return;
                 }
 
@@ -915,14 +891,30 @@ namespace NINA.INDI.Devices {
                 string target = axis == TelescopeAxes.Primary
                     ? (sign > 0 ? "MOTION_EAST" : "MOTION_WEST")
                     : (sign > 0 ? "MOTION_NORTH" : "MOTION_SOUTH");
-                ChangeAndSend(prop, () => {
-                    foreach (var sw in prop.Switches) {
-                        sw.Value = (sw.Name == target);
-                    }
-                });
+                SendMove("Moving the mount", prop, sw => sw.Value = sw.Name == target);
             } catch (ArgumentException ex) {
                 throw new NotImplementedException(ex.Message, ex);
             }
+        }
+
+        private static string MotionProperty(TelescopeAxes axis) {
+            return axis == TelescopeAxes.Primary ? "TELESCOPE_MOTION_WE" : "TELESCOPE_MOTION_NS";
+        }
+
+        /// <summary>
+        /// Stops an axis. Not sent if it is known to be at rest.
+        /// </summary>
+        private void StopAxisMotion(TelescopeAxes axis) {
+            var what = axis == TelescopeAxes.Primary ? "Stopping the mount's RA axis" : "Stopping the mount's Dec axis";
+            var prop = GetSwitchProperty(MotionProperty(axis));
+            // Checked after the lookup: a lost connection removes the properties, which must not look like an axis at rest
+            ThrowIfCommandLost(what);
+            if (prop == null || IsKnownToRest(prop)) {
+                return;
+            }
+
+            // The answer to the move before the stop can still arrive now; it has the direction on
+            SendStop(what, prop, sw => sw.Value = false, p => p.Switches.All(sw => !sw.Value));
         }
 
         public void PulseGuide(GuideDirections direction, int duration) {
@@ -1242,6 +1234,9 @@ namespace NINA.INDI.Devices {
 
         public async Task SlewToCoordinatesTaskAsync(double ra, double dec, CancellationToken ct = default) {
             const int maxSlewAttempts = 2;
+            // Cancelled before anything was sent, e.g. while waiting for another slew: there is nothing to abort either
+            ct.ThrowIfCancellationRequested();
+
             try {
                 GotoSent sent = default;
                 for (int attempt = 1; ; attempt++) {
@@ -1306,11 +1301,15 @@ namespace NINA.INDI.Devices {
             }
         }
 
-        // Stops the mount after a cancelled or timed out slew; a failure is only logged, the cancellation or timeout goes on.
+        // Stops the mount after a cancelled or timed out slew. The cancellation or timeout goes on after a failure, so a
+        // stop that was not sent or not confirmed is shown here.
         private void AbortSlewQuietly(string what, string ending = "cancelled") {
             try {
                 Logger.Info($"[{DeviceName}] {what} {ending}, aborting the mount's motion");
                 AbortSlew();
+            } catch (INDICommandException ex) {
+                Logger.Error($"[{DeviceName}] Could not abort the mount's motion after the {what} {ending}: {ex.Message}");
+                Notification.ShowError(ex.Message);
             } catch (Exception ex) {
                 Logger.Warning($"[{DeviceName}] Could not abort the mount's motion after the {what} {ending}: {ex.Message}");
             }
@@ -1393,6 +1392,9 @@ namespace NINA.INDI.Devices {
         }
 
         public async Task SlewToAltAzTaskAsync(double azimuth, double altitude, CancellationToken ct = default) {
+            // Cancelled before anything was sent, e.g. while waiting for another slew: there is nothing to abort either
+            ct.ThrowIfCancellationRequested();
+
             try {
                 // Captured BEFORE the send: the busy-start loop below must distinguish a
                 // fresh driver response from state left over by an earlier operation (same

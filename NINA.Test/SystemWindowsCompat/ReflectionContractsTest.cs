@@ -37,11 +37,13 @@ namespace NINA.Test.SystemWindowsCompat {
             Assert.That(instanceProperty, Is.Not.Null,
                 "DialogService.CloseDialog requires a public static 'Instance' property");
 
-            var clearMethod = type.GetMethod("ClearDialogAsync");
+            var clearMethod = type.GetMethod("ClearClosedDialogsAsync");
             Assert.That(clearMethod, Is.Not.Null,
-                "DialogService.CloseDialog requires a public 'ClearDialogAsync' method");
+                "DialogService.CloseDialog requires a public 'ClearClosedDialogsAsync' method");
             Assert.That(clearMethod!.ReturnType.IsAssignableTo(typeof(Task)), Is.True,
                 "DialogService awaits the result as a Task");
+            Assert.That(clearMethod.GetParameters().Select(parameter => parameter.ParameterType), Is.EqualTo(new[] { typeof(string), typeof(int) }),
+                "DialogService passes the content type and the highest closed dialog id");
         }
 
         [Test]

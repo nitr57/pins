@@ -748,6 +748,8 @@ namespace NINA.Equipment.Equipment.MyTelescope {
         public void StopSlew() {
             try {
                 if (CanSlew) {
+                    // Also covers a device that is already gone after the loss
+                    ThrowIfServerConnectionLost("Stopping the mount");
                     device.AbortSlew();
                 }
             } catch (NotImplementedException) {
