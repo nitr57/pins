@@ -548,6 +548,14 @@ namespace NINA.WPF.Base.ViewModel.Equipment.Dome {
                         var waitForUpdate = updateTimer.WaitForNextUpdate(cancellationToken);
                         await CoreUtil.Wait(TimeSpan.FromSeconds(this.profileService.ActiveProfile.DomeSettings.SettleTimeSeconds), true, cancellationToken, progress, Loc.Instance["LblSettle"]);
                         await waitForUpdate;
+
+                        // The driver may return without the shutter being closed (e.g. ASCOM only logs that it is still open)
+                        if (!DomeInfo.Connected || DomeInfo.ShutterStatus != ShutterState.ShutterClosed) {
+                            Logger.Error($"Dome shutter was ordered to close, but is not closed. Dome connected: {DomeInfo.Connected}. Shutter state is now {DomeInfo.ShutterStatus}");
+                            Notification.ShowError(ShutterNotClosedMessage());
+                            return false;
+                        }
+
                         Logger.Info($"Closed dome shutter. Shutter state after closing {DomeInfo.ShutterStatus}");
                         await (Closed?.InvokeAsync(this, new EventArgs()) ?? Task.CompletedTask);
                         return true;
@@ -563,6 +571,16 @@ namespace NINA.WPF.Base.ViewModel.Equipment.Dome {
                 Notification.ShowError(Loc.Instance["LblDomeNotConnectedError"]);
                 return false;
             }
+        }
+
+        private string ShutterNotClosedMessage() {
+            if (!DomeInfo.Connected) {
+                return Loc.Instance["LblDomeNotConnectedError"];
+            }
+
+            return DomeInfo.ShutterStatus == ShutterState.ShutterOpen
+                ? Loc.Instance["LblDomeCloseShutterStillOpen"]
+                : $"{Loc.Instance["LblDomeShutterClose"]}: {Loc.Instance["LblDomeShutterStatus"]} {TypeDescriptor.GetConverter(typeof(ShutterState)).ConvertToString(DomeInfo.ShutterStatus)}";
         }
 
         private Task<bool> ParkVM() {

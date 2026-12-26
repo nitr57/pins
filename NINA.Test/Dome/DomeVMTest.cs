@@ -63,6 +63,9 @@ namespace NINA.Test.Dome {
         private bool domeAtHome;
         private bool domeSlewing;
         private bool domeDriverFollowing;
+        private int closedCount;
+        private Func<Dictionary<string, object>> getValues;
+        private Action<Dictionary<string, object>> updateValues;
 
         [SetUp]
         public void Init() {
@@ -98,6 +101,10 @@ namespace NINA.Test.Dome {
             mockDeviceUpdateTimerFactory = new Mock<IDeviceUpdateTimerFactory>();
             mockDeviceUpdateTimerFactory
                 .Setup(x => x.Create(It.IsAny<Func<Dictionary<string, object>>>(), It.IsAny<Action<Dictionary<string, object>>>(), It.IsAny<double>(), It.IsAny<string>()))
+                .Callback<Func<Dictionary<string, object>>, Action<Dictionary<string, object>>, double, string>((get, update, _, _) => {
+                    getValues = get;
+                    updateValues = update;
+                })
                 .Returns(mockDeviceUpdateTimer.Object);
             mockResourceDictionary = new Mock<IApplicationResourceDictionary>();
             mockProfileService.SetupProperty(p => p.ActiveProfile.DomeSettings.Id);
@@ -205,10 +212,85 @@ namespace NINA.Test.Dome {
         public async Task Test_CloseShutter_IfEnabled() {
             domeCanSetShutter = true;
             var sut = await CreateSUT();
-            mockDome.Setup(x => x.CloseShutter(It.IsAny<CancellationToken>())).Returns(Task.CompletedTask).Verifiable();
+            CountClosed(sut);
+            mockDome.Setup(x => x.CloseShutter(It.IsAny<CancellationToken>()))
+                .Callback(() => PollAfterClose(ShutterState.ShutterClosed))
+                .Returns(Task.CompletedTask).Verifiable();
             var result = await sut.CloseShutter(CancellationToken.None);
             Assert.That(result, Is.True);
+            Assert.That(closedCount, Is.EqualTo(1));
             mockDome.Verify();
+        }
+
+        // What the driver reports once its CloseShutter has returned without an exception: still open (AscomDome only logs
+        // it), an error, and a shutter that was stopped on its way (no state, or reported as moving)
+        [TestCase(ShutterState.ShutterOpen)]
+        [TestCase(ShutterState.ShutterError)]
+        [TestCase(ShutterState.ShutterNone)]
+        [TestCase(ShutterState.ShutterClosing)]
+        public async Task Test_CloseShutter_NotClosedAfterwards_ReportsFailure(ShutterState stateAfterClosing) {
+            var sut = await CreateSUT();
+            CountClosed(sut);
+            mockDome.Setup(x => x.CloseShutter(It.IsAny<CancellationToken>()))
+                .Callback(() => PollAfterClose(stateAfterClosing))
+                .Returns(Task.CompletedTask);
+
+            var result = await sut.CloseShutter(CancellationToken.None);
+
+            Assert.That(result, Is.False);
+            Assert.That(closedCount, Is.Zero);
+            mockDome.Verify(x => x.CloseShutter(It.IsAny<CancellationToken>()), Times.Once, "a failed close is not repeated");
+        }
+
+        [Test]
+        public async Task Test_CloseShutter_StoppedWhileClosing_ReportsFailure() {
+            var sut = await CreateSUT();
+            CountClosed(sut);
+            var closing = new TaskCompletionSource();
+            mockDome.Setup(x => x.CloseShutter(It.IsAny<CancellationToken>()))
+                .Callback(() => domeShutterState = ShutterState.ShutterClosing)
+                .Returns(closing.Task);
+            mockDome.Setup(x => x.StopAll()).Returns(Task.CompletedTask);
+
+            var close = sut.CloseShutter(CancellationToken.None);
+            sut.StopCommand.Execute(null);
+            PollAfterClose(ShutterState.ShutterOpen);
+            closing.SetResult();
+
+            Assert.That(await close, Is.False);
+            Assert.That(closedCount, Is.Zero);
+        }
+
+        [Test]
+        public async Task Test_CloseShutter_DisconnectedWhileClosing_ReportsFailure() {
+            var sut = await CreateSUT();
+            CountClosed(sut);
+            var closing = new TaskCompletionSource();
+            mockDome.Setup(x => x.CloseShutter(It.IsAny<CancellationToken>())).Returns(closing.Task);
+
+            var close = sut.CloseShutter(CancellationToken.None);
+            domeConnected = false;
+            await sut.Disconnect();
+            closing.SetResult();
+
+            Assert.That(await close, Is.False);
+            Assert.That(closedCount, Is.Zero);
+        }
+
+        // The last known state can still be "closed" when the connection drops: that is no proof
+        [Test]
+        public async Task Test_CloseShutter_ConnectionLost_DoesNotTrustTheLastState() {
+            var sut = await CreateSUT();
+            CountClosed(sut);
+            mockDome.Setup(x => x.CloseShutter(It.IsAny<CancellationToken>()))
+                .Callback(() => {
+                    domeConnected = false;
+                    PollAfterClose(ShutterState.ShutterClosed);
+                })
+                .Returns(Task.CompletedTask);
+
+            Assert.That(await sut.CloseShutter(CancellationToken.None), Is.False);
+            Assert.That(closedCount, Is.Zero);
         }
 
         [Test]
@@ -237,6 +319,24 @@ namespace NINA.Test.Dome {
             var result = await sut.Park(CancellationToken.None);
             Assert.That(result, Is.False);
             mockDome.Verify(x => x.Park(It.IsAny<CancellationToken>()), Times.Never);
+        }
+
+        private void CountClosed(DomeVM sut) {
+            closedCount = 0;
+            sut.Closed += (_, _) => {
+                closedCount++;
+                return Task.CompletedTask;
+            };
+        }
+
+        /// <summary>
+        /// The device reports <paramref name="state"/> from now on, and the update that CloseShutter waits for reads it.
+        /// </summary>
+        private void PollAfterClose(ShutterState state) {
+            domeShutterState = state;
+            mockDeviceUpdateTimer.Setup(x => x.WaitForNextUpdate(It.IsAny<CancellationToken>()))
+                .Callback(() => updateValues(getValues()))
+                .Returns(Task.CompletedTask);
         }
     }
 }
