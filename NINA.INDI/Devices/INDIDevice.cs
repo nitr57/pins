@@ -249,6 +249,19 @@ namespace NINA.INDI.Devices
         }
 
         /// <summary>
+        /// <see cref="ThrowIfServerConnectionLost"/> for stops and moves: whoever catches the exception must be able to tell
+        /// that the device may still be moving.
+        /// </summary>
+        /// <exception cref="INDICommandException">The connection to the INDI server was lost</exception>
+        protected void ThrowIfCommandLost(string what)
+        {
+            if (_serverConnectionLost)
+            {
+                throw new INDICommandException($"{what} failed: the connection to the INDI server was lost. Check whether the device still moves");
+            }
+        }
+
+        /// <summary>
         /// Sends a command that moves the device. Unlike <see cref="ChangeAndSend"/> it throws when the command could not be
         /// sent. It doesn't wait for an answer: drivers don't answer a repeated move in the same direction.
         /// </summary>
@@ -282,7 +295,7 @@ namespace NINA.INDI.Devices
             try
             {
                 // Checked after registering: a loss from here on ends the wait
-                ThrowIfServerConnectionLost(what);
+                ThrowIfCommandLost(what);
 
                 var before = ChangeSwitches(prop, change, out var xml);
                 if (!INDIClient.Instance.SendElement(xml))
@@ -300,7 +313,7 @@ namespace NINA.INDI.Devices
 
                 if (!wait.Answer.Task.Result)
                 {
-                    ThrowIfServerConnectionLost(what);
+                    ThrowIfCommandLost(what);
                     throw new INDICommandException($"{what} failed: the driver reported an error. Check whether the device still moves");
                 }
             }

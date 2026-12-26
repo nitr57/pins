@@ -624,7 +624,7 @@ namespace NINA.INDI.Devices {
             // in no driver, so aborts were silently skipped by the element guard.
             var prop = GetSwitchProperty("TELESCOPE_ABORT_MOTION");
             // Checked after the lookup: a lost connection removes the properties, which must not look like a mount without abort
-            ThrowIfServerConnectionLost("Stopping the mount");
+            ThrowIfCommandLost("Stopping the mount");
             if (prop == null) {
                 throw new NotImplementedException("Switch property 'TELESCOPE_ABORT_MOTION' not found");
             }
@@ -823,7 +823,7 @@ namespace NINA.INDI.Devices {
                 }
 
                 Logger.Debug($"INDITelescope.MoveAxis: axis={axis}, rate={rate}, absRate={absRate}");
-                ThrowIfServerConnectionLost(rate == 0 ? "Stopping the mount" : "Moving the mount");
+                ThrowIfCommandLost(rate == 0 ? "Stopping the mount" : "Moving the mount");
 
                 switch (axis) {
                     case TelescopeAxes.Primary:
@@ -882,7 +882,7 @@ namespace NINA.INDI.Devices {
                 }
 
                 var prop = GetSwitchProperty(MotionProperty(axis));
-                ThrowIfServerConnectionLost("Moving the mount");
+                ThrowIfCommandLost("Moving the mount");
                 if (prop == null) {
                     return;
                 }
@@ -908,7 +908,7 @@ namespace NINA.INDI.Devices {
             var what = axis == TelescopeAxes.Primary ? "Stopping the mount's RA axis" : "Stopping the mount's Dec axis";
             var prop = GetSwitchProperty(MotionProperty(axis));
             // Checked after the lookup: a lost connection removes the properties, which must not look like an axis at rest
-            ThrowIfServerConnectionLost(what);
+            ThrowIfCommandLost(what);
             if (prop == null || IsKnownToRest(prop)) {
                 return;
             }

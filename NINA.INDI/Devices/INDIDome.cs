@@ -324,7 +324,7 @@ namespace NINA.INDI.Devices {
             const string what = "Stopping the dome";
             var prop = GetSwitchProperty("DOME_ABORT_MOTION");
             // Checked after the lookup: a lost connection removes the properties, which must not look like a dome without abort
-            ThrowIfServerConnectionLost(what);
+            ThrowIfCommandLost(what);
             if (!Connected) {
                 throw new INDICommandException($"{what} failed: the dome is not connected");
             }

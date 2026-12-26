@@ -82,7 +82,7 @@ namespace NINA.Test.INDI {
             main.Close();
             var watch = Stopwatch.StartNew();
 
-            Assert.That(() => stop(telescope), Throws.InstanceOf<InvalidOperationException>());
+            Assert.That(() => stop(telescope), Throws.TypeOf<INDICommandException>());
             Assert.That(watch.Elapsed, Is.LessThan(TimeSpan.FromSeconds(3)), "the loss ends the wait, not its timeout");
         }
 
@@ -93,7 +93,7 @@ namespace NINA.Test.INDI {
             main.Close();
             await WaitUntilAsync(() => telescope.ServerConnectionLost, "the loss is noticed");
 
-            Assert.That(() => stop(telescope), Throws.InstanceOf<InvalidOperationException>().With.Message.Contains("lost"));
+            Assert.That(() => stop(telescope), Throws.TypeOf<INDICommandException>().With.Message.Contains("lost"));
         }
 
         [TestCaseSource(nameof(MountStops))]
@@ -263,7 +263,7 @@ namespace NINA.Test.INDI {
             main.Close();
             var watch = Stopwatch.StartNew();
 
-            Assert.That(dome.Abort, Throws.InstanceOf<InvalidOperationException>());
+            Assert.That(dome.Abort, Throws.TypeOf<INDICommandException>());
             Assert.That(watch.Elapsed, Is.LessThan(TimeSpan.FromSeconds(3)));
         }
 
@@ -274,7 +274,7 @@ namespace NINA.Test.INDI {
             main.Close();
             await WaitUntilAsync(() => dome.ServerConnectionLost, "the loss is noticed");
 
-            Assert.That(dome.Abort, Throws.InstanceOf<InvalidOperationException>());
+            Assert.That(dome.Abort, Throws.TypeOf<INDICommandException>());
         }
 
         [Test]
