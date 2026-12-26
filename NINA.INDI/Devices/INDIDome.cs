@@ -199,6 +199,15 @@ namespace NINA.INDI.Devices {
                 p => _shutterState == ShutterState.ShutterClosing || p?.State == PropertyState.Busy, ct);
 
             ThrowIfServerConnectionLost("Closing the dome shutter");
+
+            // The motion also ends when the shutter was stopped on its way or is still open. Shown here as well: the
+            // closing on unsafe conditions has nobody who sees the exception
+            if (_shutterState != ShutterState.ShutterClosed) {
+                var message = $"The dome shutter was ordered to close, but is not closed ({_shutterState})";
+                Logger.Error($"INDIDome: {message}");
+                Notification.ShowError(message);
+                throw new InvalidOperationException(message);
+            }
         }
 
         public async Task Park(CancellationToken ct) {
