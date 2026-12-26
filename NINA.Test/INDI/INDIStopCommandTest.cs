@@ -188,6 +188,36 @@ namespace NINA.Test.INDI {
         }
 
         [Test]
+        public async Task A_move_started_while_a_stop_waits_is_not_overwritten_when_that_stop_times_out() {
+            var telescope = await MovingNorthAsync();
+            telescope.StopAnswerTimeout = TimeSpan.FromSeconds(1);
+            var before = Commands();
+
+            var stop = Task.Run(() => telescope.MoveAxisDirection(TelescopeAxes.Secondary, 0));
+            await WaitUntilAsync(() => Commands() > before, "the stop is sent");
+            telescope.MoveAxisDirection(TelescopeAxes.Secondary, -1);
+
+            Assert.That(async () => await stop.WaitAsync(Timeout), Throws.TypeOf<INDICommandException>());
+            var motion = telescope.GetSwitchProperty("TELESCOPE_MOTION_NS");
+            Assert.That(motion.Switches.Single(sw => sw.Value).Name, Is.EqualTo("MOTION_SOUTH"));
+        }
+
+        [Test]
+        public async Task An_answer_counts_when_the_property_was_defined_anew_just_before_the_stop() {
+            StopProbe probe = null!;
+            var telescope = await RegisterTelescopeAsync(info => probe = new StopProbe(info));
+            var old = telescope.GetSwitchProperty("TELESCOPE_ABORT_MOTION");
+            main.Send(DefineAbort(Mount, "TELESCOPE_ABORT_MOTION"));
+            await WaitUntilAsync(() => !ReferenceEquals(telescope.GetSwitchProperty("TELESCOPE_ABORT_MOTION"), old), "the property is defined anew");
+
+            var stop = Task.Run(() => probe.Stop(old));
+            await main.WaitForAsync("name=\"TELESCOPE_ABORT_MOTION\">", Timeout);
+            main.Send(SetAbort(Mount, "TELESCOPE_ABORT_MOTION", "Ok"));
+
+            Assert.That(async () => await stop.WaitAsync(Timeout), Throws.Nothing);
+        }
+
+        [Test]
         public async Task An_axis_at_rest_is_not_stopped_again() {
             var telescope = await RegisterTelescopeAsync();
             var before = Commands();
@@ -319,6 +349,11 @@ namespace NINA.Test.INDI {
             Assert.That(async () => await dome.StopAll(), Throws.TypeOf<INDICommandException>());
             Assert.That(async () => await dome.StopSlewing(), Throws.TypeOf<INDICommandException>());
             Assert.That(async () => await dome.StopShutter(), Throws.TypeOf<INDICommandException>());
+        }
+
+        /// <summary>Stops with a property that was looked up earlier, as a caller that a new definition overtook does.</summary>
+        private sealed class StopProbe(INDIDeviceInfo info) : INDITelescope(info) {
+            public void Stop(INDISwitchProperty prop) => SendStop("Stopping", prop, sw => sw.Value = true, _ => true);
         }
 
         private sealed class TestIndiTelescope : IndiTelescope {

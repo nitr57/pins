@@ -243,7 +243,7 @@ namespace NINA.INDI.Devices
 
         private sealed class StopWait
         {
-            public INDISwitchProperty Property;
+            public string PropertyName;
             public Func<INDISwitchProperty, bool> Stopped;
             public readonly TaskCompletionSource<bool> Answer = new(TaskCreationOptions.RunContinuationsAsynchronously);
         }
@@ -268,10 +268,10 @@ namespace NINA.INDI.Devices
         /// <exception cref="INDICommandException">The command was not sent</exception>
         protected void SendMove(string what, INDISwitchProperty prop, Action<INDISwitch> change)
         {
-            var before = ChangeSwitches(prop, change, out var xml);
+            var before = ChangeSwitches(ref prop, change, out var sent, out var xml);
             if (!INDIClient.Instance.SendElement(xml))
             {
-                RestoreSwitches(prop, before);
+                RestoreSwitches(prop, before, sent);
                 throw new INDICommandException($"{what} failed: the command could not be sent to the INDI server");
             }
         }
@@ -286,7 +286,7 @@ namespace NINA.INDI.Devices
         protected void SendStop(string what, INDISwitchProperty prop, Action<INDISwitch> change, Func<INDISwitchProperty, bool> stopped)
         {
             // Registered before sending, so an answer can't arrive before anyone waits for it
-            var wait = new StopWait { Property = prop, Stopped = stopped };
+            var wait = new StopWait { PropertyName = prop.Name, Stopped = stopped };
             lock (_asyncOperationsLock)
             {
                 _stopWaits.Add(wait);
@@ -297,16 +297,15 @@ namespace NINA.INDI.Devices
                 // Checked after registering: a loss from here on ends the wait
                 ThrowIfCommandLost(what);
 
-                var before = ChangeSwitches(prop, change, out var xml);
+                var before = ChangeSwitches(ref prop, change, out var sent, out var xml);
                 if (!INDIClient.Instance.SendElement(xml))
                 {
-                    RestoreSwitches(prop, before);
+                    RestoreSwitches(prop, before, sent);
                     throw new INDICommandException($"{what} failed: the command could not be sent to the INDI server");
                 }
 
-                if (!wait.Answer.Task.Wait(StopAnswerTimeout))
+                if (!wait.Answer.Task.Wait(StopAnswerTimeout) && !AnsweredAfterAll(wait, prop, before, sent))
                 {
-                    RestoreSwitches(prop, before);
                     Logger.Error($"[{DeviceName}] {what}: no answer to {prop.Name} within {StopAnswerTimeout.TotalSeconds:F0} s");
                     throw new INDICommandException($"{what} is not confirmed: the driver did not answer within {StopAnswerTimeout.TotalSeconds:F0} s. Check whether the device still moves");
                 }
@@ -326,6 +325,21 @@ namespace NINA.INDI.Devices
             }
         }
 
+        // The answer can arrive just as the wait runs out; checked under the lock it is applied under, before restoring
+        private bool AnsweredAfterAll(StopWait wait, INDISwitchProperty prop, bool[] before, bool[] sent)
+        {
+            var answered = false;
+            INDIClient.RunUnderPropertyLock(() =>
+            {
+                answered = wait.Answer.Task.IsCompleted;
+                if (!answered)
+                {
+                    RestoreSwitches(prop, before, sent);
+                }
+            });
+            return answered;
+        }
+
         /// <summary>
         /// Whether all switches of a motion property are off because the driver said so. Not after an Alert, when the driver
         /// may have failed to stop, and not while a stop waits: the switches are already off then, but nothing is confirmed.
@@ -339,53 +353,69 @@ namespace NINA.INDI.Devices
                 lock (_asyncOperationsLock)
                 {
                     rests = motion.Switches.All(sw => !sw.Value) && motion.State != PropertyState.Alert
-                        && _stopWaits.All(w => w.Property.Name != motion.Name);
+                        && _stopWaits.All(w => w.PropertyName != motion.Name);
                 }
             });
             return rests;
         }
 
-        private static bool[] ChangeSwitches(INDISwitchProperty prop, Action<INDISwitch> change, out System.Xml.Linq.XElement xml)
+        /// <summary>
+        /// Changes the switches and returns what they were before. A new definition can have replaced
+        /// <paramref name="prop"/> since the caller looked it up; the current one is changed and returned then.
+        /// </summary>
+        private bool[] ChangeSwitches(ref INDISwitchProperty prop, Action<INDISwitch> change, out bool[] sent, out System.Xml.Linq.XElement xml)
         {
+            var current = prop;
             bool[] before = null;
+            bool[] after = null;
             System.Xml.Linq.XElement element = null;
             INDIClient.RunUnderPropertyLock(() =>
             {
-                before = prop.Switches.Select(sw => sw.Value).ToArray();
-                foreach (var sw in prop.Switches)
+                current = GetSwitchProperty(current.Name) ?? current;
+                before = Values(current);
+                foreach (var sw in current.Switches)
                 {
                     change(sw);
                 }
-                element = prop.ToXml();
+                after = Values(current);
+                element = current.ToXml();
             });
+            prop = current;
+            sent = after;
             xml = element;
             return before;
         }
 
-        private static void RestoreSwitches(INDISwitchProperty prop, bool[] before)
+        private static bool[] Values(INDISwitchProperty prop) => prop.Switches.Select(sw => sw.Value).ToArray();
+
+        /// <summary>
+        /// Puts the values from before a failed command back, unless the driver or another command has changed the property
+        /// since: that is newer.
+        /// </summary>
+        private void RestoreSwitches(INDISwitchProperty prop, bool[] before, bool[] sent)
         {
             INDIClient.RunUnderPropertyLock(() =>
             {
-                for (var i = 0; i < before.Length && i < prop.Switches.Count; i++)
+                if (!ReferenceEquals(GetSwitchProperty(prop.Name), prop) || !Values(prop).SequenceEqual(sent))
+                {
+                    return;
+                }
+
+                for (var i = 0; i < before.Length; i++)
                 {
                     prop.Switches[i].Value = before[i];
                 }
             });
         }
 
-        // Called for every switch update, under the property lock
-        private void AnswerStops(INDISwitchProperty p)
+        // Called under the property lock for every update the driver sends, not for a definition: that is no answer
+        internal void AnswerStops(INDISwitchProperty p)
         {
             lock (_asyncOperationsLock)
             {
-                foreach (var wait in _stopWaits.Where(w => w.Property.Name == p.Name))
+                foreach (var wait in _stopWaits.Where(w => w.PropertyName == p.Name))
                 {
-                    if (!ReferenceEquals(wait.Property, p))
-                    {
-                        // Defined anew because someone asked for the properties, not an answer; answers now update this one
-                        wait.Property = p;
-                    }
-                    else if (p.State == PropertyState.Alert)
+                    if (p.State == PropertyState.Alert)
                     {
                         wait.Answer.TrySetResult(false);
                     }
@@ -1470,7 +1500,6 @@ namespace NINA.INDI.Devices
                 Logger.Info($"        {s.Name}, {s.Label}, {s.Value}");
             }
             */
-            AnswerStops(p);
 
             // Track CONNECTION failures to prevent spurious DISCONNECT attempts
             if (p.Name == "CONNECTION")

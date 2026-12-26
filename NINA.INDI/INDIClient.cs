@@ -1809,8 +1809,10 @@ namespace NINA.INDI {
                             if (GetStoredProperty(deviceName, propertyName) is INDISwitchProperty sp) {
                                 INDIProtocolParser.UpdateSwitchProperty(sp, element);
                                 if (_registeredDevices.TryGetValue(deviceName, out var setSwDevices)) {
-                                    foreach (var deviceInstance in setSwDevices)
+                                    foreach (var deviceInstance in setSwDevices) {
+                                        deviceInstance.AnswerStops(sp);
                                         deviceInstance.OnSwitchPropertyUpdated(sp);
+                                    }
                                 }
                             }
                             break;
