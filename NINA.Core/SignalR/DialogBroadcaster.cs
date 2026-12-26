@@ -20,6 +20,7 @@ using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
+using System.Windows;
 
 namespace NINA.Core.SignalR {
     /// <summary>
@@ -35,9 +36,6 @@ namespace NINA.Core.SignalR {
         private static readonly SemaphoreSlim _broadcastLock = new SemaphoreSlim(1, 1);
         private static readonly ConcurrentDictionary<string, long> _clearSequences = new();
         private static long _globalSequence = 0;
-
-        // Per content type the highest dialog id that is closed (see ClearClosedDialogsAsync). Only used under _broadcastLock.
-        private static readonly Dictionary<string, int> _closedThroughDialogIds = new();
 
         public DialogBroadcaster(IHubContext<DialogHub> hubContext) {
             _hubContext = hubContext;
@@ -76,7 +74,8 @@ namespace NINA.Core.SignalR {
                                 return;
                             }
 
-                            if (data.DialogId > 0 && _closedThroughDialogIds.TryGetValue(data.ContentType, out var closedThrough) && data.DialogId <= closedThrough) {
+                            // Closed since the caller read its content; it must not replace another dialog of the type
+                            if (data.DialogId > 0 && DialogService.GetDialog(data.DialogId) == null) {
                                 Logger.Debug($"[DialogBroadcaster] Suppressing ReceiveDialog for the closed {data.ContentType} dialog {data.DialogId}");
                                 return;
                             }
@@ -155,10 +154,6 @@ namespace NINA.Core.SignalR {
                     Task send;
                     await _broadcastLock.WaitAsync();
                     try {
-                        if (!_closedThroughDialogIds.TryGetValue(contentType, out var closedThrough) || closedThrough < closedThroughDialogId) {
-                            _closedThroughDialogIds[contentType] = closedThroughDialogId;
-                        }
-
                         if (_activeDialogs.TryGetValue(contentType, out var active) && active.DialogId > closedThroughDialogId) {
                             // The clients already show the newer dialog in place of the closed one
                             Logger.Debug($"[DialogBroadcaster] Not clearing {contentType}: dialog {active.DialogId} was opened after the closed one ({closedThroughDialogId})");

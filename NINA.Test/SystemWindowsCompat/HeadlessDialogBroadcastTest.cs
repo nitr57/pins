@@ -281,6 +281,44 @@ namespace NINA.Test.SystemWindowsCompat {
         }
 
         [Test]
+        public async Task ALateBroadcastOfAClosedDialog_DoesNotReplaceTheOneOpenedBeforeItClosed() {
+            int first = DialogService.RegisterDialog("first", "", typeof(ValueVM).FullName);
+            int second = DialogService.RegisterDialog("second", "", typeof(ValueVM).FullName);
+            await DialogBroadcaster.Instance.BroadcastDialogAsync(Data(second, "second"));
+            // Not cleared, since the second one is open
+            DialogService.CloseDialog(first);
+
+            await DialogBroadcaster.Instance.BroadcastDialogAsync(Data(first, "first"));
+
+            Assert.That(ActiveTitle(), Is.EqualTo("second"));
+            Assert.That(Messages(), Has.No.Member("ReceiveDialog first"));
+            DialogService.CloseDialog(second);
+        }
+
+        [Test]
+        public async Task ALateBroadcastOfAClosedDialog_AheadOfItsClear_DoesNotHideTheNextOne() {
+            // The late update runs in the result callback, so before the close starts its clear
+            int second = 0;
+            int first = 0;
+            first = DialogService.RegisterDialog(new DialogService.DialogInfo {
+                Title = "first",
+                ContentType = typeof(ValueVM).FullName,
+                ResultCallback = _ => {
+                    second = DialogService.RegisterDialog("second", "", typeof(ValueVM).FullName);
+                    DialogBroadcaster.Instance.BroadcastDialogAsync(Data(second, "second")).Wait();
+                    DialogBroadcaster.Instance.BroadcastDialogAsync(Data(first, "first")).Wait();
+                }
+            });
+
+            DialogService.CloseDialog(first);
+            await Task.Delay(300);
+
+            Assert.That(ActiveTitle(), Is.EqualTo("second"));
+            Assert.That(Messages().Last(), Is.EqualTo("ReceiveDialog second"));
+            DialogService.CloseDialog(second);
+        }
+
+        [Test]
         public async Task OfTwoOpenDialogs_TheNewerIsClearedAlsoWhenTheOlderClosesLast() {
             int older = DialogService.RegisterDialog("older", "", typeof(ValueVM).FullName);
             int newer = DialogService.RegisterDialog("newer", "", typeof(ValueVM).FullName);
