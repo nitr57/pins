@@ -215,6 +215,18 @@ namespace NINA.Test.INDI {
         }
 
         [Test]
+        public async Task A_text_that_XML_cannot_carry_is_not_sent_and_keeps_the_connection() {
+            var telescope = await RegisterTelescopeAsync();
+            var text = new System.Xml.Linq.XElement("newTextVector", new System.Xml.Linq.XElement("oneText", "a\u0001b"));
+
+            Assert.That(client.SendElement(text), Is.False);
+
+            telescope.MoveAxisDirection(TelescopeAxes.Secondary, 1);
+            await main.WaitForAsync("name=\"TELESCOPE_MOTION_NS\">", Timeout);
+            Assert.That(telescope.ServerConnectionLost, Is.False);
+        }
+
+        [Test]
         public async Task A_cancelled_slew_stays_cancelled_when_its_abort_is_not_confirmed() {
             var telescope = await RegisterTelescopeAsync();
             telescope.StopAnswerTimeout = TimeSpan.FromMilliseconds(300);

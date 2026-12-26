@@ -652,6 +652,15 @@ namespace NINA.INDI {
                 return false;
             }
 
+            byte[] bytes;
+            try {
+                bytes = Encoding.UTF8.GetBytes(element.ToString(SaveOptions.DisableFormatting));
+            } catch (Exception ex) {
+                // e.g. a control character in a text: nothing was written, so the connection is still good
+                Logger.Error($"Not sent, the message can't be written as XML: {ex.Message}");
+                return false;
+            }
+
             lock (_operationLock) {
                 var stream = _stream;
                 var tcpClient = _tcpClient;
@@ -661,8 +670,6 @@ namespace NINA.INDI {
                 }
 
                 try {
-                    var xml = element.ToString(SaveOptions.DisableFormatting);
-                    var bytes = Encoding.UTF8.GetBytes(xml);
                     stream.Write(bytes, 0, bytes.Length);
                     stream.Flush();
                     return true;
