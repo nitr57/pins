@@ -31,6 +31,12 @@ namespace NINA.Core.Model {
         public List<Dictionary<string, string>> Table { get; set; }
         public List<string> TableHeaders { get; set; }
         public List<string> AvailableCommands { get; set; }
+
+        /// <summary>
+        /// The DialogService id of the dialog this data belongs to, 0 if it has none. DialogBroadcaster tells an open
+        /// dialog from an already closed one of the same content type by it. Internal, so it is not sent to the clients.
+        /// </summary>
+        internal int DialogId { get; set; }
     }
 
     /// <summary>

@@ -20,6 +20,7 @@ using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
+using System.Windows;
 
 namespace NINA.Core.SignalR {
     /// <summary>
@@ -72,6 +73,13 @@ namespace NINA.Core.SignalR {
                                 Logger.Debug($"[DialogBroadcaster] Suppressing stale ReceiveDialog for {data.ContentType} (broadcastSeq={broadcastSeq}, clearSeq={clearSeq})");
                                 return;
                             }
+
+                            // Closed since the caller read its content; it must not replace another dialog of the type
+                            if (data.DialogId > 0 && DialogService.GetDialog(data.DialogId) == null) {
+                                Logger.Debug($"[DialogBroadcaster] Suppressing ReceiveDialog for the closed {data.ContentType} dialog {data.DialogId}");
+                                return;
+                            }
+
                             _activeDialogs[data.ContentType] = data;
                         }
 
@@ -122,6 +130,36 @@ namespace NINA.Core.SignalR {
                     Task send;
                     await _broadcastLock.WaitAsync();
                     try {
+                        _activeDialogs.TryRemove(contentType, out _);
+                        send = _hubContext.Clients.All.SendAsync("ClearDialog", contentType);
+                    } finally {
+                        _broadcastLock.Release();
+                    }
+
+                    await send;
+                }
+            } catch (Exception ex) {
+                Logger.Error($"Failed to clear dialog via SignalR: {ex.Message}");
+            }
+        }
+
+        /// <summary>
+        /// Clears the dialogs of a content type up to and including <paramref name="closedThroughDialogId"/>. DialogService
+        /// calls this (by reflection) after it closed the last open dialog of the type. The call runs later than the close,
+        /// so a newer dialog of the same type can be open by now: that one stays, whichever of the two gets here first.
+        /// </summary>
+        public async Task ClearClosedDialogsAsync(string contentType, int closedThroughDialogId) {
+            try {
+                if (_hubContext != null) {
+                    Task send;
+                    await _broadcastLock.WaitAsync();
+                    try {
+                        if (_activeDialogs.TryGetValue(contentType, out var active) && active.DialogId > closedThroughDialogId) {
+                            // The clients already show the newer dialog in place of the closed one
+                            Logger.Debug($"[DialogBroadcaster] Not clearing {contentType}: dialog {active.DialogId} was opened after the closed one ({closedThroughDialogId})");
+                            return;
+                        }
+
                         _activeDialogs.TryRemove(contentType, out _);
                         send = _hubContext.Clients.All.SendAsync("ClearDialog", contentType);
                     } finally {

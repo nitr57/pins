@@ -334,6 +334,7 @@ namespace NINA.Core.Utility.WindowService {
                                             var dialogData = new Model.DialogData {
                                                 Title = title ?? "Dialog",
                                                 ContentType = dialog.ContentType,
+                                                DialogId = dialogId,
                                                 Active = true,
                                                 Status = ExtractMessage(content),
                                                 Parameters = parameters,
@@ -398,6 +399,7 @@ namespace NINA.Core.Utility.WindowService {
                                             var dialogData = new Model.DialogData {
                                                 Title = title ?? "Dialog",
                                                 ContentType = dialog.ContentType,
+                                                DialogId = dialogId,
                                                 Active = true,
                                                 Status = ExtractMessage(content),
                                                 Parameters = parameters,
@@ -476,6 +478,7 @@ namespace NINA.Core.Utility.WindowService {
                             var dialogData = new Model.DialogData {
                                 Title = title ?? "Dialog",
                                 ContentType = dialog.ContentType,
+                                DialogId = dialogId,
                                 Active = true,
                                 Status = ExtractMessage(content),
                                 Parameters = parameters,
