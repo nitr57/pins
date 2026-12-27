@@ -95,7 +95,9 @@ namespace Astroasis.AstroasisSDK {
 
         [SecurityCritical]
         public static AOReturn FilterWheelScan(out int number, [Out] int[] ids) {
-            return OFWScan(out number, ids);
+            lock (NINA.Equipment.SDK.HidApiLock.SyncRoot) {
+                return OFWScan(out number, ids);
+            }
         }
 
         [SecurityCritical]

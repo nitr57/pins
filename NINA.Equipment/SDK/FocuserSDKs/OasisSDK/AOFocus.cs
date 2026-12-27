@@ -101,7 +101,9 @@ namespace Astroasis.AstroasisSDK {
 
         [SecurityCritical]
         public static AOReturn FocuserScan(out int number, [Out] int[] ids) {
-            return AOFocuserScan(out number, ids);
+            lock (NINA.Equipment.SDK.HidApiLock.SyncRoot) {
+                return AOFocuserScan(out number, ids);
+            }
         }
 
         [SecurityCritical]
