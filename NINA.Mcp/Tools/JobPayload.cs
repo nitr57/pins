@@ -8,8 +8,8 @@ namespace NINA.Mcp.Tools;
 
 /// <summary>
 /// The one shape every job-related tool returns: <c>{ job: { id, kind, description, resource, state, startedAt,
-/// finishedAt, outcome }, next }</c>. <c>outcome</c> (success, message, data) is present once the job finished;
-/// <c>next</c> tells the model what to do.
+/// finishedAt, outcome }, next }</c>. <c>outcome</c> (success, message, data; for a failure also code and action) is present
+/// once the job finished; <c>next</c> tells the model what to do unless the job succeeded.
 /// </summary>
 public static class JobPayload {
 
@@ -29,7 +29,7 @@ public static class JobPayload {
             description = job.Description,
             resource = job.Resource,
             state = job.State,
-            cancelRequested = job.CancelRequested,
+            cancelRequested = job.CancelRequested ? true : (bool?)null,
             startedAt = job.StartedAt,
             finishedAt = job.FinishedAt,
             outcome = job.Outcome is null
@@ -37,6 +37,8 @@ public static class JobPayload {
                 : new {
                     success = job.Outcome.Success,
                     message = job.Outcome.Message,
+                    code = job.Outcome.Success ? null : ErrorCodes.ToName(job.Outcome.Code),
+                    action = job.Outcome.Success ? null : ErrorCodes.ActionFor(job.Outcome.Code),
                     data = job.Outcome.Data
                 }
         };
@@ -80,16 +82,16 @@ public static class JobPayload {
     public static JobOutcome ToOutcome(OperationResult result, object? data = null) {
         return result.Success
             ? JobOutcome.Ok(result.Message, data)
-            : JobOutcome.Fail(result.Message, data);
+            : JobOutcome.Fail(result.Message, data, result.Code);
     }
 
-    private static string NextStep(JobInfo job) {
+    private static string? NextStep(JobInfo job) {
         return job.State switch {
             JobState.Running when job.CancelRequested =>
                 $"Cancellation was requested but the operation has not stopped yet. Poll get_job with id '{job.Id}'; if it "
                 + $"does not end, call cancel_job with abandon: true to release the {job.Resource ?? "job"} (the device may still be busy).",
             JobState.Running => $"Still running. Poll get_job with id '{job.Id}' (use wait_seconds to long-poll) or stop it with cancel_job.",
-            JobState.Succeeded => "Finished successfully.",
+            JobState.Succeeded => null,
             JobState.Cancelled => "The job was cancelled.",
             JobState.Abandoned => "The job was abandoned and its resource released, but the device may still be busy. Check get_status before using it.",
             _ => "The job failed; see outcome.message. Check get_status before retrying."

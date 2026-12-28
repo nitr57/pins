@@ -66,11 +66,11 @@ public sealed partial class NinaObservatory {
         var slot = SlotOf(kind);
 
         if (slot == null) {
-            return IndiSelectionResult.Fail($"The {Describe(kind)} has no INDI driver of its own.");
+            return IndiSelectionResult.Fail($"The {Describe(kind)} has no INDI driver of its own.", code: ErrorCode.NotSupported);
         }
 
         if (IsConnected(kind)) {
-            return IndiSelectionResult.Fail($"The {Describe(kind)} is connected. Disconnect it before choosing another driver.");
+            return IndiSelectionResult.Fail($"The {Describe(kind)} is connected. Disconnect it before choosing another driver.", code: ErrorCode.WrongState);
         }
 
         // Only a driver of the catalogue: the name ends up in a command for indiserver.
@@ -78,18 +78,18 @@ public sealed partial class NinaObservatory {
         var entry = drivers.FirstOrDefault(candidate => candidate.Name == driver);
 
         if (entry == null) {
-            return IndiSelectionResult.Fail($"There is no INDI driver '{driver}' on the pins box. Take a name from list_indi_drivers.");
+            return IndiSelectionResult.Fail($"There is no INDI driver '{driver}' on the pins box. Take a name from list_indi_drivers.", code: ErrorCode.NotFound);
         }
 
         if (ProblemOf(entry.State) is { } problem) {
-            return IndiSelectionResult.Fail($"INDI driver '{driver}' cannot be started: {problem}.");
+            return IndiSelectionResult.Fail($"INDI driver '{driver}' cannot be started: {problem}.", code: ErrorCode.WrongState);
         }
 
         try {
             // As "search again" in Touch-N-Stars: indiserver may have been installed, or the port freed, since its start failed.
             if (!await indi.EnsureServerAsync(cancellationToken)) {
                 return IndiSelectionResult.Fail(
-                    "The INDI server is not running, so no driver can be started. Nothing was changed. get_indi_setup names the reason.");
+                    "The INDI server is not running, so no driver can be started. Nothing was changed. get_indi_setup names the reason.", code: ErrorCode.WrongState);
             }
 
             slot.SetDriver(driver);
@@ -107,11 +107,11 @@ public sealed partial class NinaObservatory {
             }
 
             if (device != null && !devices.Contains(device)) {
-                return IndiSelectionResult.Fail($"{driver} reports no device '{device}'.", devices);
+                return IndiSelectionResult.Fail($"{driver} reports no device '{device}'.", devices, code: ErrorCode.NotFound);
             }
 
             if (device == null && devices.Count > 1) {
-                return IndiSelectionResult.Fail($"{driver} reports {devices.Count} devices. Repeat the call with indi_device set to one of them.", devices);
+                return IndiSelectionResult.Fail($"{driver} reports {devices.Count} devices. Repeat the call with indi_device set to one of them.", devices, code: ErrorCode.InvalidArgument);
             }
 
             device ??= devices[0];

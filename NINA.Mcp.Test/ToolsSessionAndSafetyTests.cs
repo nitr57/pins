@@ -320,7 +320,7 @@ public class ToolsSessionAndSafetyTests {
 
         Assert.That(second["id"]!.GetValue<string>(), Is.EqualTo(first["id"]!.GetValue<string>()));
         Assert.That(second["state"]!.GetValue<string>(), Is.EqualTo("running"));
-        Assert.That(second["cancelRequested"]!.GetValue<bool>(), Is.False, "the retry must not cancel the shutdown");
+        Assert.That(second.ContainsKey("cancelRequested"), Is.False, "the retry must not cancel the shutdown");
         Assert.That(catalog.Observatory.Calls.Count(call => call == "StopSequence"), Is.EqualTo(1));
         Assert.That(catalog.Observatory.Calls.Count(call => call == "StopSlew"), Is.EqualTo(0));
         Assert.That(catalog.Jobs.List().Count(job => job.Kind == "secure"), Is.EqualTo(1));

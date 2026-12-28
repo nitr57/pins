@@ -50,14 +50,21 @@ internal abstract class ObservatoryTool : McpTool {
 
     private readonly Lazy<ToolSchema> schema;
     private readonly Lazy<JsonObject> inputSchema;
+    private readonly Lazy<JsonObject> outputSchema;
 
     protected ObservatoryTool(IPinsObservatory observatory) {
         Observatory = observatory;
         schema = new Lazy<ToolSchema>(BuildSchema);
         inputSchema = new Lazy<JsonObject>(() => schema.Value.ToJson());
+        outputSchema = new Lazy<JsonObject>(() => OutputShape.ToSchema(Output));
     }
 
     public sealed override JsonObject InputSchema => inputSchema.Value;
+
+    public sealed override JsonObject OutputSchema => outputSchema.Value;
+
+    /// <summary>The <see cref="OutputShape"/> of the result.</summary>
+    protected virtual string Output => StartsJob ? OutputShape.Job : OutputShape.Operation;
 
     /// <summary>The declared arguments, including the automatically added <c>wait_seconds</c> and <c>force</c>.</summary>
     public ToolSchema Schema => schema.Value;
@@ -126,7 +133,7 @@ internal abstract class ObservatoryTool : McpTool {
     /// <summary>Success with <c>{ success: true, message, ... }</c>, or an error result with the message.</summary>
     protected static ToolCallResult FromOperation(OperationResult result) {
         if (!result.Success) {
-            return ToolCallResult.Error(result.Message);
+            return ToolCallResult.Error(result.Message, result.Code);
         }
 
         return ToolCallResult.Json(new {
@@ -160,13 +167,15 @@ internal abstract class ObservatoryTool : McpTool {
         if (Guard == SequenceGuard.Strict) {
             return ToolCallResult.Error(
                 $"Refused: {Name} is not possible while the advanced sequence is running. "
-                + "Stop the sequence first with stop_sequence (or stop_all in an emergency), then retry.");
+                + "Stop the sequence first with stop_sequence (or stop_all in an emergency), then retry.",
+                ErrorCode.SequenceRunning);
         }
 
         return ToolCallResult.Error(
             $"Refused: the advanced sequence is running and {Name} could interfere with it. "
             + "Check get_status / get_sequence, stop the sequence with stop_sequence, or retry with force: true only if the user "
-            + "explicitly wants this while the sequence runs.");
+            + "explicitly wants this while the sequence runs.",
+            ErrorCode.SequenceRunning);
     }
 
     /// <summary>
@@ -183,7 +192,8 @@ internal abstract class ObservatoryTool : McpTool {
         if (context.AskUser is null) {
             return ToolCallResult.Error(
                 $"Not done yet, the user has to agree first: {question} Ask the user, and only after a yes repeat the same call "
-                + "with confirm: true.");
+                + "with confirm: true.",
+                ErrorCode.ConfirmationRequired);
         }
 
         var details = LogText.Arguments(arguments.ToElement());
@@ -191,10 +201,11 @@ internal abstract class ObservatoryTool : McpTool {
         return await context.AskUser($"{question} ({Name} {details})", cancellationToken).ConfigureAwait(false) switch {
             // The answer may have taken minutes, in which a sequence may have started.
             UserAnswer.Accepted => CheckSequenceGuard(arguments),
-            UserAnswer.Declined => ToolCallResult.Error($"Not done: the user declined {Name}. Do not repeat it unless the user asks for it."),
+            UserAnswer.Declined => ToolCallResult.Error($"Not done: the user declined {Name}. Do not repeat it unless the user asks for it.", ErrorCode.Declined),
             _ => ToolCallResult.Error(
                 $"Not done: the user did not answer the question \"{question}\" Ask in the conversation, and only after a yes repeat "
-                + "the same call with confirm: true.")
+                + "the same call with confirm: true.",
+                ErrorCode.ConfirmationRequired)
         };
     }
 

@@ -37,6 +37,15 @@ internal sealed class GetSessionSummaryTool : ObservatoryTool {
         + "count; image_type all includes snapshots, flats and darks. Use it for the morning report and to decide whether a "
         + "target needs more time. The history starts empty after a pins restart. Side-effect free.";
 
+    protected override string Output =>
+        "{ frames: integer, integrationHours: number, from: string, to: string, imageTypesInHistory: object, truncated: "
+        + "boolean, groups: [{ target: string, filter: string, frames: integer, integrationHours: number, exposureSeconds: "
+        + "[number], first: string, last: string, hfr: { median: number, p90: number, best: number, worst: number }, "
+        + "starsMedian: number, fwhmPixelsMedian: number, eccentricityMedian: number, guidingRmsArcsec: { median: number, "
+        + "worst: number }, cameraTemperature: { min: number, max: number }, suspectFrames: [{ id: integer, time: string, "
+        + "hfr: number, stars: integer, guidingRmsArcsec: number, reason: string }], suspectCount: integer }], next: string "
+        + "}";
+
     public override ToolAnnotations Annotations => ToolAnnotations.Query;
 
     protected override void DefineArguments(ToolSchema arguments) {

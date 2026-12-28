@@ -34,6 +34,10 @@ internal sealed class ListIndiDriversTool : ObservatoryTool {
         + "every slot. problem says why a driver cannot be started. Choose one with select_indi_driver. rescan reads the "
         + "disk again after a driver package was installed. Side-effect free.";
 
+    protected override string Output =>
+        "{ total: integer, drivers: [{ name: string, label: string, devices: [string], detected: boolean, problem: string "
+        + "}] }";
+
     public override ToolAnnotations Annotations => ToolAnnotations.Query;
 
     protected override void DefineArguments(ToolSchema arguments) {
@@ -95,6 +99,10 @@ internal sealed class GetIndiSetupTool : ObservatoryTool {
         + "the active profile holds per device slot and whether that driver is still installed, and drivers that run without "
         + "having found a device. problems lists what is wrong and what to do about it. Call it when an INDI device cannot "
         + "be selected or connected, then get_indi_messages for what the drivers say. Side-effect free.";
+
+    protected override string Output =>
+        "{ serverState: string, startableDrivers: integer, selected: [{ device: string, driver: string, installed: "
+        + "boolean }], driversWithoutDevice: [string], problems: [string], serverLog: [string] }";
 
     public override ToolAnnotations Annotations => ToolAnnotations.Query;
 
@@ -205,7 +213,7 @@ internal sealed class SelectIndiDriverTool : ObservatoryTool {
                     selectedDevice = result.SelectedDevice
                 };
 
-                return result.Success ? JobOutcome.Ok(result.Message, data) : JobOutcome.Fail(result.Message, data);
+                return result.Success ? JobOutcome.Ok(result.Message, data) : JobOutcome.Fail(result.Message, data, result.Code);
             },
             cancellationToken);
     }
@@ -226,6 +234,9 @@ internal sealed class GetIndiMessagesTool : ObservatoryTool {
         "The newest messages the INDI drivers sent (connection errors, firmware versions, warnings of the hardware), oldest "
         + "first, with the driver's own UTC timestamp. Filter by INDI device name or by text. Use it when an INDI device "
         + "does not connect or misbehaves; read_log has pins' own view. Side-effect free.";
+
+    protected override string Output =>
+        "{ total: integer, messages: [{ time: string, device: string, text: string }] }";
 
     public override ToolAnnotations Annotations => ToolAnnotations.Query;
 

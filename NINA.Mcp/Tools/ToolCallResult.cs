@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 
+using NINA.Mcp.Observatory;
 using NINA.Mcp.Protocol;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -30,7 +31,26 @@ public sealed class ToolCallResult {
 
         var structured = node as JsonObject ?? new JsonObject { ["value"] = node };
 
+        // The serializer leaves out null members but keeps the null entries of a property bag.
+        RemoveNulls(structured);
+
         return new ToolCallResult(structured.ToJsonString(McpJson.Options), structured, isError: false);
+    }
+
+    private static void RemoveNulls(JsonNode? node) {
+        if (node is JsonArray items) {
+            foreach (var item in items) {
+                RemoveNulls(item);
+            }
+        } else if (node is JsonObject members) {
+            foreach (var (name, value) in members.ToList()) {
+                if (value is null) {
+                    members.Remove(name);
+                } else {
+                    RemoveNulls(value);
+                }
+            }
+        }
     }
 
     /// <summary>Success with plain text only.</summary>
@@ -38,8 +58,22 @@ public sealed class ToolCallResult {
         return new ToolCallResult(text, structured: null, isError: false);
     }
 
-    /// <summary>Failure the model can react to.</summary>
-    public static ToolCallResult Error(string message) {
-        return new ToolCallResult(message, structured: null, isError: true);
+    /// <summary>
+    /// Failure the model can react to: <c>{ error: { code, reason, action } }</c>, where action says what to do about it. The
+    /// text carries the same, the reason first.
+    /// </summary>
+    public static ToolCallResult Error(string reason, ErrorCode code = ErrorCode.Failed) {
+        var name = ErrorCodes.ToName(code);
+        var action = ErrorCodes.ActionFor(code);
+
+        var structured = new JsonObject {
+            ["error"] = new JsonObject {
+                ["code"] = name,
+                ["reason"] = reason,
+                ["action"] = action
+            }
+        };
+
+        return new ToolCallResult($"{reason}\n[{name}] {action}", structured, isError: true);
     }
 }

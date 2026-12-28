@@ -257,12 +257,15 @@ public sealed record SwitchTarget(string? DeviceId, int? ChannelId, int? Index, 
 
 public sealed record OperationResult(bool Success, string Message) {
 
+    /// <summary>Only meaningful for a failure.</summary>
+    public ErrorCode Code { get; init; }
+
     public static OperationResult Ok(string message) {
         return new OperationResult(true, message);
     }
 
-    public static OperationResult Fail(string message) {
-        return new OperationResult(false, message);
+    public static OperationResult Fail(string message, ErrorCode code = ErrorCode.Failed) {
+        return new OperationResult(false, message) { Code = code };
     }
 }
 
@@ -311,7 +314,15 @@ public sealed record CaptureRequest(
     int? Binning = null,
     bool Save = false);
 
-public sealed record CaptureResult(bool Success, string Message, ImageRecord? Image);
+public sealed record CaptureResult(bool Success, string Message, ImageRecord? Image) {
+
+    /// <summary>Only meaningful for a failure.</summary>
+    public ErrorCode Code { get; init; }
+
+    public static CaptureResult Fail(string message, ErrorCode code = ErrorCode.Failed) {
+        return new CaptureResult(false, message, null) { Code = code };
+    }
+}
 
 public sealed record AutofocusResult(
     bool Success,
@@ -319,7 +330,15 @@ public sealed record AutofocusResult(
     int? Position,
     double? Hfr,
     string? Filter,
-    double? Temperature);
+    double? Temperature) {
+
+    /// <summary>Only meaningful for a failure.</summary>
+    public ErrorCode Code { get; init; }
+
+    public static AutofocusResult Fail(string message, ErrorCode code = ErrorCode.Failed) {
+        return new AutofocusResult(false, message, null, null, null, null) { Code = code };
+    }
+}
 
 public sealed record SequenceSnapshot(
     bool Initialized,
@@ -368,7 +387,15 @@ public sealed record ExposurePlanItem(
     int? Binning = null);
 
 /// <summary>Result of <see cref="IPinsObservatory.PlateSolveAsync"/> and <see cref="IPinsObservatory.CenterAsync"/>.</summary>
-public sealed record PlateSolveOutcome(bool Success, string Message, PlateSolution? Solution);
+public sealed record PlateSolveOutcome(bool Success, string Message, PlateSolution? Solution) {
+
+    /// <summary>Only meaningful for a failure.</summary>
+    public ErrorCode Code { get; init; }
+
+    public static PlateSolveOutcome Fail(string message, ErrorCode code = ErrorCode.Failed) {
+        return new PlateSolveOutcome(false, message, null) { Code = code };
+    }
+}
 
 /// <summary>
 /// The last solve. Coordinates are J2000. <see cref="ErrorArcmin"/>, <see cref="RaErrorArcsec"/> and

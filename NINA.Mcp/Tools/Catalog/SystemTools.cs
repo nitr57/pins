@@ -31,6 +31,12 @@ internal sealed class GetSystemHealthTool : ObservatoryTool {
         + "the start of a session and when frames fail to save or devices drop. Pass client_time only with a time read from a "
         + "real clock (e.g. date -u on the client); a guessed time produces a false clock warning. Side-effect free.";
 
+    protected override string Output =>
+        "{ localTime: string, clockOffsetSeconds: number, clockSynchronized: boolean, mountUtcLastReported: string, "
+        + "uptimeHours: number, imageDisk: { path: string, freeGb: number, totalGb: number, exists: boolean }, appDisk: { "
+        + "path: string, freeGb: number, totalGb: number, exists: boolean }, cpuTemperatureCelsius: number, throttling: "
+        + "object, memoryAvailableMb: number, memoryTotalMb: number, loadAverage1m: number, warnings: [string] }";
+
     public override ToolAnnotations Annotations => ToolAnnotations.Query;
 
     protected override void DefineArguments(ToolSchema arguments) {

@@ -3,6 +3,7 @@
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using NINA.Mcp.Logs;
+using NINA.Mcp.Observatory;
 using System.Security.Cryptography;
 
 namespace NINA.Mcp.Jobs;
@@ -158,7 +159,8 @@ public sealed class JobManager : IJobManager, IDisposable {
 
             var outcome = JobOutcome.Fail(
                 "Abandoned: the operation did not stop after the cancel request. Its resource was released, but the device "
-                + "may still be busy; check get_status before using it.");
+                + "may still be busy; check get_status before using it.",
+                code: ErrorCode.Cancelled);
 
             if (entry.Finish(JobState.Abandoned, outcome, timeProvider.GetUtcNow())) {
                 logger.LogWarning(
@@ -346,7 +348,7 @@ public sealed class JobManager : IJobManager, IDisposable {
             }
         } catch (OperationCanceledException) when (entry.Token.IsCancellationRequested) {
             state = JobState.Cancelled;
-            outcome = JobOutcome.Fail("The job was cancelled.");
+            outcome = JobOutcome.Fail("The job was cancelled.", code: ErrorCode.Cancelled);
         } catch (Exception ex) {
             logger.LogError(ex, "MCP job {Id} ({Description}) failed", entry.Id, LogText.Compact(entry.Description));
             state = JobState.Failed;

@@ -55,7 +55,7 @@ internal sealed class PlateSolveTool : ObservatoryTool {
     internal static JobOutcome ToOutcome(PlateSolveOutcome outcome) {
         return outcome.Success
             ? JobOutcome.Ok(outcome.Message, outcome.Solution)
-            : JobOutcome.Fail(outcome.Message, outcome.Solution);
+            : JobOutcome.Fail(outcome.Message, outcome.Solution, outcome.Code);
     }
 }
 

@@ -109,15 +109,15 @@ public sealed partial class NinaObservatory {
         var info = telescopeMediator.GetInfo();
 
         if (info?.Connected != true) {
-            return OperationResult.Fail("Mount is not connected.");
+            return OperationResult.Fail("Mount is not connected.", ErrorCode.NotConnected);
         }
 
         if (info.AtPark) {
-            return OperationResult.Fail("Mount is parked. Unpark it first (unpark_mount).");
+            return OperationResult.Fail("Mount is parked. Unpark it first (unpark_mount).", ErrorCode.WrongState);
         }
 
         if (MountBusyReason() is string busy) {
-            return OperationResult.Fail(busy);
+            return OperationResult.Fail(busy, ErrorCode.Busy);
         }
 
         var stoppedGuiding = false;
@@ -146,7 +146,7 @@ public sealed partial class NinaObservatory {
 
                 if (restart == GuidingRestart.Cancelled) {
                     // A failure after the cancel request ends the job as cancelled with this message.
-                    return OperationResult.Fail($"{slewText} Guiding was stopped for the slew; starting it again was cancelled.");
+                    return OperationResult.Fail($"{slewText} Guiding was stopped for the slew; starting it again was cancelled.", ErrorCode.Cancelled);
                 }
 
                 guiding = restart switch {
@@ -162,7 +162,7 @@ public sealed partial class NinaObservatory {
                 : OperationResult.Fail($"{slewText}{guiding}");
         } catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) {
             // A failure after the cancel request ends the job as cancelled with this message.
-            return OperationResult.Fail($"Slew cancelled.{GuidingNotRestarted(stoppedGuiding)}");
+            return OperationResult.Fail($"Slew cancelled.{GuidingNotRestarted(stoppedGuiding)}", ErrorCode.Cancelled);
         } catch (Exception ex) {
             Logger.Error("MCP: slew failed", ex);
             return OperationResult.Fail($"Slew failed: {ex.Message}{GuidingNotRestarted(stoppedGuiding)}");
@@ -250,7 +250,7 @@ public sealed partial class NinaObservatory {
         var info = telescopeMediator.GetInfo();
 
         if (info?.Connected != true) {
-            return OperationResult.Fail("Mount is not connected.");
+            return OperationResult.Fail("Mount is not connected.", ErrorCode.NotConnected);
         }
 
         if (info.AtPark) {
@@ -295,12 +295,12 @@ public sealed partial class NinaObservatory {
         var info = telescopeMediator.GetInfo();
 
         if (info?.Connected != true) {
-            return OperationResult.Fail("Mount is not connected.");
+            return OperationResult.Fail("Mount is not connected.", ErrorCode.NotConnected);
         }
 
         // Before the answer below: during a park started elsewhere the mount does not report parked yet.
         if (MountBusyReason() is string busy) {
-            return OperationResult.Fail(busy);
+            return OperationResult.Fail(busy, ErrorCode.Busy);
         }
 
         if (!info.AtPark) {
@@ -327,21 +327,21 @@ public sealed partial class NinaObservatory {
         var info = telescopeMediator.GetInfo();
 
         if (info?.Connected != true) {
-            return OperationResult.Fail("Mount is not connected.");
+            return OperationResult.Fail("Mount is not connected.", ErrorCode.NotConnected);
         }
 
         if (!info.CanFindHome) {
-            return OperationResult.Fail("This mount cannot find its home position.");
+            return OperationResult.Fail("This mount cannot find its home position.", ErrorCode.NotSupported);
         }
 
         // NINA's home does not move a parked or homed mount, but leaves its parking/homing flag set until the next park.
         if (info.AtPark) {
-            return OperationResult.Fail("Mount is parked. Unpark it first (unpark_mount).");
+            return OperationResult.Fail("Mount is parked. Unpark it first (unpark_mount).", ErrorCode.WrongState);
         }
 
         // Before the answer below: a mount leaving home reports at home until the next poll.
         if (MountBusyReason() is string busy) {
-            return OperationResult.Fail(busy);
+            return OperationResult.Fail(busy, ErrorCode.Busy);
         }
 
         if (info.AtHome) {
@@ -372,11 +372,11 @@ public sealed partial class NinaObservatory {
         var info = telescopeMediator.GetInfo();
 
         if (info?.Connected != true) {
-            return OperationResult.Fail("Mount is not connected.");
+            return OperationResult.Fail("Mount is not connected.", ErrorCode.NotConnected);
         }
 
         if (!info.CanSetTrackingEnabled) {
-            return OperationResult.Fail("This mount does not allow switching tracking.");
+            return OperationResult.Fail("This mount does not allow switching tracking.", ErrorCode.NotSupported);
         }
 
         try {
@@ -548,29 +548,29 @@ public sealed partial class NinaObservatory {
         var info = cameraMediator.GetInfo();
 
         if (info?.Connected != true) {
-            return new CaptureResult(false, "Camera is not connected.", null);
+            return CaptureResult.Fail("Camera is not connected.", ErrorCode.NotConnected);
         }
 
         if (info.IsExposing) {
-            return new CaptureResult(false, $"The camera is already exposing (another capture or the sequence uses it). {WaitDoNotStop}", null);
+            return CaptureResult.Fail($"The camera is already exposing (another capture or the sequence uses it). {WaitDoNotStop}", ErrorCode.Busy);
         }
 
         FilterInfo? filter = null;
 
         if (!string.IsNullOrWhiteSpace(request.Filter)) {
             if (filterWheelMediator.GetInfo()?.Connected != true) {
-                return new CaptureResult(false, "A filter was requested but the filter wheel is not connected.", null);
+                return CaptureResult.Fail("A filter was requested but the filter wheel is not connected.", ErrorCode.NotConnected);
             }
 
             filter = FindFilter(request.Filter, null);
 
             if (filter == null) {
-                return new CaptureResult(false, $"Unknown filter '{request.Filter}'. Available: {AvailableFilterNames()}.", null);
+                return CaptureResult.Fail($"Unknown filter '{request.Filter}'. Available: {AvailableFilterNames()}.", ErrorCode.NotFound);
             }
         }
 
         if (!TryTakeCaptureBlock(out var holdsCaptureBlock)) {
-            return new CaptureResult(false, CaptureBlockedMessage, null);
+            return CaptureResult.Fail(CaptureBlockedMessage, ErrorCode.Busy);
         }
 
         try {
@@ -592,7 +592,7 @@ public sealed partial class NinaObservatory {
             var exposure = await imagingMediator.CaptureImage(captureSequence, cancellationToken, progress, request.Save ? string.Empty : "Snapshot");
 
             if (exposure == null) {
-                return new CaptureResult(false, "The camera returned no image.", null);
+                return CaptureResult.Fail("The camera returned no image.");
             }
 
             // ImagingVM assigned the history id; create the entry so that get_recent_images lists the frame (NINA only fills
@@ -657,7 +657,7 @@ public sealed partial class NinaObservatory {
             throw;
         } catch (Exception ex) {
             Logger.Error("MCP: capture failed", ex);
-            return new CaptureResult(false, $"Capture failed: {ex.Message}", null);
+            return CaptureResult.Fail($"Capture failed: {ex.Message}");
         } finally {
             if (holdsCaptureBlock) {
                 cameraMediator.ReleaseCaptureBlock(this);
@@ -705,16 +705,16 @@ public sealed partial class NinaObservatory {
         var info = cameraMediator.GetInfo();
 
         if (info?.Connected != true) {
-            return OperationResult.Fail("Camera is not connected.");
+            return OperationResult.Fail("Camera is not connected.", ErrorCode.NotConnected);
         }
 
         if (!info.CanSetTemperature) {
-            return OperationResult.Fail("This camera has no regulated cooler.");
+            return OperationResult.Fail("This camera has no regulated cooler.", ErrorCode.NotSupported);
         }
 
         // the camera VM's flag (through the mediator): CameraInfo.TempChangeRunning is never set
         if (cameraMediator.TempChangeRunning) {
-            return OperationResult.Fail("A cooling or warming ramp is already running (started in pins or Touch-N-Stars).");
+            return OperationResult.Fail("A cooling or warming ramp is already running (started in pins or Touch-N-Stars).", ErrorCode.Busy);
         }
 
         try {
@@ -739,16 +739,16 @@ public sealed partial class NinaObservatory {
         var info = cameraMediator.GetInfo();
 
         if (info?.Connected != true) {
-            return OperationResult.Fail("Camera is not connected.");
+            return OperationResult.Fail("Camera is not connected.", ErrorCode.NotConnected);
         }
 
         if (!info.CanSetTemperature) {
-            return OperationResult.Fail("This camera has no regulated cooler.");
+            return OperationResult.Fail("This camera has no regulated cooler.", ErrorCode.NotSupported);
         }
 
         // the camera VM's flag (through the mediator): CameraInfo.TempChangeRunning is never set
         if (cameraMediator.TempChangeRunning) {
-            return OperationResult.Fail("A cooling or warming ramp is already running (started in pins or Touch-N-Stars).");
+            return OperationResult.Fail("A cooling or warming ramp is already running (started in pins or Touch-N-Stars).", ErrorCode.Busy);
         }
 
         try {
@@ -773,16 +773,16 @@ public sealed partial class NinaObservatory {
         var info = focuserMediator.GetInfo();
 
         if (info?.Connected != true) {
-            return OperationResult.Fail("Focuser is not connected.");
+            return OperationResult.Fail("Focuser is not connected.", ErrorCode.NotConnected);
         }
 
         if (info.MaxStep > 0 && position > info.MaxStep) {
-            return OperationResult.Fail($"Position {position} is beyond the focuser's maximum of {info.MaxStep}.");
+            return OperationResult.Fail($"Position {position} is beyond the focuser's maximum of {info.MaxStep}.", ErrorCode.InvalidArgument);
         }
 
         // NINA does not serialize focuser moves: two targets would fight.
         if (info.IsMoving) {
-            return OperationResult.Fail($"The focuser is moving (a move started outside this MCP request, e.g. from Touch-N-Stars or an autofocus run). {WaitDoNotStop}");
+            return OperationResult.Fail($"The focuser is moving (a move started outside this MCP request, e.g. from Touch-N-Stars or an autofocus run). {WaitDoNotStop}", ErrorCode.Busy);
         }
 
         var moveCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
@@ -798,12 +798,12 @@ public sealed partial class NinaObservatory {
             cancellationToken.ThrowIfCancellationRequested();
 
             if (moveCts.IsCancellationRequested) {
-                return OperationResult.Fail($"Focuser move was stopped at position {focuserMediator.GetInfo()?.Position}.");
+                return OperationResult.Fail($"Focuser move was stopped at position {focuserMediator.GetInfo()?.Position}.", ErrorCode.Cancelled);
             }
 
             return OperationResult.Ok($"Focuser at position {reached}.");
         } catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested) {
-            return OperationResult.Fail($"Focuser move was stopped at position {focuserMediator.GetInfo()?.Position}.");
+            return OperationResult.Fail($"Focuser move was stopped at position {focuserMediator.GetInfo()?.Position}.", ErrorCode.Cancelled);
         } catch (OperationCanceledException) {
             throw;
         } catch (Exception ex) {
@@ -832,19 +832,19 @@ public sealed partial class NinaObservatory {
 
     public async Task<AutofocusResult> RunAutofocusAsync(CancellationToken cancellationToken) {
         if (cameraMediator.GetInfo()?.Connected != true) {
-            return new AutofocusResult(false, "Camera is not connected.", null, null, null, null);
+            return AutofocusResult.Fail("Camera is not connected.", ErrorCode.NotConnected);
         }
 
         if (focuserMediator.GetInfo()?.Connected != true) {
-            return new AutofocusResult(false, "Focuser is not connected.", null, null, null, null);
+            return AutofocusResult.Fail("Focuser is not connected.", ErrorCode.NotConnected);
         }
 
         if (cameraMediator.GetInfo()?.IsExposing == true) {
-            return new AutofocusResult(false, $"The camera is already exposing (another capture or the sequence uses it). {WaitDoNotStop}", null, null, null, null);
+            return AutofocusResult.Fail($"The camera is already exposing (another capture or the sequence uses it). {WaitDoNotStop}", ErrorCode.Busy);
         }
 
         if (focuserMediator.GetInfo()?.IsMoving == true) {
-            return new AutofocusResult(false, $"The focuser is moving (a move started outside this MCP request). {WaitDoNotStop}", null, null, null, null);
+            return AutofocusResult.Fail($"The focuser is moving (a move started outside this MCP request). {WaitDoNotStop}", ErrorCode.Busy);
         }
 
         // Same steps as the RunAutofocus sequence instruction: profile filter of the current position, window service
@@ -852,7 +852,7 @@ public sealed partial class NinaObservatory {
         var windowService = windowServiceFactory.Create();
 
         if (!TryTakeCaptureBlock(out var holdsCaptureBlock)) {
-            return new AutofocusResult(false, CaptureBlockedMessage, null, null, null, null);
+            return AutofocusResult.Fail(CaptureBlockedMessage, ErrorCode.Busy);
         }
 
         try {
@@ -890,7 +890,7 @@ public sealed partial class NinaObservatory {
             throw;
         } catch (Exception ex) {
             Logger.Error("MCP: autofocus failed", ex);
-            return new AutofocusResult(false, $"Autofocus failed: {ex.Message}", null, null, null, null);
+            return AutofocusResult.Fail($"Autofocus failed: {ex.Message}");
         } finally {
             if (holdsCaptureBlock) {
                 cameraMediator.ReleaseCaptureBlock(this);
@@ -904,7 +904,7 @@ public sealed partial class NinaObservatory {
 
     public async Task<OperationResult> ChangeFilterAsync(string? name, int? position, CancellationToken cancellationToken) {
         if (filterWheelMediator.GetInfo()?.Connected != true) {
-            return OperationResult.Fail("Filter wheel is not connected.");
+            return OperationResult.Fail("Filter wheel is not connected.", ErrorCode.NotConnected);
         }
 
         var filter = FindFilter(name, position);
@@ -912,7 +912,7 @@ public sealed partial class NinaObservatory {
         if (filter == null) {
             var requested = name != null ? $"'{name}'" : $"position {position}";
 
-            return OperationResult.Fail($"No filter {requested} in the profile. Available: {AvailableFilterNames()}.");
+            return OperationResult.Fail($"No filter {requested} in the profile. Available: {AvailableFilterNames()}.", ErrorCode.NotFound);
         }
 
         try {
@@ -941,12 +941,12 @@ public sealed partial class NinaObservatory {
 
     public async Task<OperationResult> StartGuidingAsync(bool forceCalibration, CancellationToken cancellationToken) {
         if (guiderMediator.GetInfo()?.Connected != true) {
-            return OperationResult.Fail("Guider is not connected.");
+            return OperationResult.Fail("Guider is not connected.", ErrorCode.NotConnected);
         }
 
         // A calibration while the mount moves comes out wrong.
         if (forceCalibration && MountBusyReason() is string busy) {
-            return OperationResult.Fail($"Not calibrating: {busy}");
+            return OperationResult.Fail($"Not calibrating: {busy}", ErrorCode.Busy);
         }
 
         try {
@@ -998,7 +998,7 @@ public sealed partial class NinaObservatory {
         var info = switchMediator.GetInfo();
 
         if (info?.Connected != true) {
-            return OperationResult.Fail("Switch device is not connected.");
+            return OperationResult.Fail("Switch device is not connected.", ErrorCode.NotConnected);
         }
 
         List<IWritableSwitch> writable = info.WritableSwitches?.ToList() ?? [];
@@ -1014,7 +1014,7 @@ public sealed partial class NinaObservatory {
                 .ToList();
 
             if (matches.Count != 1 || matches[0] is not IWritableSwitch match || !writable.Contains(match)) {
-                return OperationResult.Fail($"No single writable switch {switchTarget}; read get_status again (the switch list may have changed).");
+                return OperationResult.Fail($"No single writable switch {switchTarget}; read get_status again (the switch list may have changed).", ErrorCode.NotFound);
             }
 
             target = match;
@@ -1022,25 +1022,25 @@ public sealed partial class NinaObservatory {
             var index = switchTarget.Index!.Value;
 
             if (index < 0 || index >= writable.Count) {
-                return OperationResult.Fail($"No writable switch with index {index}; there are {writable.Count} (see get_status).");
+                return OperationResult.Fail($"No writable switch with index {index}; there are {writable.Count} (see get_status).", ErrorCode.NotFound);
             }
 
             target = writable[index];
 
             if (!string.Equals(target.Name, switchTarget.Name, StringComparison.Ordinal)) {
-                return OperationResult.Fail($"Switch {index} is now \"{target.Name}\", not {switchTarget}: the switch list changed. Read get_status again.");
+                return OperationResult.Fail($"Switch {index} is now \"{target.Name}\", not {switchTarget}: the switch list changed. Read get_status again.", ErrorCode.NotFound);
             }
         }
 
         if (value < target.Minimum || value > target.Maximum) {
-            return OperationResult.Fail(Invariant($"Value {value} is outside {target.Name}'s range {target.Minimum}..{target.Maximum}."));
+            return OperationResult.Fail(Invariant($"Value {value} is outside {target.Name}'s range {target.Minimum}..{target.Maximum}."), ErrorCode.InvalidArgument);
         }
 
         if (target.StepSize > 0) {
             var steps = (value - target.Minimum) / target.StepSize;
 
             if (Math.Abs(steps - Math.Round(steps)) > 1e-6) {
-                return OperationResult.Fail(Invariant($"Value {value} does not match {target.Name}'s step size {target.StepSize} (from {target.Minimum})."));
+                return OperationResult.Fail(Invariant($"Value {value} does not match {target.Name}'s step size {target.StepSize} (from {target.Minimum})."), ErrorCode.InvalidArgument);
             }
         }
 
@@ -1063,7 +1063,7 @@ public sealed partial class NinaObservatory {
             var reached = ReadSwitchValue(identity, writable.IndexOf(target), target.Name);
 
             if (reached is null) {
-                return OperationResult.Fail($"Switch {target.Name} is no longer listed: the switch list changed, so the write may have gone to another switch. Read get_status again.");
+                return OperationResult.Fail($"Switch {target.Name} is no longer listed: the switch list changed, so the write may have gone to another switch. Read get_status again.", ErrorCode.NotFound);
             }
 
             if (Math.Abs(reached.Value - value) > 1e-5) {

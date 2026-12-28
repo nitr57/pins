@@ -157,7 +157,7 @@ public class ToolsSequenceTests {
         var result = await catalog.CallAsync("add_target", """{"name":"X","ra":1,"dec":1,"exposures":[{"exposure_seconds":1,"count":1}]}""");
 
         Assert.That(result.IsError, Is.True);
-        Assert.That(result.Text, Is.EqualTo("Sequencer not initialized."));
+        Assert.That(result.Text, Does.StartWith("Sequencer not initialized.\n"));
     }
 
     // ----- save_sequence -----

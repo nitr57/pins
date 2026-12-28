@@ -22,26 +22,26 @@ public sealed partial class NinaObservatory {
         var camera = cameraMediator.GetInfo();
 
         if (camera?.Connected != true) {
-            return new PlateSolveOutcome(false, "Camera is not connected.", null);
+            return PlateSolveOutcome.Fail("Camera is not connected.", ErrorCode.NotConnected);
         }
 
         if (camera.IsExposing) {
-            return new PlateSolveOutcome(false, $"The camera is already exposing (another capture or the sequence uses it). {WaitDoNotStop}", null);
+            return PlateSolveOutcome.Fail($"The camera is already exposing (another capture or the sequence uses it). {WaitDoNotStop}", ErrorCode.Busy);
         }
 
         var mountConnected = telescopeMediator.GetInfo()?.Connected == true;
 
         if (sync && !mountConnected) {
-            return new PlateSolveOutcome(false, "sync needs a connected mount. Connect it, or solve without sync.", null);
+            return PlateSolveOutcome.Fail("sync needs a connected mount. Connect it, or solve without sync.", ErrorCode.NotConnected);
         }
 
         // A sync from a frame taken while the mount moved would set the pointing wrong.
         if (sync && MountBusyReason() is string busy) {
-            return new PlateSolveOutcome(false, $"Not syncing: {busy}", null);
+            return PlateSolveOutcome.Fail($"Not syncing: {busy}", ErrorCode.Busy);
         }
 
         if (!TryTakeCaptureBlock(out var holdsCaptureBlock)) {
-            return new PlateSolveOutcome(false, CaptureBlockedMessage, null);
+            return PlateSolveOutcome.Fail(CaptureBlockedMessage, ErrorCode.Busy);
         }
 
         try {
@@ -90,7 +90,7 @@ public sealed partial class NinaObservatory {
             throw;
         } catch (Exception ex) {
             Logger.Error("MCP: plate solve failed", ex);
-            return new PlateSolveOutcome(false, $"Plate solve failed: {ex.Message}", null);
+            return PlateSolveOutcome.Fail($"Plate solve failed: {ex.Message}");
         } finally {
             if (holdsCaptureBlock) {
                 cameraMediator.ReleaseCaptureBlock(this);
@@ -112,29 +112,29 @@ public sealed partial class NinaObservatory {
         var mount = telescopeMediator.GetInfo();
 
         if (mount?.Connected != true) {
-            return new PlateSolveOutcome(false, "Mount is not connected.", null);
+            return PlateSolveOutcome.Fail("Mount is not connected.", ErrorCode.NotConnected);
         }
 
         if (mount.AtPark) {
-            return new PlateSolveOutcome(false, "Mount is parked. Unpark it first (unpark_mount).", null);
+            return PlateSolveOutcome.Fail("Mount is parked. Unpark it first (unpark_mount).", ErrorCode.WrongState);
         }
 
         if (MountBusyReason() is string busy) {
-            return new PlateSolveOutcome(false, busy, null);
+            return PlateSolveOutcome.Fail(busy, ErrorCode.Busy);
         }
 
         var camera = cameraMediator.GetInfo();
 
         if (camera?.Connected != true) {
-            return new PlateSolveOutcome(false, "Camera is not connected.", null);
+            return PlateSolveOutcome.Fail("Camera is not connected.", ErrorCode.NotConnected);
         }
 
         if (camera.IsExposing) {
-            return new PlateSolveOutcome(false, $"The camera is already exposing (another capture or the sequence uses it). {WaitDoNotStop}", null);
+            return PlateSolveOutcome.Fail($"The camera is already exposing (another capture or the sequence uses it). {WaitDoNotStop}", ErrorCode.Busy);
         }
 
         if (!TryTakeCaptureBlock(out var holdsCaptureBlock)) {
-            return new PlateSolveOutcome(false, CaptureBlockedMessage, null);
+            return PlateSolveOutcome.Fail(CaptureBlockedMessage, ErrorCode.Busy);
         }
 
         var stoppedGuiding = false;
@@ -157,7 +157,7 @@ public sealed partial class NinaObservatory {
                 // As in NINA's Center instruction, guiding is only restarted after a successful slew.
                 var guiding = stoppedGuiding ? " Guiding was stopped for centering and was not restarted." : string.Empty;
 
-                return new PlateSolveOutcome(false, $"The mount did not complete the slew to the target (rejected by the driver, below the horizon limit or parked); the pins log has details.{guiding}", null);
+                return PlateSolveOutcome.Fail($"The mount did not complete the slew to the target (rejected by the driver, below the horizon limit or parked); the pins log has details.{guiding}");
             }
 
             restartGuiding = stoppedGuiding;
@@ -186,7 +186,7 @@ public sealed partial class NinaObservatory {
             var attempts = (result as CenteringSolveResult)?.Attempts?.Count;
 
             if (result == null || result.Coordinates == null) {
-                return new PlateSolveOutcome(false, "Centering failed: plate solving found no solution. The pins log has details (read_log).", null);
+                return PlateSolveOutcome.Fail("Centering failed: plate solving found no solution. The pins log has details (read_log).");
             }
 
             var solution = ToSolution(result, target, null, attempts);
@@ -207,7 +207,7 @@ public sealed partial class NinaObservatory {
             throw;
         } catch (Exception ex) {
             Logger.Error("MCP: centering failed", ex);
-            return new PlateSolveOutcome(false, $"Centering failed: {ex.Message}", null);
+            return PlateSolveOutcome.Fail($"Centering failed: {ex.Message}");
         } finally {
             if (holdsCaptureBlock) {
                 cameraMediator.ReleaseCaptureBlock(this);

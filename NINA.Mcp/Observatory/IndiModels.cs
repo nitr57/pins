@@ -38,8 +38,11 @@ public sealed record IndiSelectionResult(
     IReadOnlyList<string> Devices,
     string? SelectedDevice) {
 
-    public static IndiSelectionResult Fail(string message, IReadOnlyList<string>? devices = null) {
-        return new IndiSelectionResult(false, message, devices ?? [], null);
+    /// <summary>Only meaningful for a failure.</summary>
+    public ErrorCode Code { get; init; }
+
+    public static IndiSelectionResult Fail(string message, IReadOnlyList<string>? devices = null, ErrorCode code = ErrorCode.Failed) {
+        return new IndiSelectionResult(false, message, devices ?? [], null) { Code = code };
     }
 }
 

@@ -59,7 +59,7 @@ internal sealed class ToolsTestCatalog : IDisposable {
     public bool ConfirmCalls { get; set; } = true;
 
     /// <summary>Invokes a tool directly. <see cref="ToolArgumentException"/> propagates (the dispatcher would turn it into an error result).</summary>
-    public Task<ToolCallResult> CallAsync(string name, string argumentsJson = "{}", CancellationToken cancellationToken = default) {
+    public async Task<ToolCallResult> CallAsync(string name, string argumentsJson = "{}", CancellationToken cancellationToken = default) {
         var json = JsonNode.Parse(argumentsJson)!.AsObject();
 
         if (ConfirmCalls && ConfirmationRules.Applies(name) && !json.ContainsKey(ObservatoryTool.ConfirmArgument)) {
@@ -68,7 +68,11 @@ internal sealed class ToolsTestCatalog : IDisposable {
 
         var arguments = new ToolArguments(JsonSerializer.SerializeToElement(json));
 
-        return Tool(name).InvokeAsync(arguments, Context, cancellationToken);
+        var result = await Tool(name).InvokeAsync(arguments, Context, cancellationToken);
+
+        ToolsOutputCheck.Verify(name, Tool(name).OutputSchema, result.Structured);
+
+        return result;
     }
 
     /// <summary>Invokes a tool and expects a <see cref="ToolArgumentException"/>; returns its message.</summary>

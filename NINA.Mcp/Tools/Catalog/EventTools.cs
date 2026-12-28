@@ -29,6 +29,10 @@ internal sealed class GetEventsTool : ObservatoryTool {
         + "(each run starts with higher ids and a new runId). Filter by "
         + "kinds and min_severity. Side-effect free.";
 
+    protected override string Output =>
+        "{ count: integer, events: [{ id: integer, time: string, kind: string, severity: string, message: string, data: "
+        + "any }], latestId: integer, nextSinceId: integer, runId: string, more: boolean, missed: boolean, next: string }";
+
     public override ToolAnnotations Annotations => ToolAnnotations.Query;
 
     protected override void DefineArguments(ToolSchema arguments) {

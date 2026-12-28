@@ -170,13 +170,13 @@ public sealed partial class NinaSequenceService {
 
     private async Task<OperationResult> StartAsync(bool skipValidation, int stopsAtEntry, CancellationToken cancellationToken) {
         if (Volatile.Read(ref stopGeneration) != stopsAtEntry) {
-            return OperationResult.Fail("A stop was requested while the start was being asked for; the sequence was not started.");
+            return OperationResult.Fail("A stop was requested while the start was being asked for; the sequence was not started.", ErrorCode.Cancelled);
         }
 
         try {
             await editLock.WaitAsync(cancellationToken).ConfigureAwait(false);
         } catch (OperationCanceledException) {
-            return OperationResult.Fail("Start cancelled before it was requested.");
+            return OperationResult.Fail("Start cancelled before it was requested.", ErrorCode.Cancelled);
         }
 
         ISequence2VM viewModel;
@@ -185,21 +185,21 @@ public sealed partial class NinaSequenceService {
         try {
             SequencerAccess? access = TryGetAccess(out string error);
             if (access == null) {
-                return OperationResult.Fail(error);
+                return OperationResult.Fail(error, ErrorCode.WrongState);
             }
 
             if (access.ViewModel.IsRunning) {
-                return OperationResult.Fail("The advanced sequence is already running.");
+                return OperationResult.Fail("The advanced sequence is already running.", ErrorCode.SequenceRunning);
             }
 
             if (IsStartPending()) {
-                return OperationResult.Fail("A start of the advanced sequence is still being prepared. Check get_status in a moment.");
+                return OperationResult.Fail("A start of the advanced sequence is still being prepared. Check get_status in a moment.", ErrorCode.Busy);
             }
 
             if (!cameraMediator.IsFreeToCapture(access.ViewModel)) {
                 return OperationResult.Fail(
                     "The camera is busy (another operation holds it, e.g. a capture, the flat wizard or framing). "
-                    + "Wait for it to finish or cancel it, then start again.");
+                    + "Wait for it to finish or cancel it, then start again.", ErrorCode.Busy);
             }
 
             // Sequence2VM.StartSequence materializes linked templates before it runs; do it before validating, so that
@@ -210,14 +210,14 @@ public sealed partial class NinaSequenceService {
                 IReadOnlyList<string> issues = await Task.Run(() => CollectValidationIssues(access.Root), cancellationToken)
                     .ConfigureAwait(false);
                 if (issues.Count > 0) {
-                    return OperationResult.Fail(FormatIssues(issues));
+                    return OperationResult.Fail(FormatIssues(issues), ErrorCode.WrongState);
                 }
             }
 
             cancellationToken.ThrowIfCancellationRequested();
 
             if (Volatile.Read(ref stopGeneration) != stopsAtEntry) {
-                return OperationResult.Fail("A stop was requested while the start was being prepared; the sequence was not started.");
+                return OperationResult.Fail("A stop was requested while the start was being prepared; the sequence was not started.", ErrorCode.Cancelled);
             }
 
             // The issue prompt of NINA (a message box) is always skipped: the check above replaces it. Task.Run keeps
@@ -228,7 +228,7 @@ public sealed partial class NinaSequenceService {
             ObserveRun(runTask);
             Logger.Info("MCP: advanced sequence start requested");
         } catch (OperationCanceledException) {
-            return OperationResult.Fail("Start cancelled before it was requested.");
+            return OperationResult.Fail("Start cancelled before it was requested.", ErrorCode.Cancelled);
         } catch (Exception ex) {
             Logger.Error("MCP: starting the advanced sequence failed", ex);
             return OperationResult.Fail($"Starting the sequence failed: {ex.Message}");
@@ -274,16 +274,16 @@ public sealed partial class NinaSequenceService {
         try {
             locked = editLock.Wait(SyncLockTimeout);
             if (!locked) {
-                return OperationResult.Fail("Another sequence operation is in progress. Try again shortly.");
+                return OperationResult.Fail("Another sequence operation is in progress. Try again shortly.", ErrorCode.Busy);
             }
 
             SequencerAccess? access = TryGetAccess(out string error);
             if (access == null) {
-                return OperationResult.Fail(error);
+                return OperationResult.Fail(error, ErrorCode.WrongState);
             }
 
             if (access.ViewModel.IsRunning || IsStartPending()) {
-                return OperationResult.Fail(RunningMessage);
+                return OperationResult.Fail(RunningMessage, ErrorCode.SequenceRunning);
             }
 
             RunOnDispatcher(() => access.Root.ResetAll());
@@ -333,7 +333,7 @@ public sealed partial class NinaSequenceService {
             if (stopping) {
                 // Another start owns the sequencer: this run ended (IsStartPending cleared it), cancelling would hit the new one.
                 if (current is not null && !ReferenceEquals(current, runTask)) {
-                    return OperationResult.Fail("The start was stopped; another start of the sequence followed it.");
+                    return OperationResult.Fail("The start was stopped; another start of the sequence followed it.", ErrorCode.Cancelled);
                 }
 
                 // A run that ran and no longer does has ended, also while its end handlers still run.
@@ -343,7 +343,7 @@ public sealed partial class NinaSequenceService {
 
                     return OperationResult.Fail(cancelled
                         ? "Start cancelled; the sequence was stopped."
-                        : "A stop was requested while the sequence was starting; it was stopped.");
+                        : "A stop was requested while the sequence was starting; it was stopped.", ErrorCode.Cancelled);
                 }
 
                 CancelRun();
@@ -353,7 +353,7 @@ public sealed partial class NinaSequenceService {
                     _ = Interlocked.CompareExchange(ref pendingRun, null, runTask);
 
                     return OperationResult.Fail(
-                        "The start was stopped, but the sequence has not ended yet. Check get_status and use stop_sequence.");
+                        "The start was stopped, but the sequence has not ended yet. Check get_status and use stop_sequence.", ErrorCode.Cancelled);
                 }
             } else {
                 if (running) {

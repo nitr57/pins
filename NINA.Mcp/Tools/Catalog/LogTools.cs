@@ -33,6 +33,12 @@ internal sealed class ReadLogTool : ObservatoryTool {
         + "debug entries only exist when the log level in the pins settings is set that low. "
         + "The result says how much of the file was scanned. Side-effect free.";
 
+    protected override string Output =>
+        "{ file: string, earlierSegmentsRead: [string], count: integer, entries: [{ time: string, level: string, source: "
+        + "string, member: string, line: integer, message: string, detail: string }], coverage: { wholeFile: boolean, "
+        + "reachedSince: boolean, oldestScannedTime: string, scannedBytes: integer, fileBytes: integer }, droppedForSize: "
+        + "integer, next: string }";
+
     public override ToolAnnotations Annotations => ToolAnnotations.Query;
 
     protected override void DefineArguments(ToolSchema arguments) {

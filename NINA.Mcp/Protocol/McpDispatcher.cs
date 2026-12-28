@@ -3,6 +3,7 @@
 using Microsoft.Extensions.Logging;
 using NINA.Mcp.Jobs;
 using NINA.Mcp.Logs;
+using NINA.Mcp.Observatory;
 using NINA.Mcp.Tools;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -212,7 +213,7 @@ public sealed class McpDispatcher {
     internal static JsonObject DescribeTool(McpTool tool) {
         var annotations = tool.Annotations;
 
-        return new JsonObject {
+        var description = new JsonObject {
             ["name"] = tool.Name,
             ["title"] = tool.Title,
             ["description"] = tool.Description,
@@ -225,6 +226,12 @@ public sealed class McpDispatcher {
                 ["openWorldHint"] = false
             }
         };
+
+        if (tool.OutputSchema is { } output) {
+            description["outputSchema"] = output.DeepClone();
+        }
+
+        return description;
     }
 
     private async Task<JsonObject> CallToolAsync(
@@ -303,17 +310,17 @@ public sealed class McpDispatcher {
         try {
             var result = await tool.InvokeAsync(new ToolArguments(arguments), context, cancellationToken).ConfigureAwait(false);
 
-            return result ?? ToolCallResult.Error($"Internal error in {tool.Name}: the tool returned no result.");
+            return result ?? ToolCallResult.Error($"Internal error in {tool.Name}: the tool returned no result.", ErrorCode.Internal);
         } catch (ToolArgumentException ex) {
-            return ToolCallResult.Error(ex.Message);
+            return ToolCallResult.Error(ex.Message, ErrorCode.InvalidArgument);
         } catch (JobConflictException ex) {
-            return ToolCallResult.Error(ex.Message);
+            return ToolCallResult.Error(ex.Message, ErrorCode.Busy);
         } catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) {
             throw;
         } catch (Exception ex) {
             logger.LogError(ex, "MCP tool {Tool} failed", tool.Name);
 
-            return ToolCallResult.Error($"Internal error in {tool.Name}: {ex.Message}");
+            return ToolCallResult.Error($"Internal error in {tool.Name}: {ex.Message}", ErrorCode.Internal);
         }
     }
 

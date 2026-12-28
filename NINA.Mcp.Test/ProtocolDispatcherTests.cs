@@ -337,9 +337,13 @@ public class ProtocolDispatcherTests {
 
         var result = await DispatchAsync(dispatcher, """{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"slew_mount","arguments":{}}}""");
 
-        Assert.That(
-            result.Response!["result"]!.ToJsonString(),
-            Is.EqualTo("""{"content":[{"type":"text","text":"Mount not connected."}],"isError":true}"""));
+        AssertToolError(result, "Mount not connected.");
+
+        var error = result.Response!["result"]!["structuredContent"]!["error"]!;
+
+        Assert.That(error["code"]!.GetValue<string>(), Is.EqualTo("failed"));
+        Assert.That(error["reason"]!.GetValue<string>(), Is.EqualTo("Mount not connected."));
+        Assert.That(error["action"]!.GetValue<string>(), Is.Not.Empty);
     }
 
     [Test]
@@ -562,7 +566,7 @@ public class ProtocolDispatcherTests {
 
         Assert.That(body["isError"]!.GetValue<bool>(), Is.True);
         Assert.That(body["content"]![0]!["type"]!.GetValue<string>(), Is.EqualTo("text"));
-        Assert.That(body["content"]![0]!["text"]!.GetValue<string>(), Is.EqualTo(message));
+        Assert.That(body["content"]![0]!["text"]!.GetValue<string>(), Does.StartWith(message + "\n["));
     }
 
     private static IEnumerable<string> ToolNames(McpDispatchResult result) {

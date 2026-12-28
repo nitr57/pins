@@ -21,6 +21,9 @@ internal sealed class GetSequenceTool : ObservatoryTool {
         + "a loaded sequence before start_sequence and to follow progress (which target and exposure block is active). notes "
         + "flags targets that no meridian flip trigger covers.";
 
+    protected override string Output =>
+        "{ initialized: boolean, running: boolean, name: string, nodes: [object], notes: [string], details: string }";
+
     public override ToolAnnotations Annotations => ToolAnnotations.Query;
 
     protected override void DefineArguments(ToolSchema arguments) {
@@ -36,11 +39,28 @@ internal sealed class GetSequenceTool : ObservatoryTool {
             snapshot.Initialized,
             snapshot.Running,
             snapshot.Name,
-            snapshot.Nodes,
-            notes = note is null ? null : new[] { note }
+            nodes = snapshot.Nodes.Select(Shorten).ToList(),
+            notes = note is null ? null : new[] { note },
+            details = snapshot.Nodes.Any(IsCut) ? "childrenOmitted: read deeper with max_depth." : null
         };
 
         return Task.FromResult(ToolCallResult.Json(payload));
+    }
+
+    /// <summary>A node without its empty members.</summary>
+    internal static object Shorten(SequenceNode node) {
+        return new {
+            node.Path,
+            node.Name,
+            node.Type,
+            node.Status,
+            details = node.Details.Count > 0 ? node.Details : null,
+            children = node.Children.Count > 0 ? node.Children.Select(Shorten).ToList() : null
+        };
+    }
+
+    private static bool IsCut(SequenceNode node) {
+        return node.Details.ContainsKey("childrenOmitted") || node.Children.Any(IsCut);
     }
 }
 
@@ -56,6 +76,9 @@ internal sealed class ListSavedSequencesTool : ObservatoryTool {
     public override string Description =>
         "Sequence files saved in the profile's sequence folder: name (pass it to load_sequence), file name and last "
         + "modification time.";
+
+    protected override string Output =>
+        "{ count: integer, sequences: [{ name: string, fileName: string, lastModified: string }] }";
 
     public override ToolAnnotations Annotations => ToolAnnotations.Query;
 
@@ -87,6 +110,9 @@ internal sealed class ListTargetTemplatesTool : ObservatoryTool {
         "Names of the saved target templates (deep sky object containers prepared by the user with their preferred "
         + "instructions: centering, autofocus triggers, exposure blocks, dithering). Pass one as 'template' to add_target to "
         + "reuse the user's own imaging recipe instead of building an exposure plan.";
+
+    protected override string Output =>
+        "{ count: integer, templates: [string] }";
 
     public override ToolAnnotations Annotations => ToolAnnotations.Query;
 
@@ -139,7 +165,7 @@ internal sealed class LoadSequenceTool : ObservatoryTool {
                 ? "There are no saved sequences."
                 : $"Available: {string.Join(", ", saved.Select(sequence => $"\"{sequence.Name}\""))}.";
 
-            return ToolCallResult.Error($"No saved sequence named \"{requested}\". {available}");
+            return ToolCallResult.Error($"No saved sequence named \"{requested}\". {available}", ErrorCode.NotFound);
         }
 
         var result = await Observatory.LoadSequenceAsync(match.Name, cancellationToken).ConfigureAwait(false);
@@ -170,6 +196,10 @@ internal sealed class AddTargetTool : ObservatoryTool {
         + "default true; settings from the profile) so that a German equatorial mount flips instead of tracking into the "
         + "pier. Coordinates are J2000. Only edits the sequence (nothing moves); "
         + "check the result with get_sequence, then start_sequence. Adding while the sequence runs needs force.";
+
+    protected override string Output =>
+        "{ success: boolean, message: string, target: { name: string, raHours: number, decDegrees: number, ra: string, "
+        + "dec: string, rotationDegrees: number, template: string, exposures: [object] }, next: string }";
 
     public override ToolAnnotations Annotations => ToolAnnotations.Change;
 
@@ -231,7 +261,7 @@ internal sealed class AddTargetTool : ObservatoryTool {
                     ? "There are no saved target templates; pass 'exposures' instead."
                     : $"Available: {string.Join(", ", templates.Select(candidate => $"\"{candidate}\""))}.";
 
-                return ToolCallResult.Error($"No target template named \"{template}\". {available}");
+                return ToolCallResult.Error($"No target template named \"{template}\". {available}", ErrorCode.NotFound);
             }
 
             template = match;
@@ -253,7 +283,7 @@ internal sealed class AddTargetTool : ObservatoryTool {
         var result = await Observatory.AddTargetAsync(request, cancellationToken).ConfigureAwait(false);
 
         if (!result.Success) {
-            return ToolCallResult.Error(result.Message);
+            return ToolCallResult.Error(result.Message, result.Code);
         }
 
         return ToolCallResult.Json(new {
@@ -435,13 +465,14 @@ internal sealed class StartSequenceTool : ObservatoryTool {
             var busy = RunningJobsHolding(context.Jobs, HardwareResources);
 
             if (ex.Fenced || busy.Count == 0) {
-                return ToolCallResult.Error($"Refused: {ex.Message}");
+                return ToolCallResult.Error($"Refused: {ex.Message}", ErrorCode.Busy);
             }
 
             var jobs = string.Join(", ", busy.Select(job => $"{job.Id} ({job.Description})"));
 
             return ToolCallResult.Error(
-                $"Refused: MCP jobs still use the hardware the sequence needs: {jobs}. Wait for them with get_job or stop them with cancel_job, then retry.");
+                $"Refused: MCP jobs still use the hardware the sequence needs: {jobs}. Wait for them with get_job or stop them with cancel_job, then retry.",
+                ErrorCode.Busy);
         }
 
         try {

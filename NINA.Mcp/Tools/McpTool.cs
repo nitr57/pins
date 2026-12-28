@@ -32,6 +32,9 @@ public abstract class McpTool {
     /// <summary>JSON Schema (type "object") of the arguments. Must not be mutated after construction.</summary>
     public abstract JsonObject InputSchema { get; }
 
+    /// <summary>JSON Schema (type "object") of <see cref="ToolCallResult.Structured"/>; null when the tool does not declare one.</summary>
+    public virtual JsonObject? OutputSchema => null;
+
     /// <summary>Behavior hints. Tools that are not <see cref="ToolAnnotations.ReadOnly"/> are hidden in read-only mode.</summary>
     public abstract ToolAnnotations Annotations { get; }
 

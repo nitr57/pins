@@ -67,7 +67,7 @@ internal sealed class CaptureImageTool : ObservatoryTool {
 
                 return result.Success
                     ? JobOutcome.Ok(result.Message, result.Image)
-                    : JobOutcome.Fail(result.Message, result.Image);
+                    : JobOutcome.Fail(result.Message, result.Image, result.Code);
             },
             cancellationToken);
     }

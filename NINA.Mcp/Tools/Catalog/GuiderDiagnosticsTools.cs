@@ -24,6 +24,10 @@ internal sealed class GetGuiderReportTool : ObservatoryTool {
         + "Use it to judge a night's guiding and to explain star losses or bad RMS; get_guide_incident has the frame-by-frame "
         + "record of an incident. Side-effect free.";
 
+    protected override string Output =>
+        "{ connected: boolean, name: string, advanced: boolean, message: string, status: object, alerts: [object], steps: "
+        + "[object] }";
+
     public override ToolAnnotations Annotations => ToolAnnotations.Query;
 
     protected override void DefineArguments(ToolSchema arguments) {
@@ -65,6 +69,9 @@ internal sealed class GetCoachReportTool : ObservatoryTool {
         + "Raw drift samples and pulse lists are left out unless include_samples is set. Only the pins internal guider has a "
         + "Guiding Coach; the session itself is started from Touch-N-Stars. Side-effect free.";
 
+    protected override string Output =>
+        "{ message: string, data: object }";
+
     public override ToolAnnotations Annotations => ToolAnnotations.Query;
 
     protected override void DefineArguments(ToolSchema arguments) {
@@ -80,7 +87,7 @@ internal sealed class GetCoachReportTool : ObservatoryTool {
 
     internal static ToolCallResult GuiderDataResult(GuiderData data) {
         if (!data.Available) {
-            return ToolCallResult.Error(data.Message);
+            return ToolCallResult.Error(data.Message, ErrorCode.NotFound);
         }
 
         return ToolCallResult.Json(new {
@@ -105,6 +112,9 @@ internal sealed class ListGuideIncidentsTool : ObservatoryTool {
         + "ongoing, the likely cause found by the diagnosis, frame count and size, plus whether recording is enabled and the "
         + "storage budget. Use get_guide_incident with an id for the triggers, the diagnosis with its evidence and the "
         + "frame-by-frame telemetry. Only the pins internal guider records incidents. Side-effect free.";
+
+    protected override string Output =>
+        "{ message: string, data: object }";
 
     public override ToolAnnotations Annotations => ToolAnnotations.Query;
 
@@ -134,6 +144,9 @@ internal sealed class GetGuideIncidentTool : ObservatoryTool {
         + "message and evidence such as SNR drop, star mass collapse, mount not moving), and with frames > 0 the newest "
         + "frames of telemetry: per frame time, state, star found or lost status, offsets and RA/Dec error in arcsec, pulses "
         + "sent, SNR, star mass, HFD and the mount state. Images are not returned. Side-effect free.";
+
+    protected override string Output =>
+        "{ message: string, data: object }";
 
     public override ToolAnnotations Annotations => ToolAnnotations.Query;
 

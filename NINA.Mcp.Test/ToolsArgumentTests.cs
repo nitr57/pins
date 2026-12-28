@@ -35,7 +35,7 @@ public class ToolsArgumentTests {
 
     [Test]
     public void UnknownArgument_OnArgumentlessTool_SaysItTakesNone() {
-        var message = catalog.ArgumentError("get_status", """{"verbose":true}""");
+        var message = catalog.ArgumentError("list_jobs", """{"verbose":true}""");
 
         Assert.That(message, Does.Contain("takes no arguments"));
     }
@@ -306,7 +306,7 @@ public class ToolsArgumentTests {
         var failed = await catalog.CallAsync("set_tracking", """{"enabled":false}""");
 
         Assert.That(failed.IsError, Is.True);
-        Assert.That(failed.Text, Is.EqualTo("Mount is parked."));
+        Assert.That(failed.Text, Does.StartWith("Mount is parked.\n"));
     }
 
     [TestCase("park_mount", "Park", "park")]
@@ -356,7 +356,7 @@ public class ToolsArgumentTests {
 
         Assert.That(devices[0]!["device"]!.GetValue<string>(), Is.EqualTo("camera"));
         Assert.That(devices[0]!["properties"]!["temperature"]!.GetValue<double>(), Is.EqualTo(-10));
-        Assert.That(devices[1]!["device"]!.GetValue<string>(), Is.EqualTo("filter_wheel"));
+        Assert.That(result.Structured["notConnected"]!.ToJsonString(), Is.EqualTo("""["filter_wheel"]"""));
         Assert.That(result.Structured["sequence"]!["running"]!.GetValue<bool>(), Is.True);
         Assert.That(result.Structured["sequence"]!["runningItems"]![0]!.GetValue<string>(), Is.EqualTo("Smart Exposure"));
         Assert.That(result.Structured["runningJobs"]!.AsArray(), Is.Empty);

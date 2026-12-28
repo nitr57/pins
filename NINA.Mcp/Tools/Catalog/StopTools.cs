@@ -28,6 +28,9 @@ internal sealed class StopAllTool : ObservatoryTool {
         + "cancel_job it stays available in read-only mode, and it needs no force while a sequence runs. Afterwards check "
         + "get_status.";
 
+    protected override string Output =>
+        "{ stopped: boolean, steps: [{ step: string, success: boolean, message: string }], next: string }";
+
     public override ToolAnnotations Annotations => ToolAnnotations.Stop;
 
     public override bool AllowedInReadOnlyMode => true;

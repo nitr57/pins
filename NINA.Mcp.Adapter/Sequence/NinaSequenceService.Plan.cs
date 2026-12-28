@@ -114,7 +114,7 @@ public sealed partial class NinaSequenceService {
 
             string? resolved = ResolveFilterName(requested, out string filterError);
             if (resolved == null) {
-                return OperationResult.Fail($"Exposure block {i + 1}: {filterError}");
+                return OperationResult.Fail($"Exposure block {i + 1}: {filterError}", ErrorCode.InvalidArgument);
             }
 
             filterNames[i] = resolved;
@@ -123,7 +123,7 @@ public sealed partial class NinaSequenceService {
         ISequencerFactory factory = access.Factory;
         DeepSkyObjectContainer? container = factory.GetContainer<DeepSkyObjectContainer>();
         if (container == null) {
-            return OperationResult.Fail("The sequencer factory provides no Deep Sky Object container.");
+            return OperationResult.Fail("The sequencer factory provides no Deep Sky Object container.", ErrorCode.NotSupported);
         }
 
         var steps = new List<string>();
@@ -134,7 +134,7 @@ public sealed partial class NinaSequenceService {
                 ? factory.GetItem<CenterAndRotate>()
                 : factory.GetItem<Center>();
             if (center == null) {
-                return OperationResult.Fail("The sequencer factory provides no Center instruction.");
+                return OperationResult.Fail("The sequencer factory provides no Center instruction.", ErrorCode.NotSupported);
             }
 
             container.Add(center);
@@ -144,7 +144,7 @@ public sealed partial class NinaSequenceService {
         if (request.AutofocusAtStart) {
             RunAutofocus? autofocus = factory.GetItem<RunAutofocus>();
             if (autofocus == null) {
-                return OperationResult.Fail("The sequencer factory provides no Run Autofocus instruction.");
+                return OperationResult.Fail("The sequencer factory provides no Run Autofocus instruction.", ErrorCode.NotSupported);
             }
 
             container.Add(autofocus);
@@ -154,7 +154,7 @@ public sealed partial class NinaSequenceService {
         if (request.StartGuiding) {
             StartGuiding? startGuiding = factory.GetItem<StartGuiding>();
             if (startGuiding == null) {
-                return OperationResult.Fail("The sequencer factory provides no Start Guiding instruction.");
+                return OperationResult.Fail("The sequencer factory provides no Start Guiding instruction.", ErrorCode.NotSupported);
             }
 
             startGuiding.ForceCalibration = false;
@@ -165,7 +165,7 @@ public sealed partial class NinaSequenceService {
         for (int i = 0; i < plan.Count; i++) {
             SmartExposure? smartExposure = CreateSmartExposure(factory, plan[i], filterNames[i], request.DitherEvery, out string error);
             if (smartExposure == null) {
-                return OperationResult.Fail($"Exposure block {i + 1}: {error}");
+                return OperationResult.Fail($"Exposure block {i + 1}: {error}", ErrorCode.InvalidArgument);
             }
 
             container.Add(smartExposure);
@@ -177,7 +177,7 @@ public sealed partial class NinaSequenceService {
             MeridianFlipTrigger? meridianFlip = factory.GetTrigger<MeridianFlipTrigger>();
 
             if (meridianFlip == null) {
-                return OperationResult.Fail("The sequencer factory provides no Meridian Flip trigger.");
+                return OperationResult.Fail("The sequencer factory provides no Meridian Flip trigger.", ErrorCode.NotSupported);
             }
 
             container.Add(meridianFlip);

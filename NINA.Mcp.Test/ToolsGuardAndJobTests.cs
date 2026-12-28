@@ -192,7 +192,7 @@ public class ToolsGuardAndJobTests {
         Assert.That(job.ContainsKey("finishedAt"), Is.True);
         Assert.That(job["outcome"]!["success"]!.GetValue<bool>(), Is.True);
         Assert.That(job["outcome"]!["message"]!.GetValue<string>(), Is.EqualTo("Slew done"));
-        Assert.That(result.Structured!["next"]!.GetValue<string>(), Is.EqualTo("Finished successfully."));
+        Assert.That(result.Structured!.ContainsKey("next"), Is.False, "nothing is left to do");
         Assert.That(result.Text, Is.EqualTo(result.Structured.ToJsonString(Protocol.McpJson.Options)));
     }
 
