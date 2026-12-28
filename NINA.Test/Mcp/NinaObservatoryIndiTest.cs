@@ -41,6 +41,7 @@ namespace NINA.Test.Mcp {
                 Driver("indi_power", IndiDriverState.Startable, IndiDeviceTypes.Switches)
             ]);
             harness.Indi.Setup(indi => indi.GetDevicesOf("indi_moonlite_focus")).Returns(["Moonlite"]);
+            harness.Indi.Setup(indi => indi.EnsureServerAsync(It.IsAny<CancellationToken>())).ReturnsAsync(true);
         }
 
         private static IndiDriverEntry Driver(string name, IndiDriverState state, params string[] types) {
@@ -78,6 +79,17 @@ namespace NINA.Test.Mcp {
             var result = await Select(driver);
 
             Assert.That(result.Success, Is.False);
+            VerifyUntouched();
+        }
+
+        [Test]
+        public async Task Select_WithoutServer_SaysSoAndChangesNothing() {
+            harness.Indi.Setup(indi => indi.EnsureServerAsync(It.IsAny<CancellationToken>())).ReturnsAsync(false);
+
+            var result = await Select("indi_moonlite_focus");
+
+            Assert.That(result.Success, Is.False);
+            Assert.That(result.Message, Does.Contain("get_indi_setup"));
             VerifyUntouched();
         }
 

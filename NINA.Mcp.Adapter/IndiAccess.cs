@@ -16,6 +16,10 @@ public interface IIndiAccess {
 
     Task<IndiSetupReport> CheckSetupAsync(CancellationToken cancellationToken);
 
+    /// <summary>Starts indiserver if its start failed before; does nothing while it runs.</summary>
+    /// <returns>Whether the server is ready.</returns>
+    Task<bool> EnsureServerAsync(CancellationToken cancellationToken);
+
     /// <summary>Names of the devices a running driver reported.</summary>
     IReadOnlyList<string> GetDevicesOf(string driver);
 
@@ -37,6 +41,10 @@ internal sealed class IndiAccess : IIndiAccess {
 
     public Task<IndiSetupReport> CheckSetupAsync(CancellationToken cancellationToken) {
         return IndiSetup.CheckAsync(cancellationToken);
+    }
+
+    public Task<bool> EnsureServerAsync(CancellationToken cancellationToken) {
+        return INDIClient.Instance.RetryServerStartAsync(cancellationToken);
     }
 
     public IReadOnlyList<string> GetDevicesOf(string driver) {

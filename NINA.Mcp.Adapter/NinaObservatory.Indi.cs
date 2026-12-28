@@ -86,6 +86,12 @@ public sealed partial class NinaObservatory {
         }
 
         try {
+            // As "search again" in Touch-N-Stars: indiserver may have been installed, or the port freed, since its start failed.
+            if (!await indi.EnsureServerAsync(cancellationToken)) {
+                return IndiSelectionResult.Fail(
+                    "The INDI server is not running, so no driver can be started. Nothing was changed. get_indi_setup names the reason.");
+            }
+
             slot.SetDriver(driver);
 
             // Starts the driver and waits for its devices, as choosing it in Touch-N-Stars does.
