@@ -42,7 +42,8 @@ internal sealed class ProtocolTestServer : IAsyncDisposable {
         McpServerOptions? options = null,
         IEnumerable<McpTool>? tools = null,
         string instructions = "Test instructions.",
-        bool addMcp = true) {
+        bool addMcp = true,
+        IMcpAccess? access = null) {
         options ??= new McpServerOptions();
 
         var time = new ProtocolManualTimeProvider();
@@ -51,6 +52,10 @@ internal sealed class ProtocolTestServer : IAsyncDisposable {
         builder.WebHost.UseUrls("http://127.0.0.1:0");
         builder.Logging.ClearProviders();
         builder.Services.AddSingleton<TimeProvider>(time);
+
+        if (access is not null) {
+            builder.Services.AddSingleton(access);
+        }
 
         if (addMcp) {
             builder.Services.AddPinsMcp(options);

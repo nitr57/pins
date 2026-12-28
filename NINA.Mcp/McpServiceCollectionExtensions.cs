@@ -21,7 +21,7 @@ public static class McpServiceCollectionExtensions {
     /// <summary>
     /// Registers the MCP server: options, job manager, dispatcher, transport, resources, prompts and every tool (via
     /// <see cref="ToolServiceCollectionExtensions.AddPinsMcpTools"/>). The host must also register an
-    /// <c>IPinsObservatory</c>.
+    /// <c>IPinsObservatory</c>, and before this call its own <see cref="IMcpAccess"/> if the rights can change.
     /// </summary>
     public static IServiceCollection AddPinsMcp(this IServiceCollection services, McpServerOptions options) {
         ArgumentNullException.ThrowIfNull(options);
@@ -37,7 +37,7 @@ public static class McpServiceCollectionExtensions {
         services.AddSingleton<McpDispatcher>();
         services.AddSingleton<McpSessionStore>();
         services.AddSingleton(new McpOriginValidator(options));
-        services.AddSingleton(new McpBearerToken(options));
+        services.TryAddSingleton<IMcpAccess>(new FixedMcpAccess(options));
         services.AddSingleton<McpHttpEndpoint>();
 
         services.AddPinsMcpTools();

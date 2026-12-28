@@ -33,10 +33,13 @@ public sealed class McpDispatcher {
 
     public const string ServerTitle = "PI 'N' Stars";
 
+    // Each for full access and for read-only mode: the rights can change while the server runs.
     private readonly IReadOnlyList<McpTool> tools;
+    private readonly IReadOnlyList<McpTool> readOnlyTools;
     private readonly Dictionary<string, McpTool> toolsByName;
     private readonly McpServerInstructions instructions;
     private readonly McpServerOptions options;
+    private readonly IMcpAccess access;
     private readonly ToolContext toolContext;
     private readonly IReadOnlyList<McpResource> resources;
     private readonly IReadOnlyList<McpPrompt> prompts;
@@ -49,19 +52,18 @@ public sealed class McpDispatcher {
         ToolContext toolContext,
         ILogger<McpDispatcher> logger,
         IEnumerable<McpResource>? resources = null,
-        IEnumerable<McpPrompt>? prompts = null) {
+        IEnumerable<McpPrompt>? prompts = null,
+        IMcpAccess? access = null) {
         this.instructions = instructions;
         this.options = options;
         this.toolContext = toolContext;
         this.resources = resources?.ToList() ?? [];
-        this.prompts = prompts?.Where(prompt => !(options.ReadOnly && prompt.ControlsHardware)).ToList() ?? [];
+        this.prompts = prompts?.ToList() ?? [];
+        this.access = access ?? new FixedMcpAccess(options);
         this.logger = logger;
 
-        var visible = options.ReadOnly
-            ? tools.Where(tool => tool.AllowedInReadOnlyMode)
-            : tools;
-
-        this.tools = visible.ToList();
+        this.tools = tools.ToList();
+        readOnlyTools = this.tools.Where(tool => tool.AllowedInReadOnlyMode).ToList();
         toolsByName = new Dictionary<string, McpTool>(StringComparer.Ordinal);
 
         foreach (var tool in this.tools) {
@@ -72,7 +74,15 @@ public sealed class McpDispatcher {
     }
 
     /// <summary>The tools clients can see and call (read-only mode applied).</summary>
-    public IReadOnlyList<McpTool> VisibleTools => tools;
+    public IReadOnlyList<McpTool> VisibleTools => access.Current.ReadOnly ? readOnlyTools : tools;
+
+    private IEnumerable<McpPrompt> VisiblePrompts {
+        get {
+            var readOnly = access.Current.ReadOnly;
+
+            return prompts.Where(prompt => !(readOnly && prompt.ControlsHardware));
+        }
+    }
 
     /// <summary>
     /// Handles one message of a POST body (a single message or one element of a batch).
@@ -210,8 +220,10 @@ public sealed class McpDispatcher {
             }
         };
 
-        if (!string.IsNullOrWhiteSpace(instructions.Text)) {
-            result["instructions"] = instructions.Text;
+        var guide = instructions.For(access.Current.ReadOnly);
+
+        if (!string.IsNullOrWhiteSpace(guide)) {
+            result["instructions"] = guide;
         }
 
         return new McpDispatchResult(JsonRpc.Result(id, result), negotiated, CanElicit(negotiated, parameters));
@@ -231,7 +243,7 @@ public sealed class McpDispatcher {
     private JsonObject ListTools() {
         var items = new JsonArray();
 
-        foreach (var tool in tools) {
+        foreach (var tool in VisibleTools) {
             items.Add(DescribeTool(tool));
         }
 
@@ -279,8 +291,10 @@ public sealed class McpDispatcher {
 
         var name = nameElement.GetString()!;
 
-        if (!toolsByName.TryGetValue(name, out var tool)) {
-            var reason = options.ReadOnly ? " (or it is not available in read-only mode)" : string.Empty;
+        var readOnly = access.Current.ReadOnly;
+
+        if (!toolsByName.TryGetValue(name, out var tool) || (readOnly && !tool.AllowedInReadOnlyMode)) {
+            var reason = readOnly ? " (or it is not available in read-only mode)" : string.Empty;
 
             throw new JsonRpcException(JsonRpcErrorCodes.InvalidParams, $"Unknown tool '{name}'{reason}.");
         }
@@ -360,7 +374,7 @@ public sealed class McpDispatcher {
     private JsonObject ListPrompts() {
         var items = new JsonArray();
 
-        foreach (var prompt in prompts) {
+        foreach (var prompt in VisiblePrompts) {
             var arguments = new JsonArray();
 
             foreach (var argument in prompt.Arguments) {
@@ -387,7 +401,7 @@ public sealed class McpDispatcher {
     private JsonObject GetPrompt(JsonElement parameters) {
         var name = RequiredString(parameters, "prompts/get", "name");
 
-        var prompt = prompts.FirstOrDefault(candidate => candidate.Name == name)
+        var prompt = VisiblePrompts.FirstOrDefault(candidate => candidate.Name == name)
             ?? throw new JsonRpcException(JsonRpcErrorCodes.InvalidParams, $"Unknown prompt '{LogText.Compact(name)}'.");
 
         return new JsonObject {
@@ -500,6 +514,14 @@ public sealed class McpDispatcher {
             }
         };
 
+        if (result.Image is { } image) {
+            serialized["content"]!.AsArray().Add(new JsonObject {
+                ["type"] = "image",
+                ["data"] = Convert.ToBase64String(image.Data),
+                ["mimeType"] = image.MimeType
+            });
+        }
+
         if (result.Structured is not null) {
             serialized["structuredContent"] = result.Structured.DeepClone();
         }
@@ -514,14 +536,6 @@ public sealed class McpDispatcher {
 
         private readonly JsonElement token;
         private readonly Action<JsonObject> notify;
-        if (result.Image is { } image) {
-            serialized["content"]!.AsArray().Add(new JsonObject {
-                ["type"] = "image",
-                ["data"] = Convert.ToBase64String(image.Data),
-                ["mimeType"] = image.MimeType
-            });
-        }
-
         private readonly Stopwatch elapsed = Stopwatch.StartNew();
         private readonly TimeSpan interval;
         private readonly Timer timer;

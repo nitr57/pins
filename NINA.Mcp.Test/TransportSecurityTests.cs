@@ -120,10 +120,7 @@ public class TransportSecurityTests {
     [TestCase("")]
     [TestCase("Bearer anything")]
     public void Token_NotConfigured_EverythingAuthorized(string? header) {
-        var token = new McpBearerToken(new McpServerOptions());
-
-        Assert.That(token.IsRequired, Is.False);
-        Assert.That(token.IsAuthorized(header), Is.True);
+        Assert.That(McpBearerToken.IsAuthorized(new FixedMcpAccess(new McpServerOptions()).Current.TokenHash, header), Is.True);
     }
 
     [TestCase(null, false)]
@@ -139,10 +136,9 @@ public class TransportSecurityTests {
     [TestCase("bearer s3cret-token", true)]
     [TestCase("Bearer  s3cret-token ", true)]
     public void Token_Configured(string? header, bool expected) {
-        var token = new McpBearerToken(new McpServerOptions { BearerToken = "s3cret-token" });
+        var access = new FixedMcpAccess(new McpServerOptions { BearerToken = "s3cret-token" });
 
-        Assert.That(token.IsRequired, Is.True);
-        Assert.That(token.IsAuthorized(header), Is.EqualTo(expected));
+        Assert.That(McpBearerToken.IsAuthorized(access.Current.TokenHash, header), Is.EqualTo(expected));
     }
 
     // ----- Sessions -----

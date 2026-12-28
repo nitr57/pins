@@ -5,16 +5,11 @@ namespace NINA.Mcp.Tools;
 /// <summary>The compact guide returned as <c>instructions</c> from <c>initialize</c>.</summary>
 internal static class PinsInstructions {
 
-    private const string ReadOnlyNote =
+    public const string ReadOnlyNote =
         """
 
-        READ-ONLY MODE: this server only exposes queries plus stop_all and cancel_job. Hardware and sequence editing tools are not available (the administrator enables them by setting PINS_MCP_TOKEN on the pins box). Do not plan steps that need them; describe what the user would have to do instead.
+        READ-ONLY MODE: this server only exposes queries plus stop_all and cancel_job. Hardware and sequence editing tools are not available (the user allows them in Touch-N-Stars, in the settings of the AI access; the client then has to connect again). Do not plan steps that need them; describe what the user would have to do instead.
         """;
-
-    /// <summary>The instructions, with a note on the restricted tool set when the server runs read-only.</summary>
-    public static string Build(bool readOnly) {
-        return readOnly ? Text + ReadOnlyNote : Text;
-    }
 
     public const string Text =
         """

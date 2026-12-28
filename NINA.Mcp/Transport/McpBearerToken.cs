@@ -6,22 +6,12 @@ using System.Text;
 namespace NINA.Mcp.Transport;
 
 /// <summary>Optional shared-secret check of the <c>Authorization: Bearer</c> header.</summary>
-public sealed class McpBearerToken {
+public static class McpBearerToken {
 
     private const string Scheme = "Bearer ";
 
-    private readonly byte[]? expectedHash;
-
-    public McpBearerToken(McpServerOptions options) {
-        if (!string.IsNullOrEmpty(options.BearerToken)) {
-            expectedHash = SHA256.HashData(Encoding.UTF8.GetBytes(options.BearerToken));
-        }
-    }
-
-    public bool IsRequired => expectedHash is not null;
-
-    /// <summary>True when no token is configured or the header carries it. Constant time in the token content.</summary>
-    public bool IsAuthorized(string? authorizationHeader) {
+    /// <summary>True when no token is set or the header carries the one with this SHA-256. Constant time in the token content.</summary>
+    public static bool IsAuthorized(byte[]? expectedHash, string? authorizationHeader) {
         if (expectedHash is null) {
             return true;
         }

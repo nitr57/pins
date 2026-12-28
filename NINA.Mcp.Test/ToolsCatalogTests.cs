@@ -294,7 +294,7 @@ public class ToolsCatalogTests {
 
     [Test]
     public void Instructions_CoverTheGuide() {
-        var text = catalog.Instructions.Text;
+        var text = catalog.Instructions.For(false);
 
         Assert.That(text, Does.Contain("J2000"));
         Assert.That(text, Does.Contain("get_job"));
@@ -308,7 +308,7 @@ public class ToolsCatalogTests {
     [Test]
     public void Instructions_MentionOnlyRegisteredTools() {
         var names = catalog.Tools.Select(tool => tool.Name).ToHashSet();
-        var mentioned = Regex.Matches(catalog.Instructions.Text, "\\b[a-z]+(?:_[a-z]+)+\\b").Select(match => match.Value).Distinct();
+        var mentioned = Regex.Matches(catalog.Instructions.For(false), "\\b[a-z]+(?:_[a-z]+)+\\b").Select(match => match.Value).Distinct();
 
         foreach (var word in mentioned) {
             var known = names.Contains(word) || word is "wait_seconds" or "filter_wheel";

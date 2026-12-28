@@ -15,7 +15,8 @@ public static class McpAdapterServiceCollectionExtensions {
     /// Registers the MCP server (<see cref="McpServiceCollectionExtensions.AddPinsMcp"/>) with the NINA-backed
     /// <see cref="IPinsObservatory"/>. Call it on the pins web host's service collection; the NINA services it needs are
     /// registered by <c>IoCBindings</c> in the same collection and resolved lazily on the first MCP request, so the
-    /// order of the two registrations does not matter. Does nothing when the endpoint is disabled.
+    /// order of the two registrations does not matter. Does nothing when PINS_MCP_ENABLED
+    /// disables the endpoint; the switch in Touch-N-Stars works while pins runs (<see cref="McpSettingsAccess"/>).
     /// </summary>
     public static IServiceCollection AddPinsMcpForNina(this IServiceCollection services, McpServerOptions options) {
         ArgumentNullException.ThrowIfNull(options);
@@ -24,6 +25,7 @@ public static class McpAdapterServiceCollectionExtensions {
             return services;
         }
 
+        services.AddSingleton<IMcpAccess, McpSettingsAccess>();
         services.AddPinsMcp(options);
         services.AddSingleton<ILoggerProvider, NinaLoggerProvider>();
 

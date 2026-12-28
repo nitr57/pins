@@ -13,7 +13,7 @@ namespace NINA.Mcp.Transport;
 /// before the answer does the response become an event stream (SSE, see <see cref="McpEventStream"/>).
 /// </summary>
 /// <remarks>
-/// Every verb first checks the <c>Origin</c> (403) and the optional bearer token (401). POST then checks the content
+/// Every verb first checks whether the server is switched on (404), the <c>Origin</c> (403) and the optional bearer token (401). POST then checks the content
 /// type (415), the <c>MCP-Protocol-Version</c> header (400), the body size (413), the JSON (400 / -32700) and the
 /// session (400 missing, 404 unknown or expired); <c>initialize</c> needs no session and creates one.
 /// </remarks>
@@ -41,19 +41,19 @@ public sealed class McpHttpEndpoint {
     private readonly McpDispatcher dispatcher;
     private readonly McpSessionStore sessions;
     private readonly McpOriginValidator originValidator;
-    private readonly McpBearerToken bearerToken;
+    private readonly IMcpAccess access;
     private readonly McpServerOptions options;
 
     public McpHttpEndpoint(
         McpDispatcher dispatcher,
         McpSessionStore sessions,
         McpOriginValidator originValidator,
-        McpBearerToken bearerToken,
+        IMcpAccess access,
         McpServerOptions options) {
         this.dispatcher = dispatcher;
         this.sessions = sessions;
         this.originValidator = originValidator;
-        this.bearerToken = bearerToken;
+        this.access = access;
         this.options = options;
     }
 
@@ -323,9 +323,17 @@ public sealed class McpHttpEndpoint {
         return await DispatchRequestAsync(session, message, McpClientLink.None, cancellationToken).ConfigureAwait(false);
     }
 
-    /// <summary>Origin (403), then bearer token (401). False when a response has been written.</summary>
+    /// <summary>Switched off (404), origin (403), then bearer token (401). False when a response has been written.</summary>
     private async Task<bool> CheckSecurityAsync(HttpContext context) {
         var request = context.Request;
+        var rights = access.Current;
+
+        if (!rights.Enabled) {
+            // As if there was no endpoint, like with PINS_MCP_ENABLED=0.
+            context.Response.StatusCode = StatusCodes.Status404NotFound;
+            return false;
+        }
+
         var origin = request.Headers.Origin.ToString();
 
         if (!originValidator.IsAllowed(origin)) {
@@ -333,7 +341,7 @@ public sealed class McpHttpEndpoint {
             return false;
         }
 
-        if (!bearerToken.IsAuthorized(request.Headers.Authorization.ToString())) {
+        if (!McpBearerToken.IsAuthorized(rights.TokenHash, request.Headers.Authorization.ToString())) {
             context.Response.Headers.WWWAuthenticate = "Bearer";
 
             await WriteTransportErrorAsync(context, StatusCodes.Status401Unauthorized, "Missing or invalid bearer token.").ConfigureAwait(false);
