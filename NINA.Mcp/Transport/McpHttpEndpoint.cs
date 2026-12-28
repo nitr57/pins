@@ -212,9 +212,12 @@ public sealed class McpHttpEndpoint {
         }
 
         try {
-            return (await dispatcher.DispatchAsync(message, link, request.Token).ConfigureAwait(false)).Response;
+            var response = (await dispatcher.DispatchAsync(message, link, request.Token).ConfigureAwait(false)).Response;
+
+            // Cancelled by the client, which expects no answer. Only the wait ends: a job it started runs on until cancel_job,
+            // and the wait for a job returns its state instead of throwing.
+            return request.Token.IsCancellationRequested ? null : response;
         } catch (OperationCanceledException) when (request.Token.IsCancellationRequested && !aborted.IsCancellationRequested) {
-            // Cancelled by the client, which expects no answer. Only the wait ends: a job it started runs on until cancel_job.
             return null;
         }
     }

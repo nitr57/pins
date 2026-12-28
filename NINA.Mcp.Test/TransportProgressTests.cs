@@ -41,9 +41,18 @@ public class TransportProgressTests {
             return ToolCallResult.Success("done");
         });
 
+        // Like a tool that waits for a job: a cancelled wait returns the job's state.
+        var job = new ProtocolFakeTool("job", ToolAnnotations.Query, async (_, _, token) => {
+            Interlocked.Increment(ref started);
+            await release.Task.WaitAsync(token).ContinueWith(_ => { }, TaskScheduler.Default);
+            Interlocked.Increment(ref cancelled);
+
+            return ToolCallResult.Success("still running");
+        });
+
         server = await ProtocolTestServer.StartAsync(
             new McpServerOptions { ProgressInterval = TimeSpan.FromMilliseconds(50) },
-            [slow, new ProtocolFakeTool("stop_all", ToolAnnotations.Stop)]);
+            [slow, job, new ProtocolFakeTool("stop_all", ToolAnnotations.Stop)]);
     }
 
     [TearDown]
@@ -113,12 +122,14 @@ public class TransportProgressTests {
         }
     }
 
-    [TestCase("\"a\"", "{}")]
-    [TestCase("5", "{}")]
-    [TestCase("6", """{"progressToken":1}""")]
-    public async Task CancelledNotification_EndsTheWaitWithoutAnAnswer(string id, string meta) {
+    [TestCase("\"a\"", "{}", "slow")]
+    [TestCase("5", "{}", "slow")]
+    [TestCase("6", """{"progressToken":1}""", "slow")]
+    [TestCase("7", "{}", "job")]
+    [TestCase("8", """{"progressToken":1}""", "job")]
+    public async Task CancelledNotification_EndsTheWaitWithoutAnAnswer(string id, string meta, string tool) {
         var session = await server.InitializeAsync();
-        var call = server.PostAsync(Call(id, meta: meta), session);
+        var call = server.PostAsync(Call(id, tool, meta), session);
 
         await UntilAsync(() => started == 1);
         await Task.Delay(100);

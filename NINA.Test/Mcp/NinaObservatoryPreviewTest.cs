@@ -66,7 +66,7 @@ namespace NINA.Test.Mcp {
             var result = await new NinaObservatoryHarness().Observatory.GetImagePreviewAsync(640, CancellationToken.None);
 
             Assert.That(result.Success, Is.False);
-            Assert.That(result.Code, Is.EqualTo(ErrorCode.NotFound));
+            Assert.That(result.Code, Is.EqualTo(ErrorCode.WrongState));
         }
 
         [Test]

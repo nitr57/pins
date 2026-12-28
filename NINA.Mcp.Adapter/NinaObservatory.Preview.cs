@@ -22,7 +22,7 @@ public sealed partial class NinaObservatory {
             var source = rendered?.Image;
 
             if (rendered == null || source == null || source.PixelWidth <= 0) {
-                return ImagePreviewResult.Fail("pins has no image yet: nothing was captured since it started.", ErrorCode.NotFound);
+                return ImagePreviewResult.Fail("pins has no image yet since it started: take one with capture_image.", ErrorCode.WrongState);
             }
 
             var metaData = rendered.RawImageData?.MetaData;
