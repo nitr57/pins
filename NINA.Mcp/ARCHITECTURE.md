@@ -75,7 +75,7 @@ The endpoint is plain HTTP, so the token can be read by anyone who can sniff the
 
 ## Verification
 
-`NINA.Mcp.Test` covers `NINA.Mcp` completely through the fake observatory, including HTTP tests against a real Kestrel host. `NINA.Mcp.Adapter` is compiled with `NINA/NINA.csproj`; its behavior depends on real devices and is verified on hardware or with the device simulators.
+`NINA.Mcp.Test` covers `NINA.Mcp` completely through the fake observatory, including HTTP tests against a real Kestrel host. `McpCoverage` in `NINA.Test` lists every function of pins' mediators, internal guider, Guiding Coach, incident recorder and INDI access and every sequence part, with the tool or resource that offers it or the reason why none does; a new function without an entry fails `McpCoverageTest`. `NINA.Mcp.Adapter` is compiled with `NINA/NINA.csproj`; its behavior depends on real devices and is verified on hardware or with the device simulators.
 
 ## Not Exposed Yet
 
