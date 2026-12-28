@@ -120,6 +120,20 @@ namespace NINA.Test.Mcp {
             Assert.That(focuser.Id, Is.EqualTo("Before"));
         }
 
+        [TestCase("None")]
+        [TestCase("")]
+        public async Task Setup_LeavesOutASlotWithoutDriver(string stored) {
+            focuser.IndiDriver = stored;
+            harness.Indi.Setup(indi => indi.CheckSetupAsync(It.IsAny<CancellationToken>())).ReturnsAsync(new IndiSetupReport {
+                ServerInstalled = true,
+                ServerState = IndiServerState.Running
+            });
+
+            var setup = await harness.Observatory.GetIndiSetupAsync(CancellationToken.None);
+
+            Assert.That(setup.Selected, Is.Empty);
+        }
+
         [Test]
         public async Task Setup_ReportsAProfileDriverThatIsGone() {
             focuser.IndiDriver = "indi_gone";

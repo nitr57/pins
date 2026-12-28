@@ -39,7 +39,8 @@ public sealed partial class NinaObservatory {
         foreach (var kind in Enum.GetValues<DeviceKind>()) {
             var driver = SlotOf(kind)?.GetDriver();
 
-            if (!string.IsNullOrWhiteSpace(driver)) {
+            // Touch-N-Stars stores "None" for no driver, and the INDI client takes it that way.
+            if (!string.IsNullOrWhiteSpace(driver) && driver != "None") {
                 selected.Add(new IndiDriverSelection(kind, driver, IsInstalled(drivers, driver)));
             }
         }
