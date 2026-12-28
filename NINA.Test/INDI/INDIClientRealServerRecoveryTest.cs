@@ -28,7 +28,7 @@ namespace NINA.Test.INDI {
     /// Kills a real indiserver under the client and checks the recovery end to end: the devices report the
     /// loss, the server and its drivers are restarted (a rescan right after readiness finds them), and new
     /// device objects, as the equipment layer builds after a loss, connect without a rescan and get images. Needs indiserver and the INDI simulator drivers, and kills every indiserver
-    /// on the machine (as INDIClient's start does), so it only runs when selected explicitly.
+    /// on the machine, so it only runs when selected explicitly.
     /// </summary>
     [TestFixture]
     [Explicit("Starts and kills a real indiserver; needs indiserver and the INDI simulator drivers")]
@@ -89,6 +89,43 @@ namespace NINA.Test.INDI {
             await ConnectAndExposeAsync(newFocuser, newCamera, "after the recovery");
             Assert.That(newFocuser.ServerConnectionLost, Is.False);
             Assert.That(newCamera.ServerConnectionLost, Is.False);
+        }
+
+        [Test]
+        public async Task ServerOfACrashedPins_IsReplaced() {
+            Assert.That(await client.WaitForServerReadyAsync(Timeout), Is.True, "indiserver started");
+            Assert.That(await client.GetDevices(DeviceInterface.FOCUSER_INTERFACE, FocuserDriver, "Focuser"), Has.Count.EqualTo(1));
+
+            // A crashed pins does not recover its server, which goes on running with its driver
+            client.BeginShutdown();
+            using var second = new INDIClient(Port, startServer: true);
+
+            Assert.That(await second.WaitForServerReadyAsync(Timeout), Is.True, "the new pins gets a server of its own");
+            Assert.That(second.ServerState, Is.EqualTo(IndiServerState.Running));
+        }
+
+        [Test]
+        public async Task ServerOfAnotherProgram_IsLeftAlone_UntilItIsGone() {
+            Assert.That(await client.WaitForServerReadyAsync(Timeout), Is.True, "indiserver started");
+            client.Dispose();
+
+            using var foreign = Process.Start(new ProcessStartInfo("indiserver", $"-p {Port} {FocuserDriver}") { UseShellExecute = false })!;
+            await Task.Delay(1000);
+
+            using var pins = new INDIClient(Port, startServer: true);
+            Assert.That(await pins.WaitForServerReadyAsync(Timeout), Is.False);
+            Assert.That(pins.ServerState, Is.EqualTo(IndiServerState.PortInUse));
+            Assert.That(pins.GetForeignServer(), Does.Contain(foreign.Id.ToString()));
+            Assert.That(pins.IsConnected, Is.False, "not connected to it silently");
+            Assert.That(foreign.HasExited, Is.False);
+
+            foreign.Kill();
+            await foreign.WaitForExitAsync();
+
+            Assert.That(await pins.RetryServerStartAsync(), Is.True, "started once the port is free");
+            Assert.That(await pins.GetDevices(DeviceInterface.FOCUSER_INTERFACE, FocuserDriver, "Focuser"), Has.Count.EqualTo(1));
+            Assert.That(pins.GetServerLog(), Is.Not.Empty);
+            Assert.That(pins.GetDriversWithoutDevice(), Is.Empty);
         }
 
         private async Task ConnectAndExposeAsync(INDIFocuser focuser, INDICamera camera, string when) {
