@@ -2,7 +2,6 @@
 
 using Microsoft.AspNetCore.Http;
 using NINA.Mcp.Protocol;
-using NINA.Mcp.Tools;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 
@@ -10,8 +9,8 @@ namespace NINA.Mcp.Transport;
 
 /// <summary>
 /// MCP Streamable HTTP transport, server side: POST carries client messages, GET is refused with 405 (no server-initiated
-/// stream), DELETE ends a session. A POST is answered with JSON; only when a question for the user has to go out before the
-/// answer does the response become an event stream (SSE).
+/// stream), DELETE ends a session. A POST is answered with JSON; only when a question for the user or progress has to go out
+/// before the answer does the response become an event stream (SSE, see <see cref="McpEventStream"/>).
 /// </summary>
 /// <remarks>
 /// Every verb first checks the <c>Origin</c> (403) and the optional bearer token (401). POST then checks the content
@@ -26,7 +25,8 @@ public sealed class McpHttpEndpoint {
 
     private const string JsonContentType = "application/json; charset=utf-8";
 
-    private const string EventStreamContentType = "text/event-stream";
+    /// <summary>Stops, which are answered however many requests the session has open.</summary>
+    private static readonly string[] AlwaysAnswered = ["stop_all", "cancel_job"];
 
     private static readonly TimeSpan KeepAliveInterval = TimeSpan.FromSeconds(15);
 
@@ -102,7 +102,7 @@ public sealed class McpHttpEndpoint {
             using (document) {
                 await HandleMessageAsync(context, document.RootElement, cancellationToken).ConfigureAwait(false);
             }
-        } catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) {
+        } catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested || context.Response.HasStarted) {
             // The client went away; there is nobody to answer.
         } catch (BadHttpRequestException ex) when (ex.StatusCode == StatusCodes.Status413PayloadTooLarge) {
             await WriteBodyTooLargeAsync(context).ConfigureAwait(false);
@@ -168,23 +168,63 @@ public sealed class McpHttpEndpoint {
             return;
         }
 
-        var result = await dispatcher.DispatchAsync(root, QuestionsFor(context, session), cancellationToken).ConfigureAwait(false);
+        var stream = new McpEventStream(context, options.StreamWriteTimeout);
+        var response = await DispatchRequestAsync(session, root, LinkFor(context, session, stream), cancellationToken).ConfigureAwait(false);
 
-        if (context.Response.HasStarted) {
-            // A question went out: the response is an event stream now.
-            await WriteEventAsync(context, result.Response!).ConfigureAwait(false);
+        if (stream.Started) {
+            // A question or progress went out: the response is an event stream now.
+            if (response is not null) {
+                await stream.SendAsync(response).ConfigureAwait(false);
+            }
+
+            await stream.CompleteAsync().ConfigureAwait(false);
             return;
         }
 
-        if (result.Response is null) {
+        if (response is null) {
             context.Response.StatusCode = StatusCodes.Status202Accepted;
             return;
         }
 
         // A message so broken that its id is unknown is rejected at the HTTP level as well.
-        var status = IsErrorWithoutId(result.Response) ? StatusCodes.Status400BadRequest : StatusCodes.Status200OK;
+        var status = IsErrorWithoutId(response) ? StatusCodes.Status400BadRequest : StatusCodes.Status200OK;
 
-        await WriteJsonAsync(context, status, result.Response).ConfigureAwait(false);
+        await WriteJsonAsync(context, status, response).ConfigureAwait(false);
+    }
+
+    /// <summary>The response, or null when the message needs none: a notification, or a request the client has cancelled.</summary>
+    private async Task<JsonObject?> DispatchRequestAsync(McpSession session, JsonElement message, McpClientLink link, CancellationToken aborted) {
+        if (session.Requests.TryCancel(message)) {
+            return null;
+        }
+
+        if (message.ValueKind != JsonValueKind.Object || !message.TryGetProperty("id", out var id)) {
+            return (await dispatcher.DispatchAsync(message, link, aborted).ConfigureAwait(false)).Response;
+        }
+
+        using var request = session.Requests.TryBegin(message, IsStop(message), aborted);
+
+        if (request is null) {
+            return JsonRpc.Error(
+                id.ValueKind is JsonValueKind.String or JsonValueKind.Number ? JsonRpc.CopyId(id) : null,
+                JsonRpcErrorCodes.TooManyRequests,
+                $"This session already has {McpRequests.MaxOpen} requests open. Wait for one of them.");
+        }
+
+        try {
+            return (await dispatcher.DispatchAsync(message, link, request.Token).ConfigureAwait(false)).Response;
+        } catch (OperationCanceledException) when (request.Token.IsCancellationRequested && !aborted.IsCancellationRequested) {
+            // Cancelled by the client, which expects no answer. Only the wait ends: a job it started runs on until cancel_job.
+            return null;
+        }
+    }
+
+    private static bool IsStop(JsonElement message) {
+        return message.TryGetProperty("params", out var parameters)
+            && parameters.ValueKind == JsonValueKind.Object
+            && parameters.TryGetProperty("name", out var name)
+            && name.ValueKind == JsonValueKind.String
+            && AlwaysAnswered.Contains(name.GetString());
     }
 
     private async Task HandleInitializeAsync(HttpContext context, JsonElement root, CancellationToken cancellationToken) {
@@ -199,39 +239,24 @@ public sealed class McpHttpEndpoint {
         await WriteJsonAsync(context, StatusCodes.Status200OK, result.Response!).ConfigureAwait(false);
     }
 
-    /// <summary>How a tool asks the user during this request, or null when the client can't show questions.</summary>
-    private Func<string, CancellationToken, Task<UserAnswer>>? QuestionsFor(HttpContext context, McpSession session) {
-        if (!session.CanElicit || !context.Request.Headers.Accept.ToString().Contains(EventStreamContentType, StringComparison.OrdinalIgnoreCase)) {
-            return null;
+    /// <summary>What can be sent to this client during the request: nothing when it doesn't accept an event stream.</summary>
+    private McpClientLink LinkFor(HttpContext context, McpSession session, McpEventStream stream) {
+        if (!context.Request.Headers.Accept.ToString().Contains(McpEventStream.ContentType, StringComparison.OrdinalIgnoreCase)) {
+            return McpClientLink.None;
         }
 
-        return (question, cancellationToken) => session.Questions.AskAsync(
-            question,
-            request => WriteEventAsync(context, request),
-            () => WriteToStreamAsync(context, ": waiting for the user\n\n"u8.ToArray()),
-            KeepAliveInterval,
-            options.QuestionTimeout,
-            cancellationToken);
-    }
-
-    private static async Task WriteEventAsync(HttpContext context, JsonObject message) {
-        // The JSON has no line breaks, so it is one data line.
-        byte[] bytes = [.. "event: message\ndata: "u8, .. Serialize(message), .. "\n\n"u8];
-
-        await WriteToStreamAsync(context, bytes).ConfigureAwait(false);
-    }
-
-    private static async Task WriteToStreamAsync(HttpContext context, byte[] bytes) {
-        var response = context.Response;
-
-        if (!response.HasStarted) {
-            response.StatusCode = StatusCodes.Status200OK;
-            response.ContentType = EventStreamContentType;
-            response.Headers.CacheControl = "no-cache";
-        }
-
-        await response.Body.WriteAsync(bytes, context.RequestAborted).ConfigureAwait(false);
-        await response.Body.FlushAsync(context.RequestAborted).ConfigureAwait(false);
+        return new McpClientLink {
+            Notify = notification => stream.TrySend(notification),
+            AskUser = session.CanElicit
+                ? (question, cancellationToken) => session.Questions.AskAsync(
+                    question,
+                    stream.SendAsync,
+                    stream.KeepAlive,
+                    KeepAliveInterval,
+                    options.QuestionTimeout,
+                    cancellationToken)
+                : null
+        };
     }
 
     private const string BatchProtocolVersion = McpProtocolVersions.Oldest;
@@ -269,7 +294,7 @@ public sealed class McpHttpEndpoint {
 
         // Processed concurrently, as JSON-RPC allows: each tools/call may wait up to wait_seconds, so a sequential batch of
         // 16 could keep the request open for a quarter of an hour. Responses keep the order of the requests.
-        var results = await Task.WhenAll(root.EnumerateArray().Select(message => DispatchBatchMessageAsync(message, cancellationToken)))
+        var results = await Task.WhenAll(root.EnumerateArray().Select(message => DispatchBatchMessageAsync(session, message, cancellationToken)))
             .ConfigureAwait(false);
 
         var responses = new JsonArray();
@@ -288,16 +313,14 @@ public sealed class McpHttpEndpoint {
         await WriteJsonAsync(context, StatusCodes.Status200OK, responses).ConfigureAwait(false);
     }
 
-    private async Task<JsonNode?> DispatchBatchMessageAsync(JsonElement message, CancellationToken cancellationToken) {
+    private async Task<JsonNode?> DispatchBatchMessageAsync(McpSession session, JsonElement message, CancellationToken cancellationToken) {
         if (IsInitializeRequest(message)) {
             var id = JsonRpc.CopyId(message.GetProperty("id"));
 
             return JsonRpc.Error(id, JsonRpcErrorCodes.InvalidRequest, "initialize must not be part of a batch.");
         }
 
-        var result = await dispatcher.DispatchAsync(message, cancellationToken).ConfigureAwait(false);
-
-        return result.Response;
+        return await DispatchRequestAsync(session, message, McpClientLink.None, cancellationToken).ConfigureAwait(false);
     }
 
     /// <summary>Origin (403), then bearer token (401). False when a response has been written.</summary>

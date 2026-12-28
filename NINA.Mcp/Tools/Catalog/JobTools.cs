@@ -38,6 +38,10 @@ internal sealed class GetJobTool : ObservatoryTool {
         var id = arguments.GetString("job_id", required: true)!.Trim();
         var wait = JobPayload.ReadWait(arguments, 0);
 
+        if (context.Jobs.Get(id) is { } known) {
+            context.ReportActivity?.Invoke(known.Description);
+        }
+
         var job = await context.Jobs.WaitAsync(id, wait, cancellationToken).ConfigureAwait(false);
 
         if (job is null) {

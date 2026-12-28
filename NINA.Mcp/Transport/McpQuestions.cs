@@ -28,7 +28,7 @@ internal sealed class McpQuestions {
     public async Task<UserAnswer> AskAsync(
         string question,
         Func<JsonObject, Task> sendAsync,
-        Func<Task> keepAliveAsync,
+        Action keepAlive,
         TimeSpan keepAliveInterval,
         TimeSpan timeout,
         CancellationToken cancellationToken) {
@@ -53,7 +53,7 @@ internal sealed class McpQuestions {
                     return await answer.Task.WaitAsync(keepAliveInterval, linked.Token).ConfigureAwait(false);
                 } catch (TimeoutException) {
                     // Proxies and phones drop a silent connection.
-                    await keepAliveAsync().ConfigureAwait(false);
+                    keepAlive();
                 } catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested) {
                     return UserAnswer.None;
                 }

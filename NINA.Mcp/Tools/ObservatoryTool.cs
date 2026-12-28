@@ -118,6 +118,8 @@ internal abstract class ObservatoryTool : McpTool {
         CancellationToken cancellationToken) {
         var wait = JobPayload.ReadWait(arguments, DefaultWaitSeconds);
 
+        context.ReportActivity?.Invoke(request.Description);
+
         var job = await context.Jobs.StartAndWaitAsync(
             request.Kind,
             request.Description,

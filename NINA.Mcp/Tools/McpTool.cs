@@ -80,6 +80,9 @@ public sealed class ToolContext {
 
     /// <summary>Shows the user a yes/no question through the client; null when this client can't do that.</summary>
     public Func<string, CancellationToken, Task<UserAnswer>>? AskUser { get; init; }
+
+    /// <summary>Takes what the call is waiting for ("Slew to ..."), shown with its progress; null when nobody reads it.</summary>
+    public Action<string>? ReportActivity { get; init; }
 }
 
 /// <summary>Invalid tool arguments. The message is shown to the model so it can correct the call.</summary>

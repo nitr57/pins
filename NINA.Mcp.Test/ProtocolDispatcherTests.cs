@@ -68,7 +68,7 @@ public class ProtocolDispatcherTests {
 
         var body = response["result"]!;
 
-        Assert.That(body["capabilities"]!.ToJsonString(), Is.EqualTo("""{"tools":{"listChanged":false}}"""));
+        Assert.That(body["capabilities"]!.ToJsonString(), Is.EqualTo("""{"tools":{"listChanged":false},"resources":{"subscribe":false,"listChanged":false},"prompts":{"listChanged":false}}"""));
         Assert.That(body["serverInfo"]!["name"]!.GetValue<string>(), Is.EqualTo("pins"));
         Assert.That(body["serverInfo"]!["title"]!.GetValue<string>(), Is.EqualTo("PI 'N' Stars"));
         Assert.That(body["serverInfo"]!["version"]!.GetValue<string>(), Is.EqualTo("3.2.1"));
@@ -184,8 +184,8 @@ public class ProtocolDispatcherTests {
         Assert.That(result.Response!["id"], Is.Null);
     }
 
-    [TestCase("resources/list")]
-    [TestCase("prompts/list")]
+    [TestCase("resources/subscribe")]
+    [TestCase("completion/complete")]
     [TestCase("completion/complete")]
     [TestCase("")]
     public async Task UnknownMethod_MethodNotFound(string method) {

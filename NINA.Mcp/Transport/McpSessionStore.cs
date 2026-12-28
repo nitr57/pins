@@ -28,6 +28,8 @@ public sealed class McpSession {
 
     internal McpQuestions Questions { get; } = new();
 
+    internal McpRequests Requests { get; } = new();
+
     public DateTimeOffset CreatedAt { get; }
 
     public DateTimeOffset LastSeen => new(Interlocked.Read(ref lastSeenTicks), TimeSpan.Zero);

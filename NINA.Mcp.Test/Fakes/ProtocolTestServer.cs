@@ -7,6 +7,7 @@ using Microsoft.AspNetCore.Hosting.Server.Features;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Logging;
+using NINA.Mcp.Resources;
 using NINA.Mcp.Tools;
 using System.Net.Http.Headers;
 using System.Text;
@@ -57,6 +58,7 @@ internal sealed class ProtocolTestServer : IAsyncDisposable {
             // Replace the real tool catalog: transport tests must not depend on the observatory.
             builder.Services.RemoveAll<McpTool>();
             builder.Services.RemoveAll<McpServerInstructions>();
+            builder.Services.RemoveAll<McpResource>();
             builder.Services.AddSingleton(new McpServerInstructions(instructions));
 
             foreach (var tool in tools ?? [new ProtocolFakeTool("get_status")]) {
