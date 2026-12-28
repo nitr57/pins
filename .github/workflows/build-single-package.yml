@@ -797,7 +797,7 @@ jobs:
               ;;
             plugin-touch-n-stars)
               clone_selected_plugin_repo
-              build_plugin_package "NINA.Plugins/Touch-N-Stars/Touch-N-Stars/Touch-N-Stars.csproj" "Touch-N-Stars" "pins-plugin-touch-n-stars" "" "yes" "no"
+              build_plugin_package "NINA.Plugins/Touch-N-Stars/Touch-N-Stars/Touch-N-Stars.csproj" "Touch-N-Stars" "pins-plugin-touch-n-stars" "" "yes" "no" "pins (>= 3.3.0.1074)"
               ;;
             plugin-luckycapture)
               clone_selected_plugin_repo
