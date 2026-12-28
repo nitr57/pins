@@ -2,8 +2,6 @@
 using NINA.Equipment.Interfaces;
 using System;
 using System.Collections.Generic;
-using System.IO;
-using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -81,81 +79,36 @@ namespace NINA.Equipment.Utility {
         private Dictionary<string, UsbDeviceInfo> GetUsbDevices() {
             var devices = new Dictionary<string, UsbDeviceInfo>();
             try {
-                // On Linux, enumerate USB devices from /sys/bus/usb/devices
-                var usbDevicesPath = "/sys/bus/usb/devices";
-                
-                if (!Directory.Exists(usbDevicesPath)) {
-                    Logger.Warning($"USB devices path not found: {usbDevicesPath}");
+                var usbDevices = UsbSysfsReader.Read();
+
+                if (usbDevices == null) {
+                    Logger.Warning($"USB devices path not found: {UsbSysfsReader.DefaultPath}");
                     return devices;
                 }
 
-                var deviceDirs = Directory.GetDirectories(usbDevicesPath)
-                    .Where(d => {
-                        var name = Path.GetFileName(d);
-                        // Filter for actual USB devices (e.g., 1-1, 1-1.1, etc.) not root hubs
-                        return name.Contains('-') && !name.Contains(':');
-                    });
-
-                foreach (var deviceDir in deviceDirs) {
-                    try {
-                        var deviceId = Path.GetFileName(deviceDir);
-                        
-                        // Read device attributes from sysfs
-                        var idVendorPath = Path.Combine(deviceDir, "idVendor");
-                        var idProductPath = Path.Combine(deviceDir, "idProduct");
-                        var manufacturerPath = Path.Combine(deviceDir, "manufacturer");
-                        var productPath = Path.Combine(deviceDir, "product");
-                        var serialPath = Path.Combine(deviceDir, "serial");
-                        
-                        // Check if this is a valid USB device (has idVendor and idProduct)
-                        if (!File.Exists(idVendorPath) || !File.Exists(idProductPath)) {
-                            continue;
-                        }
-                        
-                        var idVendor = ReadSysfsFile(idVendorPath);
-                        var idProduct = ReadSysfsFile(idProductPath);
-                        var manufacturer = ReadSysfsFile(manufacturerPath);
-                        var product = ReadSysfsFile(productPath);
-                        var serial = ReadSysfsFile(serialPath);
-                        
-                        // Create a unique device ID similar to Windows format
-                        var pnpDeviceId = $"USB\\VID_{idVendor}&PID_{idProduct}";
-                        if (!string.IsNullOrEmpty(serial)) {
-                            pnpDeviceId += $"\\{serial}";
-                        }
-                        
-                        var name = !string.IsNullOrEmpty(product) ? product : $"USB Device {idVendor}:{idProduct}";
-                        var description = name;
-                        var status = "OK"; // On Linux, if device exists in sysfs, it's working
-                        
-                        devices[deviceId] = new UsbDeviceInfo(
-                            deviceId,
-                            pnpDeviceId,
-                            description,
-                            name,
-                            manufacturer ?? "N/A",
-                            "N/A", // service not applicable on Linux
-                            status
-                        );
-                    } catch (Exception ex) {
-                        Logger.Debug($"Error reading device info from {deviceDir}: {ex.Message}");
+                foreach (var device in usbDevices) {
+                    // Create a unique device ID similar to Windows format
+                    var pnpDeviceId = $"USB\\VID_{device.VendorId}&PID_{device.ProductId}";
+                    if (!string.IsNullOrEmpty(device.Serial)) {
+                        pnpDeviceId += $"\\{device.Serial}";
                     }
+
+                    var name = !string.IsNullOrEmpty(device.Product) ? device.Product : $"USB Device {device.VendorId}:{device.ProductId}";
+
+                    devices[device.BusId] = new UsbDeviceInfo(
+                        device.BusId,
+                        pnpDeviceId,
+                        name,
+                        name,
+                        device.Manufacturer,
+                        "N/A", // service not applicable on Linux
+                        "OK" // if the device exists in sysfs, it's working
+                    );
                 }
             } catch (Exception ex) {
                 Logger.Error("An error occurred while retrieving USB device information", ex);
             }
             return devices;
-        }
-
-        private string ReadSysfsFile(string path) {
-            try {
-                if (File.Exists(path)) {
-                    return File.ReadAllText(path).Trim();
-                }
-            } catch {
-                // Ignore read errors
-            }
-            return string.Empty;
         }
 
         public void Dispose() {
