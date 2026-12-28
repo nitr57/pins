@@ -35,6 +35,22 @@ public interface IPinsObservatory {
 
     Task<OperationResult> DisconnectAsync(DeviceKind kind, CancellationToken cancellationToken);
 
+    // ----- INDI drivers -----
+
+    /// <summary>The INDI drivers of the box, those of a plugged in USB device first. Reads the disk again with <paramref name="rescan"/>.</summary>
+    Task<IReadOnlyList<IndiDriverInfo>> GetIndiDriversAsync(bool rescan, CancellationToken cancellationToken);
+
+    Task<IndiSetupInfo> GetIndiSetupAsync(CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Stores <paramref name="driver"/> for the slot in the active profile, starts it and selects its device:
+    /// <paramref name="device"/>, or the only one it reports. Does not connect the device.
+    /// </summary>
+    Task<IndiSelectionResult> SelectIndiDriverAsync(DeviceKind kind, string driver, string? device, CancellationToken cancellationToken);
+
+    /// <summary>The newest messages of the INDI drivers, oldest first.</summary>
+    IReadOnlyList<IndiDriverMessage> GetIndiMessages();
+
     // ----- Mount -----
 
     /// <summary>Slews to J2000 coordinates and returns when the slew has finished.</summary>

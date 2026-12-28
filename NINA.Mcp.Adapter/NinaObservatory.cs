@@ -57,6 +57,8 @@ public sealed partial class NinaObservatory : IPinsObservatory {
 
     private readonly MountParkOrHomeWatch mountParkOrHome;
 
+    private readonly IIndiAccess indi;
+
     private readonly object focuserMoveLock = new();
     private CancellationTokenSource? focuserMoveCts;
 
@@ -89,7 +91,8 @@ public sealed partial class NinaObservatory : IPinsObservatory {
             IDomeFollower domeFollower,
             IAdvancedGuider internalGuider,
             NinaSequenceService sequence,
-            MountParkOrHomeWatch mountParkOrHome) {
+            MountParkOrHomeWatch mountParkOrHome,
+            IIndiAccess indi) {
         this.cameraMediator = cameraMediator ?? throw new ArgumentNullException(nameof(cameraMediator));
         this.telescopeMediator = telescopeMediator ?? throw new ArgumentNullException(nameof(telescopeMediator));
         this.focuserMediator = focuserMediator ?? throw new ArgumentNullException(nameof(focuserMediator));
@@ -113,6 +116,7 @@ public sealed partial class NinaObservatory : IPinsObservatory {
         this.internalGuider = internalGuider ?? throw new ArgumentNullException(nameof(internalGuider));
         this.sequence = sequence ?? throw new ArgumentNullException(nameof(sequence));
         this.mountParkOrHome = mountParkOrHome ?? throw new ArgumentNullException(nameof(mountParkOrHome));
+        this.indi = indi ?? throw new ArgumentNullException(nameof(indi));
     }
 
     // ----- Equipment connection -----

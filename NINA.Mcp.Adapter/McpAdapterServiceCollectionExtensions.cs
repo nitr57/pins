@@ -42,6 +42,7 @@ public static class McpAdapterServiceCollectionExtensions {
 
             return new MountParkOrHomeWatch(telescopeVM, () => telescopeVM?.IsParkingOrHoming == true, TimeProvider.System);
         });
+        services.AddSingleton<IIndiAccess, IndiAccess>();
         services.AddSingleton<IPinsObservatory, NinaObservatory>();
 
         // Records NINA's events for get_events from the start on; it never fails the pins start.

@@ -1,0 +1,52 @@
+// SPDX-License-Identifier: MPL-2.0
+
+using NINA.INDI;
+using NINA.INDI.Catalogue;
+using NINA.INDI.Protocol;
+
+namespace NINA.Mcp.Adapter;
+
+/// <summary>What the observatory needs of pins' INDI client and driver catalogue, so that tests run without a server.</summary>
+public interface IIndiAccess {
+
+    Task<IReadOnlyList<IndiDriverEntry>> GetDriversAsync(bool rescan, CancellationToken cancellationToken);
+
+    /// <summary>Whether indiserver can start a driver the catalogue does not list (a path or a chained server).</summary>
+    bool IsStartable(string driver);
+
+    Task<IndiSetupReport> CheckSetupAsync(CancellationToken cancellationToken);
+
+    /// <summary>Names of the devices a running driver reported.</summary>
+    IReadOnlyList<string> GetDevicesOf(string driver);
+
+    IReadOnlyList<INDIMessage> GetMessages();
+}
+
+/// <summary><see cref="IIndiAccess"/> on pins' singletons.</summary>
+internal sealed class IndiAccess : IIndiAccess {
+
+    public Task<IReadOnlyList<IndiDriverEntry>> GetDriversAsync(bool rescan, CancellationToken cancellationToken) {
+        return rescan
+            ? IndiDriverCatalogue.Instance.RescanAsync(cancellationToken)
+            : IndiDriverCatalogue.Instance.GetDriversAsync(cancellationToken);
+    }
+
+    public bool IsStartable(string driver) {
+        return IndiDriverCatalogue.IsStartable(driver);
+    }
+
+    public Task<IndiSetupReport> CheckSetupAsync(CancellationToken cancellationToken) {
+        return IndiSetup.CheckAsync(cancellationToken);
+    }
+
+    public IReadOnlyList<string> GetDevicesOf(string driver) {
+        return INDIClient.Instance.GetDeviceSnapshots()
+            .Where(device => device.DriverExec == driver)
+            .Select(device => device.Device)
+            .ToList();
+    }
+
+    public IReadOnlyList<INDIMessage> GetMessages() {
+        return INDIClient.Instance.GetMessages();
+    }
+}

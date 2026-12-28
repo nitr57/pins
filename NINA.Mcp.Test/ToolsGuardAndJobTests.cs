@@ -18,6 +18,7 @@ public class ToolsGuardAndJobTests {
     private static readonly object[] GuardedCalls = [
         new object[] { "connect_device", """{"device":"camera"}""" },
         new object[] { "disconnect_device", """{"device":"mount"}""" },
+        new object[] { "select_indi_driver", """{"device":"camera","driver":"indi_asi_ccd"}""" },
         new object[] { "slew_mount", """{"ra":5,"dec":5}""" },
         new object[] { "park_mount", "{}" },
         new object[] { "unpark_mount", "{}" },
@@ -63,6 +64,9 @@ public class ToolsGuardAndJobTests {
         new object[] { "get_session_summary", "{}" },
         new object[] { "get_system_health", "{}" },
         new object[] { "get_events", "{}" },
+        new object[] { "list_indi_drivers", "{}" },
+        new object[] { "get_indi_setup", "{}" },
+        new object[] { "get_indi_messages", "{}" },
         new object[] { "secure_observatory", "{}" },
         new object[] { "stop_all", "{}" },
         new object[] { "stop_sequence", "{}" }

@@ -83,7 +83,8 @@ namespace NINA.Test.Mcp {
                     Profile.Object,
                     Camera.Object,
                     Rotator.Object),
-                new MountParkOrHomeWatch(ParkOrHomeFlag, () => ParkOrHomeFlag.Value, Clock));
+                new MountParkOrHomeWatch(ParkOrHomeFlag, () => ParkOrHomeFlag.Value, Clock),
+                Indi.Object);
         }
 
         /// <summary>NINA's park/home flag as the observatory sees it.</summary>
@@ -94,6 +95,8 @@ namespace NINA.Test.Mcp {
         public NinaObservatory Observatory { get; }
 
         public Mock<IProfileService> Profile { get; }
+
+        public Mock<IIndiAccess> Indi { get; } = new();
 
         public Mock<ICameraMediator> Camera { get; } = new();
 

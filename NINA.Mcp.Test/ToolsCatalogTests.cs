@@ -30,6 +30,9 @@ public class ToolsCatalogTests {
         "get_session_summary",
         "get_system_health",
         "get_events",
+        "list_indi_drivers",
+        "get_indi_setup",
+        "get_indi_messages",
         "stop_all",
         "cancel_job",
         "stop_sequence",
@@ -37,6 +40,7 @@ public class ToolsCatalogTests {
         "secure_observatory",
         "connect_device",
         "disconnect_device",
+        "select_indi_driver",
         "slew_mount",
         "park_mount",
         "unpark_mount",
@@ -80,12 +84,15 @@ public class ToolsCatalogTests {
         "find_targets",
         "get_session_summary",
         "get_system_health",
-        "get_events"
+        "get_events",
+        "list_indi_drivers",
+        "get_indi_setup",
+        "get_indi_messages"
     ];
 
     private static readonly string[] StopTools = ["stop_all", "cancel_job", "stop_sequence", "stop_guiding"];
 
-    private static readonly string[] ChangeTools = ["add_target"];
+    private static readonly string[] ChangeTools = ["add_target", "select_indi_driver"];
 
     private static readonly string[] DestructiveChangeTools = ["load_sequence", "clear_targets", "reset_sequence", "save_sequence"];
 
@@ -93,6 +100,7 @@ public class ToolsCatalogTests {
         "start_sequence",
         "connect_device",
         "disconnect_device",
+        "select_indi_driver",
         "slew_mount",
         "park_mount",
         "unpark_mount",

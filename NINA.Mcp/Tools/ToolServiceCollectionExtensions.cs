@@ -42,6 +42,9 @@ public static class ToolServiceCollectionExtensions {
         services.AddSingleton<McpTool>(provider => new GetEventsTool(
             provider.GetRequiredService<IPinsObservatory>(),
             provider.GetRequiredService<ObservatoryEventLog>()));
+        Add(services, observatory => new ListIndiDriversTool(observatory));
+        Add(services, observatory => new GetIndiSetupTool(observatory));
+        Add(services, observatory => new GetIndiMessagesTool(observatory));
 
         // Stop tools.
         Add(services, observatory => new StopAllTool(observatory));
@@ -53,6 +56,7 @@ public static class ToolServiceCollectionExtensions {
         // Hardware.
         Add(services, observatory => new ConnectDeviceTool(observatory));
         Add(services, observatory => new DisconnectDeviceTool(observatory));
+        Add(services, observatory => new SelectIndiDriverTool(observatory));
         Add(services, observatory => new SlewMountTool(observatory));
         Add(services, MountMotionTool.Park);
         Add(services, MountMotionTool.Unpark);
