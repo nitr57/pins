@@ -514,6 +514,14 @@ public sealed class McpDispatcher {
 
         private readonly JsonElement token;
         private readonly Action<JsonObject> notify;
+        if (result.Image is { } image) {
+            serialized["content"]!.AsArray().Add(new JsonObject {
+                ["type"] = "image",
+                ["data"] = Convert.ToBase64String(image.Data),
+                ["mimeType"] = image.MimeType
+            });
+        }
+
         private readonly Stopwatch elapsed = Stopwatch.StartNew();
         private readonly TimeSpan interval;
         private readonly Timer timer;

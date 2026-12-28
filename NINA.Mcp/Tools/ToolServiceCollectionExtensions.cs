@@ -22,6 +22,7 @@ public static class ToolServiceCollectionExtensions {
 
         // Status and queries.
         Add(services, observatory => new GetStatusTool(observatory));
+        Add(services, observatory => new GetImagePreviewTool(observatory));
         Add(services, observatory => new GetRecentImagesTool(observatory));
         Add(services, observatory => new GetSequenceTool(observatory));
         Add(services, observatory => new ListSavedSequencesTool(observatory));

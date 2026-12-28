@@ -6,6 +6,7 @@ using NINA.Core.Utility;
 using NINA.Core.Utility.WindowService;
 using NINA.Equipment.Interfaces;
 using NINA.Equipment.Interfaces.Mediator;
+using NINA.Equipment.Interfaces.ViewModel;
 using NINA.Mcp.Adapter.Sequence;
 using NINA.Mcp.Observatory;
 using NINA.PlateSolving.Interfaces;
@@ -45,6 +46,7 @@ public sealed partial class NinaObservatory : IPinsObservatory {
     private readonly IImagingMediator imagingMediator;
     private readonly IImageSaveMediator imageSaveMediator;
     private readonly IImageHistoryVM imageHistory;
+    private readonly IImageControlVM imageControl;
     private readonly IAutoFocusVMFactory autoFocusVMFactory;
     private readonly IWindowServiceFactory windowServiceFactory;
     private readonly IApplicationStatusMediator applicationStatusMediator;
@@ -83,6 +85,7 @@ public sealed partial class NinaObservatory : IPinsObservatory {
             IImagingMediator imagingMediator,
             IImageSaveMediator imageSaveMediator,
             IImageHistoryVM imageHistory,
+            IImageControlVM imageControl,
             IAutoFocusVMFactory autoFocusVMFactory,
             IWindowServiceFactory windowServiceFactory,
             IApplicationStatusMediator applicationStatusMediator,
@@ -107,6 +110,7 @@ public sealed partial class NinaObservatory : IPinsObservatory {
         this.imagingMediator = imagingMediator ?? throw new ArgumentNullException(nameof(imagingMediator));
         this.imageSaveMediator = imageSaveMediator ?? throw new ArgumentNullException(nameof(imageSaveMediator));
         this.imageHistory = imageHistory ?? throw new ArgumentNullException(nameof(imageHistory));
+        this.imageControl = imageControl ?? throw new ArgumentNullException(nameof(imageControl));
         this.autoFocusVMFactory = autoFocusVMFactory ?? throw new ArgumentNullException(nameof(autoFocusVMFactory));
         this.windowServiceFactory = windowServiceFactory ?? throw new ArgumentNullException(nameof(windowServiceFactory));
         this.applicationStatusMediator = applicationStatusMediator ?? throw new ArgumentNullException(nameof(applicationStatusMediator));

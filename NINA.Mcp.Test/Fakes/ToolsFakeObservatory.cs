@@ -30,6 +30,18 @@ internal sealed class ToolsFakeObservatory : IPinsObservatory {
 
     public List<ImageRecord> Images { get; } = [];
 
+    public ImagePreview? Preview { get; set; }
+
+    public int LastPreviewWidth { get; private set; }
+
+    public Task<ImagePreviewResult> GetImagePreviewAsync(int maxWidth, CancellationToken cancellationToken) {
+        LastPreviewWidth = maxWidth;
+
+        return Task.FromResult(Preview is null
+            ? ImagePreviewResult.Fail("No image yet.", ErrorCode.NotFound)
+            : new ImagePreviewResult(true, string.Empty, Preview));
+    }
+
     public List<SavedSequenceInfo> SavedSequences { get; } = [];
 
     public List<string> Templates { get; } = [];

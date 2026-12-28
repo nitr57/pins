@@ -6,6 +6,7 @@ using NINA.Core.Utility.WindowService;
 using NINA.Equipment.Equipment.MyDome;
 using NINA.Equipment.Interfaces;
 using NINA.Equipment.Interfaces.Mediator;
+using NINA.Equipment.Interfaces.ViewModel;
 using NINA.Mcp.Adapter;
 using NINA.Mcp.Adapter.Sequence;
 using NINA.PlateSolving.Interfaces;
@@ -70,6 +71,7 @@ namespace NINA.Test.Mcp {
                 Mock.Of<IImagingMediator>(),
                 Mock.Of<IImageSaveMediator>(),
                 Mock.Of<IImageHistoryVM>(),
+                ImageControl.Object,
                 Mock.Of<IAutoFocusVMFactory>(),
                 Mock.Of<IWindowServiceFactory>(),
                 Mock.Of<IApplicationStatusMediator>(),
@@ -97,6 +99,8 @@ namespace NINA.Test.Mcp {
         public Mock<IProfileService> Profile { get; }
 
         public Mock<IIndiAccess> Indi { get; } = new();
+
+        public Mock<IImageControlVM> ImageControl { get; } = new();
 
         public Mock<ICameraMediator> Camera { get; } = new();
 

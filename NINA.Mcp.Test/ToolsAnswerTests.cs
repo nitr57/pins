@@ -93,6 +93,32 @@ public class ToolsAnswerTests {
         Assert.That(switches[1].Keys, Is.EquivalentTo(new[] { "deviceId", "name", "value", "min", "max", "step" }));
     }
 
+    // ----- Image -----
+
+    [Test]
+    public async Task ImagePreview_IsAnImageBlockNextToTheData() {
+        catalog.Observatory.Preview = new ImagePreview([1, 2, 3], 640, 427, 6248, 4176) { Id = 7, Filter = "Ha" };
+
+        var result = await catalog.CallAsync("get_image_preview");
+        var content = Protocol.McpDispatcher.SerializeResult(result)["content"]!.AsArray();
+
+        Assert.That(catalog.Observatory.LastPreviewWidth, Is.EqualTo(640));
+        Assert.That(content.Select(block => block!["type"]!.GetValue<string>()), Is.EqualTo(new[] { "text", "image" }));
+        Assert.That(content[1]!["mimeType"]!.GetValue<string>(), Is.EqualTo("image/jpeg"));
+        Assert.That(Convert.FromBase64String(content[1]!["data"]!.GetValue<string>()), Is.EqualTo(new byte[] { 1, 2, 3 }));
+        Assert.That(result.Text, Does.Contain("\"filter\":\"Ha\"").And.Not.Contain("jpeg"));
+    }
+
+    [Test]
+    public async Task ImagePreview_WithoutAnImage_IsAnError() {
+        var result = await catalog.CallAsync("get_image_preview", """{"max_width":200}""");
+
+        Assert.That(result.IsError, Is.True);
+        Assert.That(result.Structured!["error"]!["code"]!.GetValue<string>(), Is.EqualTo("not_found"));
+        Assert.That(Protocol.McpDispatcher.SerializeResult(result)["content"]!.AsArray(), Has.Count.EqualTo(1));
+        Assert.That(catalog.ArgumentError("get_image_preview", """{"max_width":5000}"""), Does.Contain("max_width"));
+    }
+
     // ----- Output schema -----
 
     [Test]

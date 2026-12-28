@@ -9,7 +9,7 @@ namespace NINA.Mcp.Tools;
 
 /// <summary>
 /// Result of a tool call. Serialized by the protocol layer as an MCP <c>CallToolResult</c>:
-/// one text content block (<see cref="Text"/>), <c>structuredContent</c> (<see cref="Structured"/>, when set) and <c>isError</c>.
+/// one text content block (<see cref="Text"/>), an image block (<see cref="Image"/>, when set), <c>structuredContent</c> (<see cref="Structured"/>, when set) and <c>isError</c>.
 /// </summary>
 public sealed class ToolCallResult {
 
@@ -24,6 +24,8 @@ public sealed class ToolCallResult {
     public JsonObject? Structured { get; }
 
     public bool IsError { get; }
+
+    public ToolImage? Image { get; private init; }
 
     /// <summary>Success with a JSON payload. The text block carries the same JSON for clients without structured content support.</summary>
     public static ToolCallResult Json(object payload) {
@@ -53,6 +55,13 @@ public sealed class ToolCallResult {
         }
     }
 
+    /// <summary>As <see cref="Json"/>, with a picture next to the data that describes it.</summary>
+    public static ToolCallResult Json(object payload, ToolImage image) {
+        var result = Json(payload);
+
+        return new ToolCallResult(result.Text, result.Structured, isError: false) { Image = image };
+    }
+
     /// <summary>Success with plain text only.</summary>
     public static ToolCallResult Success(string text) {
         return new ToolCallResult(text, structured: null, isError: false);
@@ -77,3 +86,6 @@ public sealed class ToolCallResult {
         return new ToolCallResult($"{reason}\n[{name}] {action}", structured, isError: true);
     }
 }
+
+/// <summary>A picture in a tool result.</summary>
+public sealed record ToolImage(byte[] Data, string MimeType);

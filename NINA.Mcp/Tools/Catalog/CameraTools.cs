@@ -18,7 +18,7 @@ internal sealed class CaptureImageTool : ObservatoryTool {
     public override string Description =>
         "Takes one exposure with the imaging camera (changing the filter first when 'filter' is set) and returns its "
         + "statistics in outcome.data (HFR in pixels, star count, mean/median ADU). The frame is also added to the image "
-        + "history (get_recent_images). Use it for test frames: framing, focus check, exposure check. By default the frame is "
+        + "history (get_recent_images); get_image_preview shows it. Use it for test frames: framing, focus check, exposure check. By default the frame is "
         + "analysed but not saved; save: true writes it like a normal LIGHT frame (the file path appears in get_recent_images "
         + "once it is written). Omitted gain/offset use the profile defaults; omitted binning keeps the camera's current "
         + "binning. Runs as a background job holding the camera and refused while a focuser move, filter change or mount "

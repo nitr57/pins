@@ -15,6 +15,7 @@ public class ToolsCatalogTests {
     private static readonly string[] ExpectedOrder = [
         "get_status",
         "get_recent_images",
+        "get_image_preview",
         "get_sequence",
         "list_saved_sequences",
         "list_target_templates",
@@ -70,6 +71,7 @@ public class ToolsCatalogTests {
     private static readonly string[] QueryTools = [
         "get_status",
         "get_recent_images",
+        "get_image_preview",
         "get_sequence",
         "list_saved_sequences",
         "list_target_templates",

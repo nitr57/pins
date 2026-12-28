@@ -29,6 +29,9 @@ public interface IPinsObservatory {
     /// <summary>The newest image history entries, newest first.</summary>
     IReadOnlyList<ImageRecord> GetRecentImages(int count);
 
+    /// <summary>The frame pins shows (the last one prepared, stretched as on screen), at most <paramref name="maxWidth"/> pixels wide.</summary>
+    Task<ImagePreviewResult> GetImagePreviewAsync(int maxWidth, CancellationToken cancellationToken);
+
     // ----- Equipment connection (uses the device selected in the active profile) -----
 
     Task<OperationResult> ConnectAsync(DeviceKind kind, CancellationToken cancellationToken);

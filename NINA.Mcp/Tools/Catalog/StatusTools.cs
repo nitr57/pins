@@ -117,3 +117,52 @@ internal sealed class GetRecentImagesTool : ObservatoryTool {
         return Task.FromResult(ToolCallResult.Json(payload));
     }
 }
+
+internal sealed class GetImagePreviewTool : ObservatoryTool {
+
+    public GetImagePreviewTool(IPinsObservatory observatory) : base(observatory) {
+    }
+
+    public override string Name => "get_image_preview";
+
+    public override string Title => "Look at the last image";
+
+    public override string Description =>
+        "The last frame as a small picture (JPEG, stretched as pins shows it) with its id, filter, exposure and target. Use it "
+        + "when you need to see the frame: clouds, gradients, trails, framing, dew. For focus and star counts "
+        + "get_recent_images is cheaper and more exact; the picture is scaled down and shows no fine star shapes. A picture "
+        + "costs many tokens, so ask for it only when the user wants it or the numbers do not explain a problem.";
+
+    protected override string Output =>
+        "{ id: integer, time: string, imageType: string, filter: string, exposureSeconds: number, targetName: string, "
+        + "width: integer, height: integer, fullWidth: integer, fullHeight: integer }";
+
+    public override ToolAnnotations Annotations => ToolAnnotations.Query;
+
+    protected override void DefineArguments(ToolSchema arguments) {
+        arguments.Integer("max_width", "Width of the picture in pixels (160-1600, default 640).", minimum: 160, maximum: 1600, defaultValue: 640);
+    }
+
+    protected override async Task<ToolCallResult> ExecuteAsync(ToolArguments arguments, ToolContext context, CancellationToken cancellationToken) {
+        var result = await Observatory.GetImagePreviewAsync(arguments.GetInt("max_width") ?? 640, cancellationToken).ConfigureAwait(false);
+
+        if (!result.Success || result.Preview is not { } preview) {
+            return ToolCallResult.Error(result.Message, result.Code);
+        }
+
+        return ToolCallResult.Json(
+            new {
+                preview.Id,
+                preview.Time,
+                preview.ImageType,
+                preview.Filter,
+                preview.ExposureSeconds,
+                preview.TargetName,
+                preview.Width,
+                preview.Height,
+                preview.FullWidth,
+                preview.FullHeight
+            },
+            new ToolImage(preview.Jpeg, "image/jpeg"));
+    }
+}
