@@ -80,8 +80,8 @@ public class ToolsEndToEndTests {
 
         observatory.Block("Slew");
 
-        var first = await DispatchAsync(dispatcher, """{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"slew_mount","arguments":{"ra":1,"dec":1,"wait_seconds":0}}}""");
-        var second = await DispatchAsync(dispatcher, """{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"park_mount","arguments":{}}}""");
+        var first = await DispatchAsync(dispatcher, """{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"slew_mount","arguments":{"ra":1,"dec":1,"wait_seconds":0,"confirm":true}}}""");
+        var second = await DispatchAsync(dispatcher, """{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"park_mount","arguments":{"confirm":true}}}""");
 
         Assert.That(first["result"]!["structuredContent"]!["job"]!["state"]!.GetValue<string>(), Is.EqualTo("running"));
         Assert.That(second["result"]!["isError"]!.GetValue<bool>(), Is.True);
@@ -119,7 +119,7 @@ public class ToolsEndToEndTests {
 
             Assert.That(list["result"]!["tools"]!.AsArray(), Has.Count.EqualTo(52));
 
-            var call = """{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"slew_mount","arguments":{"ra":"05h35m17.3s","dec":"-05°23'28\""}}}""";
+            var call = """{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"slew_mount","arguments":{"ra":"05h35m17.3s","dec":"-05°23'28\"","confirm":true}}}""";
 
             using var callResponse = await PostAsync(client, endpoint, call, session);
             var result = JsonNode.Parse(await callResponse.Content.ReadAsStringAsync())!["result"]!;

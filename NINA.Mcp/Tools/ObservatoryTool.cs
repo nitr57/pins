@@ -42,6 +42,9 @@ internal abstract class ObservatoryTool : McpTool {
 
     public const string ForceArgument = "force";
 
+    /// <summary>Says that the user agreed to this call; see <see cref="ConfirmationRules"/>.</summary>
+    public const string ConfirmArgument = "confirm";
+
     public const string WaitArgument = "wait_seconds";
 
     private readonly Lazy<ToolSchema> schema;
@@ -75,6 +78,12 @@ internal abstract class ObservatoryTool : McpTool {
         Schema.Validate(arguments);
 
         var refusal = CheckSequenceGuard(arguments);
+
+        if (refusal is not null) {
+            return refusal;
+        }
+
+        refusal = CheckConfirmation(arguments);
 
         if (refusal is not null) {
             return refusal;
@@ -159,6 +168,19 @@ internal abstract class ObservatoryTool : McpTool {
             + "explicitly wants this while the sequence runs.");
     }
 
+    /// <summary>After the sequence guard, so that the user is not asked about a call that is refused anyway. Force does not replace it.</summary>
+    private ToolCallResult? CheckConfirmation(ToolArguments arguments) {
+        var question = ConfirmationRules.Question(Name, arguments);
+
+        if (question is null || arguments.GetBool(ConfirmArgument) == true) {
+            return null;
+        }
+
+        return ToolCallResult.Error(
+            $"Not done yet, the user has to agree first: {question} Ask the user, and only after a yes repeat the same call "
+            + "with confirm: true.");
+    }
+
     private ToolSchema BuildSchema() {
         var built = new ToolSchema();
 
@@ -180,6 +202,14 @@ internal abstract class ObservatoryTool : McpTool {
                 ForceArgument,
                 "Run even though the advanced sequence is running. Only set this when the user explicitly asked for it; "
                 + "without it the call is refused while a sequence runs.",
+                defaultValue: false);
+        }
+
+        if (ConfirmationRules.Applies(Name)) {
+            built.Boolean(
+                ConfirmArgument,
+                "Set to true only when the user agreed to exactly this action. Without it the call is refused and names the "
+                + "question to ask.",
                 defaultValue: false);
         }
 

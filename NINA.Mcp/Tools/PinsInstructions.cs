@@ -18,7 +18,7 @@ internal static class PinsInstructions {
 
     public const string Text =
         """
-        pins (PI 'N' Stars) is a headless Linux build of N.I.N.A. that controls a real telescope: mount, camera, focuser, filter wheel, guider, rotator, dome, switches. Tools act on physical hardware outdoors; confirm with the user before moving the mount, switching power or starting a sequence, and never guess coordinates.
+        pins (PI 'N' Stars) is a headless Linux build of N.I.N.A. that controls a real telescope: mount, camera, focuser, filter wheel, guider, rotator, dome, switches. Tools act on physical hardware outdoors; never guess coordinates. Moving the mount or dome, switching power and starting, replacing or clearing a sequence need the user's yes: ask first, then call with confirm: true.
 
         Units and formats
         - Coordinates are J2000. RA in hours (0 <= ra < 24) as number or string: 05h35m17.3s, 5:35:17.3, 5 35 17.3. Dec in degrees (-90..90) as number or string: -05°23'28", -5:23:28, -5 23 28. RA in degrees must be divided by 15.
