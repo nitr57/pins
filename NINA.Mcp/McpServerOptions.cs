@@ -40,6 +40,9 @@ public sealed class McpServerOptions {
     /// </summary>
     public TimeSpan SessionIdleTimeout { get; init; } = TimeSpan.FromHours(24);
 
+    /// <summary>How long a call waits for the user's answer to a question. Then it is refused. Default 5 minutes.</summary>
+    public TimeSpan QuestionTimeout { get; init; } = TimeSpan.FromMinutes(5);
+
     /// <summary>Maximum request body size in bytes. Default 1 MiB.</summary>
     public long MaxRequestBodyBytes { get; init; } = 1024 * 1024;
 

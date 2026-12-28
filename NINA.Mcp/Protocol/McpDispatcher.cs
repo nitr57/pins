@@ -12,7 +12,8 @@ namespace NINA.Mcp.Protocol;
 /// <summary>Result of dispatching one JSON-RPC message.</summary>
 /// <param name="Response">The response to send, or null for notifications and client responses.</param>
 /// <param name="InitializedProtocolVersion">Set when the message was a successful <c>initialize</c> request.</param>
-public sealed record McpDispatchResult(JsonObject? Response, string? InitializedProtocolVersion = null) {
+/// <param name="CanElicit">With <c>initialize</c>: the client can show the user a form (elicitation).</param>
+public sealed record McpDispatchResult(JsonObject? Response, string? InitializedProtocolVersion = null, bool CanElicit = false) {
 
     public static McpDispatchResult None { get; } = new(Response: null);
 }
@@ -67,7 +68,15 @@ public sealed class McpDispatcher {
     /// Handles one message of a POST body (a single message or one element of a batch).
     /// </summary>
     /// <exception cref="OperationCanceledException"><paramref name="cancellationToken"/> was cancelled (request aborted).</exception>
-    public async Task<McpDispatchResult> DispatchAsync(JsonElement message, CancellationToken cancellationToken) {
+    public Task<McpDispatchResult> DispatchAsync(JsonElement message, CancellationToken cancellationToken) {
+        return DispatchAsync(message, askUser: null, cancellationToken);
+    }
+
+    /// <summary>As above, for a request during which the client can show the user a question.</summary>
+    public async Task<McpDispatchResult> DispatchAsync(
+        JsonElement message,
+        Func<string, CancellationToken, Task<UserAnswer>>? askUser,
+        CancellationToken cancellationToken) {
         if (message.ValueKind != JsonValueKind.Object) {
             return Error(null, JsonRpcErrorCodes.InvalidRequest, "A JSON-RPC message must be an object.");
         }
@@ -84,7 +93,7 @@ public sealed class McpDispatcher {
 
         if (!message.TryGetProperty("method", out var methodElement)) {
             if (hasId && (message.TryGetProperty("result", out _) || message.TryGetProperty("error", out _))) {
-                // A response to a server request. The server sends none, so there is nothing to correlate.
+                // A response to a server request; the transport has already passed on those it waits for.
                 return McpDispatchResult.None;
             }
 
@@ -120,7 +129,7 @@ public sealed class McpDispatcher {
                     return new McpDispatchResult(JsonRpc.Result(id, ListTools()));
 
                 case "tools/call":
-                    var callResult = await CallToolAsync(parameters, cancellationToken).ConfigureAwait(false);
+                    var callResult = await CallToolAsync(parameters, askUser, cancellationToken).ConfigureAwait(false);
 
                     return new McpDispatchResult(JsonRpc.Result(id, callResult));
 
@@ -173,7 +182,18 @@ public sealed class McpDispatcher {
             result["instructions"] = instructions.Text;
         }
 
-        return new McpDispatchResult(JsonRpc.Result(id, result), negotiated);
+        return new McpDispatchResult(JsonRpc.Result(id, result), negotiated, CanElicit(negotiated, parameters));
+    }
+
+    /// <summary>Elicitation exists since 2025-06-18; since 2025-11-25 a client may offer only the URL kind.</summary>
+    private static bool CanElicit(string protocolVersion, JsonElement parameters) {
+        return protocolVersion != McpProtocolVersions.Oldest
+            && parameters.ValueKind == JsonValueKind.Object
+            && parameters.TryGetProperty("capabilities", out var capabilities)
+            && capabilities.ValueKind == JsonValueKind.Object
+            && capabilities.TryGetProperty("elicitation", out var elicitation)
+            && elicitation.ValueKind == JsonValueKind.Object
+            && (elicitation.TryGetProperty("form", out _) || !elicitation.EnumerateObject().Any());
     }
 
     private JsonObject ListTools() {
@@ -207,7 +227,10 @@ public sealed class McpDispatcher {
         };
     }
 
-    private async Task<JsonObject> CallToolAsync(JsonElement parameters, CancellationToken cancellationToken) {
+    private async Task<JsonObject> CallToolAsync(
+        JsonElement parameters,
+        Func<string, CancellationToken, Task<UserAnswer>>? askUser,
+        CancellationToken cancellationToken) {
         if (parameters.ValueKind != JsonValueKind.Object) {
             throw new JsonRpcException(JsonRpcErrorCodes.InvalidParams, "The tools/call params must be an object.");
         }
@@ -236,7 +259,11 @@ public sealed class McpDispatcher {
             arguments = argumentsElement.Clone();
         }
 
-        var result = await InvokeToolAsync(tool, arguments, cancellationToken).ConfigureAwait(false);
+        var context = askUser is null
+            ? toolContext
+            : new ToolContext(toolContext.Jobs, toolContext.Options) { AskUser = askUser };
+
+        var result = await InvokeToolAsync(tool, arguments, context, cancellationToken).ConfigureAwait(false);
 
         return SerializeResult(result);
     }
@@ -245,7 +272,7 @@ public sealed class McpDispatcher {
     /// Calls the tool. A tool that is not read-only logs its call and its answer at Information (jobs log their own start
     /// and end), so the pins log tells what an AI client did; queries are not logged, since clients poll them.
     /// </summary>
-    private async Task<ToolCallResult> InvokeToolAsync(McpTool tool, JsonElement? arguments, CancellationToken cancellationToken) {
+    private async Task<ToolCallResult> InvokeToolAsync(McpTool tool, JsonElement? arguments, ToolContext context, CancellationToken cancellationToken) {
         bool logged = !tool.Annotations.ReadOnly;
 
         if (logged) {
@@ -255,7 +282,7 @@ public sealed class McpDispatcher {
         ToolCallResult result;
 
         try {
-            result = await InvokeToolCoreAsync(tool, arguments, cancellationToken).ConfigureAwait(false);
+            result = await InvokeToolCoreAsync(tool, arguments, context, cancellationToken).ConfigureAwait(false);
         } catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested && logged) {
             logger.LogInformation("MCP tool {Tool}: the client aborted the request", tool.Name);
             throw;
@@ -272,9 +299,9 @@ public sealed class McpDispatcher {
         return result;
     }
 
-    private async Task<ToolCallResult> InvokeToolCoreAsync(McpTool tool, JsonElement? arguments, CancellationToken cancellationToken) {
+    private async Task<ToolCallResult> InvokeToolCoreAsync(McpTool tool, JsonElement? arguments, ToolContext context, CancellationToken cancellationToken) {
         try {
-            var result = await tool.InvokeAsync(new ToolArguments(arguments), toolContext, cancellationToken).ConfigureAwait(false);
+            var result = await tool.InvokeAsync(new ToolArguments(arguments), context, cancellationToken).ConfigureAwait(false);
 
             return result ?? ToolCallResult.Error($"Internal error in {tool.Name}: the tool returned no result.");
         } catch (ToolArgumentException ex) {

@@ -74,6 +74,9 @@ public sealed class ToolContext {
     public IJobManager Jobs { get; }
 
     public McpServerOptions Options { get; }
+
+    /// <summary>Shows the user a yes/no question through the client; null when this client can't do that.</summary>
+    public Func<string, CancellationToken, Task<UserAnswer>>? AskUser { get; init; }
 }
 
 /// <summary>Invalid tool arguments. The message is shown to the model so it can correct the call.</summary>

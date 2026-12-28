@@ -4,6 +4,8 @@ using NINA.Mcp.Observatory;
 using NINA.Mcp.Test.Fakes;
 using NINA.Mcp.Tools;
 using NUnit.Framework;
+using System.Text.Json;
+using System.Text.Json.Nodes;
 
 namespace NINA.Mcp.Test;
 
@@ -92,6 +94,55 @@ public class ToolsConfirmationTests {
         Assert.That(forced.Text, Does.Contain("confirm: true"));
         Assert.That(confirmed.Text, Does.Contain("advanced sequence is running"));
         Assert.That(both.IsError, Is.False, both.Text);
+    }
+
+    private Task<ToolCallResult> SlewAsync(Func<string, CancellationToken, Task<UserAnswer>> askUser, string json = """{"ra":5,"dec":5}""") {
+        return catalog.Tool("slew_mount").InvokeAsync(
+            new ToolArguments(JsonSerializer.SerializeToElement(JsonNode.Parse(json))),
+            new ToolContext(catalog.Jobs, catalog.Options) { AskUser = askUser },
+            CancellationToken.None);
+    }
+
+    [Test]
+    public async Task AskingClient_ShowsWhatWillHappen_AndRunsAfterAYes() {
+        string? asked = null;
+
+        var result = await SlewAsync((question, _) => {
+            asked = question;
+            return Task.FromResult(UserAnswer.Accepted);
+        });
+
+        Assert.That(result.IsError, Is.False, result.Text);
+        Assert.That(asked, Does.StartWith("Slew the mount").And.Contains("\"ra\":5"));
+        Assert.That(catalog.Observatory.Calls, Does.Contain("Slew"));
+    }
+
+    [TestCase(UserAnswer.Declined, "declined")]
+    [TestCase(UserAnswer.None, "did not answer")]
+    public async Task AskingClient_DoesNothingWithoutAYes(UserAnswer answer, string expected) {
+        var result = await SlewAsync((_, _) => Task.FromResult(answer));
+
+        Assert.That(result.IsError, Is.True);
+        Assert.That(result.Text, Does.Contain(expected));
+        Assert.That(catalog.Observatory.Calls, Does.Not.Contain("Slew"));
+    }
+
+    [Test]
+    public async Task AskingClient_IsNotAskedAgainWithConfirm() {
+        var result = await SlewAsync((_, _) => throw new InvalidOperationException("asked"), """{"ra":5,"dec":5,"confirm":true}""");
+
+        Assert.That(result.IsError, Is.False, result.Text);
+    }
+
+    [Test]
+    public async Task SequenceStartedWhileTheUserThinks_RefusesTheYes() {
+        var result = await SlewAsync((_, _) => {
+            catalog.Observatory.SequenceRunning = true;
+            return Task.FromResult(UserAnswer.Accepted);
+        });
+
+        Assert.That(result.Text, Does.Contain("advanced sequence is running"));
+        Assert.That(catalog.Observatory.Calls, Does.Not.Contain("Slew"));
     }
 
     [Test]

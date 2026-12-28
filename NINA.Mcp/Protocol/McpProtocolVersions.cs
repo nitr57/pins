@@ -7,8 +7,11 @@ public static class McpProtocolVersions {
 
     public const string Latest = "2025-11-25";
 
+    /// <summary>The oldest supported revision: the only one with batches, and without elicitation.</summary>
+    public const string Oldest = "2025-03-26";
+
     /// <summary>Newest first.</summary>
-    public static IReadOnlyList<string> Supported { get; } = [Latest, "2025-06-18", "2025-03-26"];
+    public static IReadOnlyList<string> Supported { get; } = [Latest, "2025-06-18", Oldest];
 
     public static bool IsSupported(string? version) {
         if (version is null) {

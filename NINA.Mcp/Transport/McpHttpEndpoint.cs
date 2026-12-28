@@ -2,14 +2,16 @@
 
 using Microsoft.AspNetCore.Http;
 using NINA.Mcp.Protocol;
+using NINA.Mcp.Tools;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 
 namespace NINA.Mcp.Transport;
 
 /// <summary>
-/// MCP Streamable HTTP transport, server side, JSON responses only (no SSE): POST carries client messages, GET is
-/// refused with 405 (no server-initiated stream), DELETE ends a session.
+/// MCP Streamable HTTP transport, server side: POST carries client messages, GET is refused with 405 (no server-initiated
+/// stream), DELETE ends a session. A POST is answered with JSON; only when a question for the user has to go out before the
+/// answer does the response become an event stream (SSE).
 /// </summary>
 /// <remarks>
 /// Every verb first checks the <c>Origin</c> (403) and the optional bearer token (401). POST then checks the content
@@ -23,6 +25,10 @@ public sealed class McpHttpEndpoint {
     public const string ProtocolVersionHeader = "MCP-Protocol-Version";
 
     private const string JsonContentType = "application/json; charset=utf-8";
+
+    private const string EventStreamContentType = "text/event-stream";
+
+    private static readonly TimeSpan KeepAliveInterval = TimeSpan.FromSeconds(15);
 
     private static readonly JsonDocumentOptions DocumentOptions = new() {
         MaxDepth = 64
@@ -151,11 +157,24 @@ public sealed class McpHttpEndpoint {
             return;
         }
 
-        if (await CheckSessionAsync(context).ConfigureAwait(false) is null) {
+        var session = await CheckSessionAsync(context).ConfigureAwait(false);
+
+        if (session is null) {
             return;
         }
 
-        var result = await dispatcher.DispatchAsync(root, cancellationToken).ConfigureAwait(false);
+        if (session.Questions.TryAnswer(root)) {
+            context.Response.StatusCode = StatusCodes.Status202Accepted;
+            return;
+        }
+
+        var result = await dispatcher.DispatchAsync(root, QuestionsFor(context, session), cancellationToken).ConfigureAwait(false);
+
+        if (context.Response.HasStarted) {
+            // A question went out: the response is an event stream now.
+            await WriteEventAsync(context, result.Response!).ConfigureAwait(false);
+            return;
+        }
 
         if (result.Response is null) {
             context.Response.StatusCode = StatusCodes.Status202Accepted;
@@ -172,7 +191,7 @@ public sealed class McpHttpEndpoint {
         var result = await dispatcher.DispatchAsync(root, cancellationToken).ConfigureAwait(false);
 
         if (result.InitializedProtocolVersion is not null) {
-            var session = sessions.Create(result.InitializedProtocolVersion);
+            var session = sessions.Create(result.InitializedProtocolVersion, result.CanElicit);
 
             context.Response.Headers[SessionIdHeader] = session.Id;
         }
@@ -180,7 +199,42 @@ public sealed class McpHttpEndpoint {
         await WriteJsonAsync(context, StatusCodes.Status200OK, result.Response!).ConfigureAwait(false);
     }
 
-    private const string BatchProtocolVersion = "2025-03-26";
+    /// <summary>How a tool asks the user during this request, or null when the client can't show questions.</summary>
+    private Func<string, CancellationToken, Task<UserAnswer>>? QuestionsFor(HttpContext context, McpSession session) {
+        if (!session.CanElicit || !context.Request.Headers.Accept.ToString().Contains(EventStreamContentType, StringComparison.OrdinalIgnoreCase)) {
+            return null;
+        }
+
+        return (question, cancellationToken) => session.Questions.AskAsync(
+            question,
+            request => WriteEventAsync(context, request),
+            () => WriteToStreamAsync(context, ": waiting for the user\n\n"u8.ToArray()),
+            KeepAliveInterval,
+            options.QuestionTimeout,
+            cancellationToken);
+    }
+
+    private static async Task WriteEventAsync(HttpContext context, JsonObject message) {
+        // The JSON has no line breaks, so it is one data line.
+        byte[] bytes = [.. "event: message\ndata: "u8, .. Serialize(message), .. "\n\n"u8];
+
+        await WriteToStreamAsync(context, bytes).ConfigureAwait(false);
+    }
+
+    private static async Task WriteToStreamAsync(HttpContext context, byte[] bytes) {
+        var response = context.Response;
+
+        if (!response.HasStarted) {
+            response.StatusCode = StatusCodes.Status200OK;
+            response.ContentType = EventStreamContentType;
+            response.Headers.CacheControl = "no-cache";
+        }
+
+        await response.Body.WriteAsync(bytes, context.RequestAborted).ConfigureAwait(false);
+        await response.Body.FlushAsync(context.RequestAborted).ConfigureAwait(false);
+    }
+
+    private const string BatchProtocolVersion = McpProtocolVersions.Oldest;
 
     private const int MaxBatchSize = 16;
 

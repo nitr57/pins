@@ -10,9 +10,10 @@ public sealed class McpSession {
 
     private long lastSeenTicks;
 
-    internal McpSession(string id, string protocolVersion, DateTimeOffset now) {
+    internal McpSession(string id, string protocolVersion, bool canElicit, DateTimeOffset now) {
         Id = id;
         ProtocolVersion = protocolVersion;
+        CanElicit = canElicit;
         CreatedAt = now;
         lastSeenTicks = now.UtcTicks;
     }
@@ -21,6 +22,11 @@ public sealed class McpSession {
 
     /// <summary>The protocol version negotiated by <c>initialize</c>.</summary>
     public string ProtocolVersion { get; }
+
+    /// <summary>The client can show the user a question.</summary>
+    public bool CanElicit { get; }
+
+    internal McpQuestions Questions { get; } = new();
 
     public DateTimeOffset CreatedAt { get; }
 
@@ -52,7 +58,7 @@ public sealed class McpSessionStore {
 
     public int Count => sessions.Count;
 
-    public McpSession Create(string protocolVersion) {
+    public McpSession Create(string protocolVersion, bool canElicit = false) {
         var now = timeProvider.GetUtcNow();
 
         lock (createGate) {
@@ -69,7 +75,7 @@ public sealed class McpSessionStore {
             }
 
             while (true) {
-                var session = new McpSession(NewId(), protocolVersion, now);
+                var session = new McpSession(NewId(), protocolVersion, canElicit, now);
 
                 if (sessions.TryAdd(session.Id, session)) {
                     return session;

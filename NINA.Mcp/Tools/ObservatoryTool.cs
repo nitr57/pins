@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 
 using NINA.Mcp.Jobs;
+using NINA.Mcp.Logs;
 using NINA.Mcp.Observatory;
 using System.Globalization;
 using System.Text.Json.Nodes;
@@ -83,7 +84,7 @@ internal abstract class ObservatoryTool : McpTool {
             return refusal;
         }
 
-        refusal = CheckConfirmation(arguments);
+        refusal = await CheckConfirmationAsync(arguments, context, cancellationToken).ConfigureAwait(false);
 
         if (refusal is not null) {
             return refusal;
@@ -168,17 +169,33 @@ internal abstract class ObservatoryTool : McpTool {
             + "explicitly wants this while the sequence runs.");
     }
 
-    /// <summary>After the sequence guard, so that the user is not asked about a call that is refused anyway. Force does not replace it.</summary>
-    private ToolCallResult? CheckConfirmation(ToolArguments arguments) {
+    /// <summary>
+    /// After the sequence guard, so that the user is not asked about a call that is refused anyway. Force does not replace
+    /// it. A client that can show questions asks the user itself; any other call is refused once.
+    /// </summary>
+    private async Task<ToolCallResult?> CheckConfirmationAsync(ToolArguments arguments, ToolContext context, CancellationToken cancellationToken) {
         var question = ConfirmationRules.Question(Name, arguments);
 
         if (question is null || arguments.GetBool(ConfirmArgument) == true) {
             return null;
         }
 
-        return ToolCallResult.Error(
-            $"Not done yet, the user has to agree first: {question} Ask the user, and only after a yes repeat the same call "
-            + "with confirm: true.");
+        if (context.AskUser is null) {
+            return ToolCallResult.Error(
+                $"Not done yet, the user has to agree first: {question} Ask the user, and only after a yes repeat the same call "
+                + "with confirm: true.");
+        }
+
+        var details = LogText.Arguments(arguments.ToElement());
+
+        return await context.AskUser($"{question} ({Name} {details})", cancellationToken).ConfigureAwait(false) switch {
+            // The answer may have taken minutes, in which a sequence may have started.
+            UserAnswer.Accepted => CheckSequenceGuard(arguments),
+            UserAnswer.Declined => ToolCallResult.Error($"Not done: the user declined {Name}. Do not repeat it unless the user asks for it."),
+            _ => ToolCallResult.Error(
+                $"Not done: the user did not answer the question \"{question}\" Ask in the conversation, and only after a yes repeat "
+                + "the same call with confirm: true.")
+        };
     }
 
     private ToolSchema BuildSchema() {
