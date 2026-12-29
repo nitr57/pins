@@ -334,6 +334,9 @@ jobs:
             echo "Architecture: ${{ env.DEB_ARCH }}"
             echo "Maintainer: PINS Team"
             echo "Installed-Size: $installed_size"
+            # What pins offers its own plugins beyond NINA; 1: INDI driver catalogue and MCP settings. Independent of the
+            # version, which follows NINA's. Same number in build-single-package.yml and build-and-install-pins-x64.sh.
+            echo "Provides: pins-plugin-api (= 1)"
             echo "Description: Pins build for Raspberry Pi"
           } > "$control_dir/control"
           dpkg-deb --root-owner-group --build "$deb_root" "artifacts/${{ env.DEB_PACKAGE }}_${{ steps.version.outputs.package_version }}_${{ env.DEB_ARCH }}_${{ steps.release_tag.outputs.date }}.deb"
@@ -1311,6 +1314,7 @@ jobs:
               echo "Architecture: ${{ env.DEB_ARCH }}"
               echo "Maintainer: PINS Team"
               echo "Installed-Size: $installed_size"
+              echo "Depends: pins-plugin-api (>= 1)"
               echo "Description: NINA plugin package for $install_folder"
             } > "$control_dir/control"
             {

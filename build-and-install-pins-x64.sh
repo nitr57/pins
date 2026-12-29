@@ -1130,6 +1130,9 @@ build_core_pins_package() {
     echo "Architecture: $DEB_ARCH"
     echo "Maintainer: PINS Team"
     echo "Installed-Size: $installed_size"
+    # What pins offers its own plugins beyond NINA; 1: INDI driver catalogue and MCP settings. Independent of the
+    # version, which follows NINA's. Same number in build-pins-package.yml and build-single-package.yml.
+    echo "Provides: pins-plugin-api (= 1)"
     echo "Description: Pins build for Ubuntu x64"
   } > "$control_dir/control"
 
@@ -1273,6 +1276,7 @@ build_plugin_deb() {
   local install_folder="$2"
   local deb_package="$3"
   local needs_java="${4:-false}"
+  local dependencies="${5:-}"
 
   local plugin_dir
   plugin_dir="$(dirname "$project_path")"
@@ -1354,6 +1358,7 @@ build_plugin_deb() {
     echo "Maintainer: PINS Team"
     echo "Installed-Size: $installed_size"
     echo "Description: NINA plugin package for $install_folder"
+    if [[ -n "$dependencies" ]]; then echo "Depends: $dependencies"; fi
   } > "$control_dir/control"
 
   {
@@ -1475,7 +1480,9 @@ build_plugins() {
   build_plugin_deb \
     "NINA.Plugins/Touch-N-Stars/Touch-N-Stars/Touch-N-Stars.csproj" \
     "Touch-N-Stars" \
-    "pins-plugin-touch-n-stars"
+    "pins-plugin-touch-n-stars" \
+    "false" \
+    "pins-plugin-api (>= 1)"
 
   prepare_pins_plugin_sdks
   build_plugin_deb \
