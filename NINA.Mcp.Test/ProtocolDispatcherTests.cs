@@ -360,6 +360,22 @@ public class ProtocolDispatcherTests {
         Assert.That(logger.Entries, Is.Empty);
     }
 
+    [TestCase(false, "busy", "then repeat the call")]
+    [TestCase(true, "held", "only if the user asks")]
+    public async Task ToolsCall_JobConflict_SaysWhetherToTryAgain(bool fenced, string code, string action) {
+        using var holder = fenced ? jobs.Fence(["mount"], "securing") : jobs.Reserve(["mount"], "starting");
+        var tool = new ProtocolFakeTool("park_mount", ToolAnnotations.Hardware, (_, context, _) => {
+            context.Jobs.Start("park", "Park", "mount", _ => Task.FromResult(JobOutcome.Ok()));
+            return Task.FromResult(ToolCallResult.Success("unreachable"));
+        });
+
+        var result = await DispatchAsync(CreateDispatcher(tools: [tool]), """{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"park_mount"}}""");
+        var error = result.Response!["result"]!["structuredContent"]!["error"]!;
+
+        Assert.That(error["code"]!.GetValue<string>(), Is.EqualTo(code));
+        Assert.That(error["action"]!.GetValue<string>(), Does.Contain(action));
+    }
+
     [Test]
     public async Task ToolsCall_JobConflictException_IsErrorWithMessage() {
         var gate = new TaskCompletionSource<JobOutcome>(TaskCreationOptions.RunContinuationsAsynchronously);

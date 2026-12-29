@@ -2,6 +2,7 @@
 
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Http.Features;
+using Microsoft.Extensions.DependencyInjection;
 using NINA.Mcp.Protocol;
 using NINA.Mcp.Test.Fakes;
 using NINA.Mcp.Tools;
@@ -217,6 +218,41 @@ public class TransportProgressTests {
         Assert.That(lifetime.RequestAborted.IsCancellationRequested, Is.True);
     }
 
+    // One message and a batch: a request counts as open until its plain JSON answer is written, which ends after the timeout.
+    [TestCase(false)]
+    [TestCase(true)]
+    public async Task SlowClient_KeepsItsRequestOpen_UntilTheAnswerIsWrittenOrTimesOut(bool batch) {
+        var options = new McpServerOptions { StreamWriteTimeout = TimeSpan.FromSeconds(2) };
+
+        await using var slowServer = await ProtocolTestServer.StartAsync(options);
+
+        var version = batch ? McpProtocolVersions.Oldest : ProtocolTestServer.LatestVersion;
+        var session = slowServer.Services.GetRequiredService<McpSessionStore>().Create(version);
+        var ping = """{"jsonrpc":"2.0","id":1,"method":"ping"}""";
+        var body = new StuckStream();
+        var context = new DefaultHttpContext();
+        var lifetime = new Lifetime();
+
+        context.Features.Set<IHttpRequestLifetimeFeature>(lifetime);
+        context.Request.Method = "POST";
+        context.Request.ContentType = "application/json";
+        context.Request.Headers["Mcp-Session-Id"] = session.Id;
+        context.Request.Headers["MCP-Protocol-Version"] = version;
+        context.Request.Body = new MemoryStream(System.Text.Encoding.UTF8.GetBytes(batch ? $"[{ping},{ping.Replace("1,", "2,")}]" : ping));
+        context.Response.Body = body;
+
+        var post = slowServer.Services.GetRequiredService<McpHttpEndpoint>().HandlePostAsync(context);
+
+        await body.Writing.Task.WaitAsync(TimeSpan.FromSeconds(10));
+
+        Assert.That(session.Requests.OpenCount, Is.EqualTo(batch ? 2 : 1));
+
+        await post.WaitAsync(TimeSpan.FromSeconds(10));
+
+        Assert.That(session.Requests.OpenCount, Is.Zero);
+        Assert.That(lifetime.RequestAborted.IsCancellationRequested, Is.True, "the connection is dropped");
+    }
+
     private Task<HttpResponseMessage> CancelAsync(string session, string id) {
         return server.PostAsync($$$"""{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":{{{id}}}}}""", session);
     }
@@ -237,7 +273,10 @@ public class TransportProgressTests {
 
     private sealed class StuckStream : MemoryStream {
 
+        public TaskCompletionSource Writing { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
         public override async ValueTask WriteAsync(ReadOnlyMemory<byte> buffer, CancellationToken cancellationToken = default) {
+            Writing.TrySetResult();
             await Task.Delay(Timeout.Infinite, cancellationToken);
         }
     }

@@ -164,4 +164,6 @@ public sealed class JobConflictException : Exception {
 
     /// <summary>True when a <see cref="IJobManager.Fence"/> holds the resource.</summary>
     public bool Fenced { get; }
+
+    public ErrorCode Code => Fenced ? ErrorCode.Held : ErrorCode.Busy;
 }

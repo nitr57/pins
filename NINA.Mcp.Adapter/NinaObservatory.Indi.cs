@@ -3,6 +3,7 @@
 using NINA.Core.Utility;
 using NINA.INDI;
 using NINA.INDI.Catalogue;
+using NINA.INDI.Enums;
 using NINA.Mcp.Observatory;
 
 namespace NINA.Mcp.Adapter;
@@ -92,11 +93,15 @@ public sealed partial class NinaObservatory {
                     "The INDI server is not running, so no driver can be started. Nothing was changed. get_indi_setup names the reason.", code: ErrorCode.WrongState);
             }
 
+            // The start of the server is shared and runs to its end, also for a call that was cancelled meanwhile.
+            cancellationToken.ThrowIfCancellationRequested();
+
             slot.SetDriver(driver);
 
             // Starts the driver and waits for its devices, as choosing it in Touch-N-Stars does.
             var ids = await slot.Rescan() ?? [];
-            var devices = indi.GetDevicesOf(driver).Where(ids.Contains).ToList();
+            // The list also holds the profile's device as an offline placeholder, so the driver has to report it for this slot.
+            var devices = DevicesFor(kind, driver, ids);
 
             cancellationToken.ThrowIfCancellationRequested();
 
@@ -118,7 +123,13 @@ public sealed partial class NinaObservatory {
             slot.SetDevice(device);
 
             // The device list picks the profile's device only when it is read.
-            await slot.Rescan();
+            ids = await slot.Rescan() ?? [];
+
+            if (!DevicesFor(kind, driver, ids).Contains(device)) {
+                return IndiSelectionResult.Fail(
+                    $"{device} of {driver} is stored in the profile, but it is no longer reported as a {Describe(kind)}. Check that the "
+                    + "equipment is powered and plugged in, then repeat the call.");
+            }
 
             var unusual = entry.ConfirmedTypes.Count > 0 && !entry.Types.Select(KindOf).Contains(kind)
                 ? $" The driver is not listed for a {Describe(kind)}."
@@ -135,6 +146,26 @@ public sealed partial class NinaObservatory {
             Logger.Error($"MCP: choosing INDI driver {driver} for the {Describe(kind)} failed", ex);
             return IndiSelectionResult.Fail($"Choosing INDI driver {driver} failed: {ex.Message}");
         }
+    }
+
+    private List<string> DevicesFor(DeviceKind kind, string driver, ICollection<string> listed) {
+        return indi.GetDevicesOf(driver, InterfacesOf(kind)).Where(listed.Contains).ToList();
+    }
+
+    /// <summary>What a device has to report to be offered for the slot, as INDIInteraction asks for it.</summary>
+    private static DeviceInterface InterfacesOf(DeviceKind kind) {
+        return kind switch {
+            DeviceKind.Camera => DeviceInterface.CCD_INTERFACE,
+            DeviceKind.Mount => DeviceInterface.TELESCOPE_INTERFACE,
+            DeviceKind.Focuser => DeviceInterface.FOCUSER_INTERFACE,
+            DeviceKind.FilterWheel => DeviceInterface.FILTER_INTERFACE,
+            DeviceKind.Rotator => DeviceInterface.ROTATOR_INTERFACE,
+            DeviceKind.FlatDevice => DeviceInterface.LIGHTBOX_INTERFACE | DeviceInterface.DUSTCAP_INTERFACE,
+            DeviceKind.Dome => DeviceInterface.DOME_INTERFACE,
+            DeviceKind.Switch => DeviceInterface.AUX_INTERFACE,
+            DeviceKind.Weather or DeviceKind.SafetyMonitor => DeviceInterface.WEATHER_INTERFACE,
+            _ => 0
+        };
     }
 
     public IReadOnlyList<IndiDriverMessage> GetIndiMessages() {

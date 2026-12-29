@@ -2,6 +2,7 @@
 
 using NINA.INDI;
 using NINA.INDI.Catalogue;
+using NINA.INDI.Enums;
 using NINA.INDI.Protocol;
 
 namespace NINA.Mcp.Adapter;
@@ -20,8 +21,8 @@ public interface IIndiAccess {
     /// <returns>Whether the server is ready.</returns>
     Task<bool> EnsureServerAsync(CancellationToken cancellationToken);
 
-    /// <summary>Names of the devices a running driver reported.</summary>
-    IReadOnlyList<string> GetDevicesOf(string driver);
+    /// <summary>Names of the devices a running driver reported that have one of <paramref name="interfaces"/>.</summary>
+    IReadOnlyList<string> GetDevicesOf(string driver, DeviceInterface interfaces);
 
     IReadOnlyList<INDIMessage> GetMessages();
 }
@@ -47,9 +48,9 @@ internal sealed class IndiAccess : IIndiAccess {
         return INDIClient.Instance.RetryServerStartAsync(cancellationToken);
     }
 
-    public IReadOnlyList<string> GetDevicesOf(string driver) {
+    public IReadOnlyList<string> GetDevicesOf(string driver, DeviceInterface interfaces) {
         return INDIClient.Instance.GetDeviceSnapshots()
-            .Where(device => device.DriverExec == driver)
+            .Where(device => device.DriverExec == driver && ((DeviceInterface)device.Interface & interfaces) != 0)
             .Select(device => device.Device)
             .ToList();
     }

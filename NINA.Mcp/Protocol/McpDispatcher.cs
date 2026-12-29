@@ -493,7 +493,7 @@ public sealed class McpDispatcher {
         } catch (ToolArgumentException ex) {
             return ToolCallResult.Error(ex.Message, ErrorCode.InvalidArgument);
         } catch (JobConflictException ex) {
-            return ToolCallResult.Error(ex.Message, ErrorCode.Busy);
+            return ToolCallResult.Error(ex.Message, ex.Code);
         } catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) {
             throw;
         } catch (Exception ex) {

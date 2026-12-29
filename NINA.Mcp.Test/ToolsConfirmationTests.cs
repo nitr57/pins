@@ -145,6 +145,52 @@ public class ToolsConfirmationTests {
         Assert.That(catalog.Observatory.Calls, Does.Not.Contain("Slew"));
     }
 
+    [TestCase("stop_all")]
+    [TestCase("stop_sequence")]
+    [TestCase("secure_observatory")]
+    public async Task StopWhileTheUserThinks_VoidsTheYes(string stop) {
+        var answer = new TaskCompletionSource<UserAnswer>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var asked = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        Task<ToolCallResult> StartAsync(Func<string, CancellationToken, Task<UserAnswer>> askUser) {
+            return catalog.Tool("start_sequence").InvokeAsync(
+                new ToolArguments(null),
+                new ToolContext(catalog.Jobs, catalog.Options) { AskUser = askUser },
+                CancellationToken.None);
+        }
+
+        var start = StartAsync((_, _) => {
+            asked.SetResult();
+            return answer.Task;
+        });
+
+        await asked.Task;
+        await catalog.CallAsync(stop);
+        answer.SetResult(UserAnswer.Accepted);
+
+        var refused = await start;
+
+        Assert.That(refused.IsError, Is.True);
+        Assert.That(refused.Text, Does.Contain("stop was requested").And.Contain("[cancelled]"));
+        Assert.That(catalog.Observatory.Calls, Does.Not.Contain("StartSequence"));
+
+        var again = await StartAsync((_, _) => Task.FromResult(UserAnswer.Accepted));
+
+        Assert.That(again.IsError, Is.False, again.Text);
+        Assert.That(catalog.Observatory.Calls, Does.Contain("StartSequence"));
+    }
+
+    [Test]
+    public async Task StopWhileTheUserThinks_VoidsTheYesToASlewToo() {
+        var result = await SlewAsync(async (_, _) => {
+            await catalog.CallAsync("stop_all");
+            return UserAnswer.Accepted;
+        });
+
+        Assert.That(result.Text, Does.Contain("[cancelled]"));
+        Assert.That(catalog.Observatory.Calls, Does.Not.Contain("Slew"));
+    }
+
     [Test]
     public void BadArguments_AreReportedBeforeTheQuestion() {
         Assert.That(catalog.ArgumentError("slew_mount", """{"ra":25,"dec":5}"""), Does.Contain("ra"));

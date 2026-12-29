@@ -83,7 +83,8 @@ public class ToolsAnswerTests {
         var hub = new DeviceStatus(DeviceKind.Switch, true, "Hub", new Dictionary<string, object?> {
             ["switches"] = new List<Dictionary<string, object?>> {
                 new() { ["deviceId"] = "a", ["index"] = 0, ["name"] = "Power", ["value"] = 1.0, ["min"] = 0.0, ["max"] = 1.0, ["step"] = 1.0 },
-                new() { ["deviceId"] = "a", ["index"] = 1, ["name"] = "Dew", ["value"] = 40.0, ["min"] = 0.0, ["max"] = 100.0, ["step"] = 1.0 }
+                new() { ["deviceId"] = "a", ["index"] = 1, ["name"] = "Dew", ["value"] = 40.0, ["min"] = 0.0, ["max"] = 100.0, ["step"] = 1.0 },
+                new() { ["deviceId"] = "a", ["index"] = 2, ["name"] = "Dimmer", ["value"] = 0.4, ["min"] = 0.0, ["max"] = 1.0, ["step"] = 0.1 }
             }
         });
 
@@ -91,6 +92,7 @@ public class ToolsAnswerTests {
 
         Assert.That(switches[0].Keys, Is.EquivalentTo(new[] { "deviceId", "name", "value" }));
         Assert.That(switches[1].Keys, Is.EquivalentTo(new[] { "deviceId", "name", "value", "min", "max", "step" }));
+        Assert.That(switches[2].Keys, Is.EquivalentTo(new[] { "deviceId", "name", "value", "min", "max", "step" }));
     }
 
     // ----- Image -----

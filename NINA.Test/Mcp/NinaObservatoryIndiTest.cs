@@ -4,6 +4,7 @@ using Moq;
 using NINA.Equipment.Equipment.MyFocuser;
 using NINA.INDI;
 using NINA.INDI.Catalogue;
+using NINA.INDI.Enums;
 using NINA.Mcp.Observatory;
 using NINA.Profile.Interfaces;
 using System.Collections.Generic;
@@ -40,8 +41,12 @@ namespace NINA.Test.Mcp {
                 Driver("indi_gone", IndiDriverState.NotInstalled, IndiDeviceTypes.Focuser),
                 Driver("indi_power", IndiDriverState.Startable, IndiDeviceTypes.Switches)
             ]);
-            harness.Indi.Setup(indi => indi.GetDevicesOf("indi_moonlite_focus")).Returns(["Moonlite"]);
+            Reports("Moonlite");
             harness.Indi.Setup(indi => indi.EnsureServerAsync(It.IsAny<CancellationToken>())).ReturnsAsync(true);
+        }
+
+        private void Reports(params string[] focusers) {
+            harness.Indi.Setup(indi => indi.GetDevicesOf("indi_moonlite_focus", DeviceInterface.FOCUSER_INTERFACE)).Returns(focusers);
         }
 
         private static IndiDriverEntry Driver(string name, IndiDriverState state, params string[] types) {
@@ -106,7 +111,7 @@ namespace NINA.Test.Mcp {
         [Test]
         public async Task Select_SeveralDevices_AsksForOne() {
             rescanned.Add("Moonlite 2");
-            harness.Indi.Setup(indi => indi.GetDevicesOf("indi_moonlite_focus")).Returns(["Moonlite", "Moonlite 2", "Not a focuser"]);
+            Reports("Moonlite", "Moonlite 2", "Not listed");
 
             var ambiguous = await Select("indi_moonlite_focus");
 
@@ -122,7 +127,7 @@ namespace NINA.Test.Mcp {
 
         [Test]
         public async Task Select_NoDevice_KeepsTheDriverAndSaysSo() {
-            harness.Indi.Setup(indi => indi.GetDevicesOf("indi_moonlite_focus")).Returns([]);
+            Reports();
 
             var result = await Select("indi_moonlite_focus");
 
@@ -130,6 +135,60 @@ namespace NINA.Test.Mcp {
             Assert.That(result.Message, Does.Contain("powered"));
             Assert.That(focuser.IndiDriver, Is.EqualTo("indi_moonlite_focus"));
             Assert.That(focuser.Id, Is.EqualTo("Before"));
+        }
+
+        [Test]
+        public async Task Select_CancelledWhileTheServerStarts_ChangesNothing() {
+            using var cancel = new CancellationTokenSource();
+            var server = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            harness.Indi.Setup(indi => indi.EnsureServerAsync(It.IsAny<CancellationToken>())).Returns(server.Task);
+
+            var select = harness.Observatory.SelectIndiDriverAsync(DeviceKind.Focuser, "indi_moonlite_focus", null, cancel.Token);
+            cancel.Cancel();
+            server.SetResult(true);
+
+            Assert.That(async () => await select, Throws.InstanceOf<System.OperationCanceledException>());
+            VerifyUntouched();
+        }
+
+        // The device list keeps the profile's device as an offline placeholder of the same id.
+        [Test]
+        public async Task Select_OfflinePlaceholder_IsNoDevice_UntilTheDriverReportsItForTheSlot() {
+            const string OnStep = "LX200 OnStep";
+            var rotator = new Mock<IRotatorSettings>();
+            rotator.SetupAllProperties();
+            rotator.Object.Id = OnStep;
+            harness.Profile.SetupGet(service => service.ActiveProfile.RotatorSettings).Returns(rotator.Object);
+            harness.Rotator.Setup(mediator => mediator.GetInfo()).Returns(new NINA.Equipment.Equipment.MyRotator.RotatorInfo());
+            harness.Rotator.Setup(mediator => mediator.Rescan()).ReturnsAsync(["No_Device", OnStep]);
+            harness.Indi.Setup(indi => indi.GetDriversAsync(It.IsAny<bool>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync([Driver("indi_lx200_OnStep", IndiDriverState.Startable, IndiDeviceTypes.Telescope, IndiDeviceTypes.Rotator)]);
+
+            var reported = DeviceInterface.TELESCOPE_INTERFACE;
+            harness.Indi.Setup(indi => indi.GetDevicesOf("indi_lx200_OnStep", It.IsAny<DeviceInterface>()))
+                .Returns((string _, DeviceInterface asked) => (reported & asked) != 0 ? [OnStep] : []);
+
+            Task<IndiSelectionResult> SelectRotator() {
+                return harness.Observatory.SelectIndiDriverAsync(DeviceKind.Rotator, "indi_lx200_OnStep", null, CancellationToken.None);
+            }
+
+            Assert.That((await SelectRotator()).Success, Is.False, "only the mount is there");
+
+            reported |= DeviceInterface.ROTATOR_INTERFACE;
+            var found = await SelectRotator();
+
+            Assert.That(found.Success, Is.True, found.Message);
+            Assert.That(found.SelectedDevice, Is.EqualTo(OnStep));
+        }
+
+        [Test]
+        public async Task Select_DeviceGoneInTheSecondScan_IsNoSuccess() {
+            harness.Focuser.SetupSequence(mediator => mediator.Rescan()).ReturnsAsync(["Moonlite"]).ReturnsAsync(["No_Device"]);
+
+            var result = await Select("indi_moonlite_focus");
+
+            Assert.That(result.Success, Is.False);
+            Assert.That(result.Message, Does.Contain("no longer reported"));
         }
 
         [TestCase("None")]

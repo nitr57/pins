@@ -46,7 +46,7 @@ public static class StatusBrief {
 
     /// <summary>What set_switch needs, plus the range of a switch that is more than on and off.</summary>
     private static Dictionary<string, object?> ShortenSwitch(IReadOnlyDictionary<string, object?> item) {
-        var onOff = Is(item, "min", 0) && Is(item, "max", 1);
+        var onOff = Is(item, "min", 0) && Is(item, "max", 1) && Is(item, "step", 1);
         var hasIdentity = item.GetValueOrDefault("deviceId") is not null;
 
         return item

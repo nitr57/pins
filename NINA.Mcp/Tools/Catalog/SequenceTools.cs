@@ -452,9 +452,9 @@ internal sealed class StartSequenceTool : ObservatoryTool {
     protected override async Task<ToolCallResult> ExecuteAsync(ToolArguments arguments, ToolContext context, CancellationToken cancellationToken) {
         var skipValidation = arguments.GetBool("skip_validation") ?? false;
 
-        // Before anything else: a stop_sequence or stop_all from now on, also one that comes before the start job exists
-        // (and so is not cancelled by stop_all), stops this start.
-        var stopCount = Observatory.GetSequenceStopCount();
+        // From before the user was asked: a stop_sequence or stop_all since then, also one that comes before the start job
+        // exists (and so is not cancelled by stop_all), stops this start.
+        var stopCount = context.StopCountAtRequest;
         IDisposable reservation;
 
         // Held by the start job until the sequence runs (the sequence guard takes over from there) or the start ended, so
@@ -465,7 +465,7 @@ internal sealed class StartSequenceTool : ObservatoryTool {
             var busy = RunningJobsHolding(context.Jobs, HardwareResources);
 
             if (ex.Fenced || busy.Count == 0) {
-                return ToolCallResult.Error($"Refused: {ex.Message}", ErrorCode.Busy);
+                return ToolCallResult.Error($"Refused: {ex.Message}", ex.Code);
             }
 
             var jobs = string.Join(", ", busy.Select(job => $"{job.Id} ({job.Description})"));

@@ -70,14 +70,16 @@ namespace NINA.INDI.Catalogue {
             string group = element.Name.LocalName == "devGroup" ? Attribute(element, "group") : string.Empty;
 
             foreach (var device in element.DescendantsAndSelf().Where(e => e.Name.LocalName == "device")) {
-                var driver = device.Elements().FirstOrDefault(e => e.Name.LocalName == "driver");
+                // Files of older driver packages name the program in an attribute
+                string program = device.Elements().FirstOrDefault(e => e.Name.LocalName == "driver")?.Value.Trim()
+                    ?? Attribute(device, "driver");
 
-                if (driver == null) {
+                if (program.Length == 0) {
                     continue;
                 }
 
                 entries.Add(new IndiDriverFileEntry(
-                    driver.Value.Trim(),
+                    program,
                     Attribute(device, "label"),
                     Attribute(device, "manufacturer"),
                     group));

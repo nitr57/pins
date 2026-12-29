@@ -85,6 +85,17 @@ namespace NINA.Test.INDI {
         }
 
         [Test]
+        public async Task DriverFileOfAnOlderPackage_NamesTheProgramInAnAttribute() {
+            Program("indi_old_focus");
+            DriverFile("indi_old.xml", Group("Focusers", "<device label=\"Old Focuser\" driver=\"indi_old_focus\" />", "<device label=\"No program\" />"));
+
+            var driver = (await Drivers()).Single();
+
+            Assert.That(driver.Types, Is.EqualTo(new[] { IndiDeviceTypes.Focuser }));
+            Assert.That(driver.Label, Is.EqualTo("Old Focuser"));
+        }
+
+        [Test]
         public async Task SkeletonFiles_AreNotRead() {
             DriverFile("indi_x_sk.xml", Group("CCDs", Device("X", "X", "indi_x_ccd")));
 

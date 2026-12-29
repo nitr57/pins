@@ -84,6 +84,60 @@ namespace NINA.Test.INDI {
             Assert.That(IndiServerProcesses.List(Path.Combine(root, "missing")), Is.Empty);
         }
 
+        // Port 7624 held by another service, an unrelated indiserver on 7625: only the holder of the port may be named.
+        [Test]
+        public void ListenersOn_FindsTheProcessOfThePort_NotAnyIndiserver() {
+            if (OperatingSystem.IsWindows()) {
+                Assert.Ignore("symbolic links to sockets are a Linux thing");
+            }
+
+            Process(10, "nginx", "S", "100", "/usr/sbin/nginx\0", "");
+            Process(11, "indiserver", "S", "100", "indiserver\0-p\07625\0", "");
+            Process(12, "indiserver", "S", "100", "indiserver\0-p\07626\0", "");
+            Socket(10, 5001);
+            Socket(11, 5002);
+            Directory.CreateDirectory(Path.Combine(root, "net"));
+            File.WriteAllLines(Path.Combine(root, "net", "tcp"), [
+                "  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode",
+                Row("0100007F:1DC8", "0A", 5001),
+                Row("0100007F:1DC9", "01", 5001),
+                Row("0100007F:1DCA", "0A", 5003)
+            ]);
+            File.WriteAllLines(Path.Combine(root, "net", "tcp6"), ["header", Row("00000000000000000000000000000000:1DC9", "0A", 5002)]);
+
+            Assert.That(IndiServerProcesses.ListenersOn(7624, root).Select(process => process.Pid), Is.EqualTo(new[] { 10 }));
+            Assert.That(IndiServerProcesses.ListenersOn(7625, root).Select(process => process.Pid), Is.EqualTo(new[] { 11 }));
+            Assert.That(IndiServerProcesses.ListenersOn(7626, root), Is.Empty, "its owner can't be read, so nobody is named");
+            Assert.That(IndiServerProcesses.ListenersOn(7627, root), Is.Empty);
+        }
+
+        [Test]
+        public void ListenersOn_FindsThisProcess() {
+            if (!OperatingSystem.IsLinux()) {
+                Assert.Ignore("reads /proc");
+            }
+
+            var listener = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, 0);
+            listener.Start();
+
+            try {
+                int port = ((System.Net.IPEndPoint)listener.LocalEndpoint).Port;
+
+                Assert.That(IndiServerProcesses.ListenersOn(port).Select(process => process.Pid), Is.EqualTo(new[] { Environment.ProcessId }));
+            } finally {
+                listener.Stop();
+            }
+        }
+
+        private static string Row(string local, string state, int inode) {
+            return $"   0: {local} 00000000:0000 {state} 00000000:00000000 00:00000000 00000000  1000        0 {inode} 1 0 100 0 0 10 0";
+        }
+
+        private void Socket(int pid, int inode) {
+            string dir = Directory.CreateDirectory(Path.Combine(root, pid.ToString(), "fd")).FullName;
+            File.CreateSymbolicLink(Path.Combine(dir, "3"), $"socket:[{inode}]");
+        }
+
         [Test]
         public void ServerLog_IsBounded() {
             var log = new IndiServerLog();

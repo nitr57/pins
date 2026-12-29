@@ -117,6 +117,8 @@ namespace NINA.INDI {
         // eviction is scoped by NINA device-type category (_lastDriverPerCategory) rather than
         // by interface, so a rescan of one category never stops a driver still serving another.
         private readonly HashSet<string> _loadedDrivers = [];
+        // Drivers a restart of the server still has to start again. Kept when the restart fails, for the next try.
+        private readonly Dictionary<string, DeviceInterface> _driversToRestart = [];
 
         // Maps NINA device-type category name (e.g. "WeatherData", "SafetyMonitor") to the
         // driver last requested for that category, whether this request loaded it or another
@@ -1923,8 +1925,8 @@ namespace NINA.INDI {
 
                 if (await IsPortInUseAsync()) {
                     _startFailure = IndiServerState.PortInUse;
-                    Logger.Error($"INDI: another server answers on port {_port} ({ForeignServer() ?? "unknown program"}). pins neither uses nor ends it; INDI devices are not available until it is stopped");
-                    Notification.ShowError($"Another INDI server already uses port {_port}. Stop it, then search for INDI drivers again.");
+                    Logger.Error($"INDI: another program answers on port {_port} ({ForeignServer() ?? "unknown program"}). pins neither uses nor ends it; INDI devices are not available until it is stopped");
+                    Notification.ShowError($"Another program already uses port {_port}. Stop it, then search for INDI drivers again.");
                     return false;
                 }
 
@@ -2215,9 +2217,11 @@ namespace NINA.INDI {
             try {
                 Dictionary<string, DeviceInterface> drivers;
                 lock (_driverLock) {
-                    drivers = _loadedDrivers.ToDictionary(
-                        driver => driver,
-                        driver => _discoveredDevices.Values.Where(d => d.Driver == driver).Aggregate((DeviceInterface)0, (all, d) => all | d.Interface));
+                    foreach (string driver in _loadedDrivers) {
+                        _driversToRestart[driver] = _discoveredDevices.Values.Where(d => d.Driver == driver).Aggregate((DeviceInterface)0, (all, d) => all | d.Interface);
+                    }
+
+                    drivers = new Dictionary<string, DeviceInterface>(_driversToRestart);
                     _loadedDrivers.Clear();
                     _discoveredDevices.Clear();
                 }
@@ -2235,7 +2239,19 @@ namespace NINA.INDI {
                 }
 
                 foreach (var (driver, deviceInterface) in drivers) {
-                    if (await LoadDriver(driver, deviceInterface)) {
+                    bool started = await LoadDriver(driver, deviceInterface);
+
+                    if (!started && !IsServerProcessRunning()) {
+                        // The new server is gone too; the next restart gets this driver and the ones after it
+                        Logger.Error("INDI: indiserver ended while its drivers were started again");
+                        return false;
+                    }
+
+                    lock (_driverLock) {
+                        _driversToRestart.Remove(driver);
+                    }
+
+                    if (started) {
                         Logger.Info($"INDI: started driver '{driver}' again");
                     } else {
                         Logger.Error($"INDI: driver '{driver}' did not come back after the restart");
@@ -2414,12 +2430,14 @@ namespace NINA.INDI {
             }
         }
 
-        // PID and command line of an indiserver that is not pins' own, or null
+        // The program that listens on the port, unless it is pins' own server; null when that can't be told, e.g. for one of
+        // another user. Never a guess: the user is asked to stop it. Only an indiserver is shown with its arguments.
         private string ForeignServer() {
-            var server = IndiServerProcesses.List()
-                .FirstOrDefault(process => process.IsIndiServer && !IndiServerProcesses.IsOwnServer(process, _fifoPath, _port));
+            var program = IndiServerProcesses.ListenersOn(_port)
+                .FirstOrDefault(process => !IndiServerProcesses.IsOwnServer(process, _fifoPath, _port));
 
-            return server == null ? null : $"PID {server.Pid}: {server.CommandLineText}";
+            return program == null ? null
+                : $"PID {program.Pid}: {(program.IsIndiServer ? program.CommandLineText : Path.GetFileName(program.CommandLine[0]))}";
         }
 
         // Why the last start failed, for ServerState
@@ -2453,7 +2471,7 @@ namespace NINA.INDI {
             }
         }
 
-        /// <summary>The other program's server while <see cref="ServerState"/> is PortInUse, else null.</summary>
+        /// <summary>The program that holds the port while <see cref="ServerState"/> is PortInUse, else null.</summary>
         public string GetForeignServer() {
             return ServerState == IndiServerState.PortInUse ? ForeignServer() ?? $"unknown program on port {_port}" : null;
         }

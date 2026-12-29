@@ -87,6 +87,58 @@ namespace NINA.INDI {
             return processes;
         }
 
+        /// <summary>
+        /// The processes that listen on a TCP port. Empty when they can't be told, since only the sockets of this user's own
+        /// processes can be read.
+        /// </summary>
+        public static IReadOnlyList<IndiProcess> ListenersOn(int port, string procPath = "/proc") {
+            var sockets = new[] { "tcp", "tcp6" }
+                .SelectMany(table => ListeningSockets(Path.Combine(procPath, "net", table), port))
+                .Select(inode => $"socket:[{inode}]")
+                .ToHashSet(StringComparer.Ordinal);
+
+            return sockets.Count == 0
+                ? []
+                : List(procPath).Where(process => HoldsOneOf(process, sockets, procPath)).OrderBy(process => process.Pid).ToList();
+        }
+
+        // Columns: number, local address:port (hex), remote address:port, state (0A: listening), queues, timer, retransmits,
+        // uid, timeout, inode
+        private static IEnumerable<string> ListeningSockets(string table, int port) {
+            string[] lines;
+
+            try {
+                lines = File.ReadAllLines(table);
+            } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) {
+                return [];
+            }
+
+            string portText = ":" + port.ToString("X4", CultureInfo.InvariantCulture);
+
+            return lines
+                .Skip(1)
+                .Select(line => line.Split(' ', StringSplitOptions.RemoveEmptyEntries))
+                .Where(columns => columns.Length > 9 && columns[3] == "0A" && columns[1].EndsWith(portText, StringComparison.Ordinal))
+                .Select(columns => columns[9])
+                .ToList();
+        }
+
+        private static bool HoldsOneOf(IndiProcess process, HashSet<string> sockets, string procPath) {
+            string dir = Path.Combine(procPath, process.Pid.ToString(CultureInfo.InvariantCulture), "fd");
+
+            try {
+                foreach (string file in Directory.EnumerateFileSystemEntries(dir)) {
+                    if (new FileInfo(file).LinkTarget is { } target && sockets.Contains(target)) {
+                        return true;
+                    }
+                }
+            } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) {
+                // ended meanwhile, or of another user
+            }
+
+            return false;
+        }
+
         /// <summary>Whether it still runs: not ended, and its pid not taken by another process.</summary>
         public static bool IsRunning(IndiProcess process, string procPath = "/proc") {
             return ReadStartTime(Path.Combine(procPath, process.Pid.ToString(CultureInfo.InvariantCulture))) == process.StartTime;

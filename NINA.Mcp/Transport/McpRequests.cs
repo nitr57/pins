@@ -94,6 +94,27 @@ internal sealed class McpRequests {
         };
     }
 
+    /// <summary>The registered requests of one HTTP request, several for a batch. Disposed once the answer is written.</summary>
+    internal sealed class OpenRequests : IDisposable {
+
+        private readonly List<OpenRequest> requests = [];
+
+        // The messages of a batch register concurrently.
+        public void Add(OpenRequest request) {
+            lock (requests) {
+                requests.Add(request);
+            }
+        }
+
+        public void Dispose() {
+            lock (requests) {
+                foreach (var request in requests) {
+                    request.Dispose();
+                }
+            }
+        }
+    }
+
     internal sealed class OpenRequest : IDisposable {
 
         private readonly McpRequests owner;

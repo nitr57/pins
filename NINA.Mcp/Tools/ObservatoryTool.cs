@@ -84,6 +84,7 @@ internal abstract class ObservatoryTool : McpTool {
         ToolContext context,
         CancellationToken cancellationToken) {
         Schema.Validate(arguments);
+        context = context.WithStopCount(Observatory.GetSequenceStopCount());
 
         var refusal = CheckSequenceGuard(arguments);
 
@@ -201,14 +202,25 @@ internal abstract class ObservatoryTool : McpTool {
         var details = LogText.Arguments(arguments.ToElement());
 
         return await context.AskUser($"{question} ({Name} {details})", cancellationToken).ConfigureAwait(false) switch {
-            // The answer may have taken minutes, in which a sequence may have started.
-            UserAnswer.Accepted => CheckSequenceGuard(arguments),
+            // The answer may have taken minutes, in which a sequence may have started or somebody stopped everything.
+            UserAnswer.Accepted => CheckStoppedSince(context) ?? CheckSequenceGuard(arguments),
             UserAnswer.Declined => ToolCallResult.Error($"Not done: the user declined {Name}. Do not repeat it unless the user asks for it.", ErrorCode.Declined),
             _ => ToolCallResult.Error(
                 $"Not done: the user did not answer the question \"{question}\" Ask in the conversation, and only after a yes repeat "
                 + "the same call with confirm: true.",
                 ErrorCode.ConfirmationRequired)
         };
+    }
+
+    /// <summary>A yes to a question from before a stop is no yes to moving things again after it.</summary>
+    private ToolCallResult? CheckStoppedSince(ToolContext context) {
+        if (Observatory.GetSequenceStopCount() == context.StopCountAtRequest) {
+            return null;
+        }
+
+        return ToolCallResult.Error(
+            $"Not done: a stop was requested while the user was asked about {Name}, so the answer no longer counts.",
+            ErrorCode.Cancelled);
     }
 
     private ToolSchema BuildSchema() {

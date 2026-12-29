@@ -83,6 +83,20 @@ public sealed class ToolContext {
 
     /// <summary>Takes what the call is waiting for ("Slew to ..."), shown with its progress; null when nobody reads it.</summary>
     public Action<string>? ReportActivity { get; init; }
+
+    /// <summary>
+    /// <see cref="IPinsObservatory.GetSequenceStopCount"/> when the call came in, before the user was asked about it: a stop
+    /// since then also ends this call.
+    /// </summary>
+    public int StopCountAtRequest { get; private init; }
+
+    internal ToolContext WithStopCount(int stopCount) {
+        return new ToolContext(Jobs, Options) {
+            AskUser = AskUser,
+            ReportActivity = ReportActivity,
+            StopCountAtRequest = stopCount
+        };
+    }
 }
 
 /// <summary>Invalid tool arguments. The message is shown to the model so it can correct the call.</summary>

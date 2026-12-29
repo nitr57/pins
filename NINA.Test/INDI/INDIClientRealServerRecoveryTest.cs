@@ -91,6 +91,52 @@ namespace NINA.Test.INDI {
             Assert.That(newCamera.ServerConnectionLost, Is.False);
         }
 
+        // The restart fails for lack of an indiserver on the PATH; a port taken meanwhile fails at the same place.
+        [Test]
+        public async Task FailedRestart_KeepsTheDriversForTheNextTry() {
+            Assert.That(await client.WaitForServerReadyAsync(Timeout), Is.True, "indiserver started");
+            Assert.That(await client.GetDevices(DeviceInterface.FOCUSER_INTERFACE, FocuserDriver, "Focuser"), Has.Count.EqualTo(1));
+            Assert.That(await client.GetDevices(DeviceInterface.CCD_INTERFACE, CameraDriver, "Camera"), Has.Count.EqualTo(1));
+
+            string path = Environment.GetEnvironmentVariable("PATH")!;
+
+            try {
+                Environment.SetEnvironmentVariable("PATH", "/nonexistent");
+                KillAllIndiServers();
+                await WaitUntilAsync(() => client.ServerState == IndiServerState.NotInstalled, "the restart has failed");
+                Assert.That(await client.RetryServerStartAsync(), Is.False, "a second failure must not lose them either");
+            } finally {
+                Environment.SetEnvironmentVariable("PATH", path);
+            }
+
+            Assert.That(await client.RetryServerStartAsync(), Is.True);
+
+            var drivers = client.GetDeviceSnapshots().Select(device => device.DriverExec).Distinct();
+            Assert.That(drivers, Is.EquivalentTo(new[] { FocuserDriver, CameraDriver }), "back without a rescan");
+        }
+
+        [Test]
+        public async Task PortOfAnUnrelatedProgram_DoesNotBlameAnotherIndiserver() {
+            Assert.That(await client.WaitForServerReadyAsync(Timeout), Is.True, "indiserver started");
+            client.Dispose();
+
+            using var unrelated = Process.Start(new ProcessStartInfo("indiserver", $"-p {Port + 1} {FocuserDriver}") { UseShellExecute = false })!;
+            var holder = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, Port);
+            holder.Start();
+
+            try {
+                using var pins = new INDIClient(Port, startServer: true);
+
+                Assert.That(await pins.WaitForServerReadyAsync(Timeout), Is.False);
+                Assert.That(pins.ServerState, Is.EqualTo(IndiServerState.PortInUse));
+                Assert.That(pins.GetForeignServer(), Does.StartWith($"PID {Environment.ProcessId}:"));
+            } finally {
+                holder.Stop();
+                unrelated.Kill();
+                await unrelated.WaitForExitAsync();
+            }
+        }
+
         [Test]
         public async Task ServerOfACrashedPins_IsReplaced() {
             Assert.That(await client.WaitForServerReadyAsync(Timeout), Is.True, "indiserver started");
@@ -142,7 +188,7 @@ namespace NINA.Test.INDI {
         }
 
         private static void KillAllIndiServers() {
-            using var pkill = Process.Start(new ProcessStartInfo("pkill", "-9 -x indiserver") { UseShellExecute = false });
+            using var pkill = Process.Start(new ProcessStartInfo("/usr/bin/pkill", "-9 -x indiserver") { UseShellExecute = false });
             pkill!.WaitForExit();
         }
 

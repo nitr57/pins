@@ -138,7 +138,7 @@ internal sealed class GetIndiSetupTool : ObservatoryTool {
                 break;
 
             case "port_in_use":
-                problems.Add($"Another program's INDI server holds the port ({setup.ForeignServer ?? "unknown program"}). pins does not end it; the user has to stop it.");
+                problems.Add($"Another program holds the port of the INDI server ({setup.ForeignServer ?? "unknown program"}). pins does not end it; the user has to stop it.");
                 break;
 
             case "failed":

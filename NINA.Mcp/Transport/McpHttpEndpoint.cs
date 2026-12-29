@@ -168,8 +168,11 @@ public sealed class McpHttpEndpoint {
             return;
         }
 
+        // Counts as open until its answer is written, which holds the answer in memory.
+        using var open = new McpRequests.OpenRequests();
+
         var stream = new McpEventStream(context, options.StreamWriteTimeout);
-        var response = await DispatchRequestAsync(session, root, LinkFor(context, session, stream), cancellationToken).ConfigureAwait(false);
+        var response = await DispatchRequestAsync(session, open, root, LinkFor(context, session, stream), cancellationToken).ConfigureAwait(false);
 
         if (stream.Started) {
             // A question or progress went out: the response is an event stream now.
@@ -189,11 +192,16 @@ public sealed class McpHttpEndpoint {
         // A message so broken that its id is unknown is rejected at the HTTP level as well.
         var status = IsErrorWithoutId(response) ? StatusCodes.Status400BadRequest : StatusCodes.Status200OK;
 
-        await WriteJsonAsync(context, status, response).ConfigureAwait(false);
+        await WriteAnswerAsync(context, status, response).ConfigureAwait(false);
     }
 
     /// <summary>The response, or null when the message needs none: a notification, or a request the client has cancelled.</summary>
-    private async Task<JsonObject?> DispatchRequestAsync(McpSession session, JsonElement message, McpClientLink link, CancellationToken aborted) {
+    private async Task<JsonObject?> DispatchRequestAsync(
+        McpSession session,
+        McpRequests.OpenRequests open,
+        JsonElement message,
+        McpClientLink link,
+        CancellationToken aborted) {
         if (session.Requests.TryCancel(message)) {
             return null;
         }
@@ -202,7 +210,7 @@ public sealed class McpHttpEndpoint {
             return (await dispatcher.DispatchAsync(message, link, aborted).ConfigureAwait(false)).Response;
         }
 
-        using var request = session.Requests.TryBegin(message, IsStop(message), aborted);
+        var request = session.Requests.TryBegin(message, IsStop(message), aborted);
 
         if (request is null) {
             return JsonRpc.Error(
@@ -210,6 +218,8 @@ public sealed class McpHttpEndpoint {
                 JsonRpcErrorCodes.TooManyRequests,
                 $"This session already has {McpRequests.MaxOpen} requests open. Wait for one of them.");
         }
+
+        open.Add(request);
 
         try {
             var response = (await dispatcher.DispatchAsync(message, link, request.Token).ConfigureAwait(false)).Response;
@@ -297,7 +307,9 @@ public sealed class McpHttpEndpoint {
 
         // Processed concurrently, as JSON-RPC allows: each tools/call may wait up to wait_seconds, so a sequential batch of
         // 16 could keep the request open for a quarter of an hour. Responses keep the order of the requests.
-        var results = await Task.WhenAll(root.EnumerateArray().Select(message => DispatchBatchMessageAsync(session, message, cancellationToken)))
+        using var open = new McpRequests.OpenRequests();
+
+        var results = await Task.WhenAll(root.EnumerateArray().Select(message => DispatchBatchMessageAsync(session, open, message, cancellationToken)))
             .ConfigureAwait(false);
 
         var responses = new JsonArray();
@@ -313,17 +325,17 @@ public sealed class McpHttpEndpoint {
             return;
         }
 
-        await WriteJsonAsync(context, StatusCodes.Status200OK, responses).ConfigureAwait(false);
+        await WriteAnswerAsync(context, StatusCodes.Status200OK, responses).ConfigureAwait(false);
     }
 
-    private async Task<JsonNode?> DispatchBatchMessageAsync(McpSession session, JsonElement message, CancellationToken cancellationToken) {
+    private async Task<JsonNode?> DispatchBatchMessageAsync(McpSession session, McpRequests.OpenRequests open, JsonElement message, CancellationToken cancellationToken) {
         if (IsInitializeRequest(message)) {
             var id = JsonRpc.CopyId(message.GetProperty("id"));
 
             return JsonRpc.Error(id, JsonRpcErrorCodes.InvalidRequest, "initialize must not be part of a batch.");
         }
 
-        return await DispatchRequestAsync(session, message, McpClientLink.None, cancellationToken).ConfigureAwait(false);
+        return await DispatchRequestAsync(session, open, message, McpClientLink.None, cancellationToken).ConfigureAwait(false);
     }
 
     /// <summary>Switched off (404), origin (403), then bearer token (401). False when a response has been written.</summary>
@@ -462,7 +474,25 @@ public sealed class McpHttpEndpoint {
         return WriteJsonAsync(context, status, JsonRpc.Error(null, JsonRpcErrorCodes.InvalidRequest, message));
     }
 
-    private static async Task WriteJsonAsync(HttpContext context, int status, JsonNode body) {
+    /// <summary>As <see cref="WriteJsonAsync"/> for the answer of a request, with the time limit of the event stream.</summary>
+    private async Task WriteAnswerAsync(HttpContext context, int status, JsonNode body) {
+        using var limit = CancellationTokenSource.CreateLinkedTokenSource(context.RequestAborted);
+
+        limit.CancelAfter(options.StreamWriteTimeout);
+
+        try {
+            await WriteJsonAsync(context, status, body, limit.Token).ConfigureAwait(false);
+        } catch (OperationCanceledException) {
+            // Gone, or too slow: the client connects again and asks get_job.
+            context.Abort();
+        }
+    }
+
+    private static Task WriteJsonAsync(HttpContext context, int status, JsonNode body) {
+        return WriteJsonAsync(context, status, body, context.RequestAborted);
+    }
+
+    private static async Task WriteJsonAsync(HttpContext context, int status, JsonNode body, CancellationToken cancellationToken) {
         var bytes = Serialize(body);
         var response = context.Response;
 
@@ -470,7 +500,7 @@ public sealed class McpHttpEndpoint {
         response.ContentType = JsonContentType;
         response.ContentLength = bytes.Length;
 
-        await response.Body.WriteAsync(bytes, context.RequestAborted).ConfigureAwait(false);
+        await response.Body.WriteAsync(bytes, cancellationToken).ConfigureAwait(false);
     }
 
     /// <summary>UTF-8 JSON with the escaping of <see cref="McpJson.Options"/> (a JsonNode ignores the serializer's encoder).</summary>

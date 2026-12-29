@@ -23,6 +23,9 @@ public enum ErrorCode {
 
     Busy,
 
+    /// <summary>secure_observatory holds the devices: unlike <see cref="Busy"/> nothing to wait for and repeat.</summary>
+    Held,
+
     SequenceRunning,
 
     ConfirmationRequired,
@@ -45,6 +48,7 @@ public static class ErrorCodes {
             ErrorCode.NotSupported => "not_supported",
             ErrorCode.WrongState => "wrong_state",
             ErrorCode.Busy => "busy",
+            ErrorCode.Held => "held",
             ErrorCode.SequenceRunning => "sequence_running",
             ErrorCode.ConfirmationRequired => "confirmation_required",
             ErrorCode.Declined => "declined",
@@ -63,6 +67,7 @@ public static class ErrorCodes {
             ErrorCode.NotSupported => "This setup cannot do it: tell the user, do not repeat the call.",
             ErrorCode.WrongState => "Do the step the reason names first, then repeat the call.",
             ErrorCode.Busy => "Wait until get_status or list_jobs shows it idle, then repeat the call.",
+            ErrorCode.Held => "Leave the devices alone while the observatory is being secured; repeat the call only if the user asks for it.",
             ErrorCode.SequenceRunning => "Wait for the sequence, or stop it with stop_sequence if the user wants that.",
             ErrorCode.ConfirmationRequired => "Ask the user; only after a yes repeat the same call with confirm: true.",
             ErrorCode.Declined => "Do not repeat the call unless the user asks for it.",
