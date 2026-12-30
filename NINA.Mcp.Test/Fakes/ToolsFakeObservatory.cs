@@ -435,7 +435,21 @@ internal sealed class ToolsFakeObservatory : IPinsObservatory {
         return OperateAsync("SaveSequence", cancellationToken);
     }
 
-    public Task<OperationResult> StartSequenceAsync(bool skipValidation, int stopCountAtRequest, CancellationToken cancellationToken) {
+    /// <summary>Another value stands for a loaded or edited sequence.</summary>
+    public string? SequenceRevision { get; set; } = "plan-a";
+
+    public string? LastConfirmedRevision { get; private set; }
+
+    public string? GetSequenceRevision() {
+        return SequenceRevision;
+    }
+
+    public Task<OperationResult> StartSequenceAsync(
+        bool skipValidation,
+        int stopCountAtRequest,
+        string? confirmedRevision,
+        CancellationToken cancellationToken) {
+        LastConfirmedRevision = confirmedRevision;
         LastSkipValidation = skipValidation;
         LastStopCountAtStart = stopCountAtRequest;
 

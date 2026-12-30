@@ -43,8 +43,8 @@ namespace NINA.INDI.Catalogue {
                 "indi_alluna_tcs2", "indi_astrolink4mini2", "indi_celestron_gps", "indi_dreamfocuser_focus",
                 "indi_gemini_focus", "indi_iafscaa_focus", "indi_ioptronHC8406", "indi_lx200_16", "indi_lx200_OnStep",
                 "indi_lx200_OpenAstroTech", "indi_lx200_proxisky", "indi_lx200autostar", "indi_lx200classic",
-                "indi_lx200generic", "indi_lx200gotonova", "indi_lx200gps", "indi_nightcrawler_focus",
-                "indi_pegasus_ppba", "indi_pegasus_upb", "indi_pegasus_upb3"
+                "indi_lx200generic", "indi_lx200gotonova", "indi_lx200gps", "indi_myfocuserpro2_focus",
+                "indi_nightcrawler_focus", "indi_pegasus_ppba", "indi_pegasus_upb", "indi_pegasus_upb3"
             ],
             [IndiDeviceTypes.Rotator] = [
                 "indi_deepskydad_fr1", "indi_esattoarco_focus", "indi_integra_focus", "indi_lx200_OnStep",

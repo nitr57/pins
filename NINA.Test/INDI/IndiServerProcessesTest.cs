@@ -37,18 +37,18 @@ namespace NINA.Test.INDI {
             Directory.Delete(root, recursive: true);
         }
 
-        [TestCase("indiserver|-v|-p|7624|-m|1000|-f|" + Fifo, true, TestName = "Own server")]
-        [TestCase("/usr/bin/indiserver|-f|" + Fifo + "|-v", true, TestName = "Own FIFO, other options")]
-        [TestCase("indiserver|-v|-p|7624|-m|1000|-f|/tmp/indiFIFO", true, TestName = "Server of an earlier pins")]
-        [TestCase("indiserver|-p|7624|-m|100|-v|-f|/tmp/indiFIFO", false, TestName = "Same old FIFO, but another program's options")]
-        [TestCase("indiserver|-v|-p|7625|-m|1000|-f|/tmp/indiFIFO", false, TestName = "Another port")]
-        [TestCase("indiserver|-v|indi_asi_ccd", false, TestName = "Started by hand")]
-        [TestCase("indiserver|-f", false, TestName = "No FIFO path")]
-        [TestCase("tail|-f|" + Fifo, false, TestName = "No indiserver")]
-        public void OwnServer_IsToldFromOthers(string commandLine, bool own) {
-            var process = new IndiProcess(1, "1", commandLine.Split('|'), null);
+        [TestCase("indiserver|-v|-p|7624|-m|1000|-f|" + Fifo, Fifo + "|1a", true, true, TestName = "Own server")]
+        [TestCase("indiserver|-v|-p|7624|-m|1000|-f|" + Fifo, null, false, true, TestName = "Own command line, but no marker")]
+        [TestCase("indiserver|-v|-p|7624|-m|1000|-f|/tmp/indiFIFO", null, false, false, TestName = "Command line of pins 1.2.0")]
+        [TestCase("indiserver|-v|-p|7624|-f|/other/indiFIFO", "/other/indiFIFO|1a", false, false, TestName = "Server of another pins")]
+        [TestCase("indiserver|-v|indi_asi_ccd", null, false, false, TestName = "Started by hand")]
+        [TestCase("indiserver|-f", null, false, false, TestName = "No FIFO path")]
+        [TestCase("tail|-f|" + Fifo, Fifo + "|1a", false, false, TestName = "No indiserver")]
+        public void OwnServer_IsToldFromOthers(string commandLine, string? marker, bool own, bool readsFifo) {
+            var process = new IndiProcess(1, "1", commandLine.Split('|'), marker);
 
-            Assert.That(IndiServerProcesses.IsOwnServer(process, Fifo, 7624), Is.EqualTo(own));
+            Assert.That(IndiServerProcesses.IsOwnServer(process, Fifo), Is.EqualTo(own));
+            Assert.That(IndiServerProcesses.ReadsFifo(process, Fifo), Is.EqualTo(readsFifo));
         }
 
         [Test]

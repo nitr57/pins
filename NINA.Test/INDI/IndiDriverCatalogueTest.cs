@@ -164,6 +164,44 @@ namespace NINA.Test.INDI {
         }
 
         [Test]
+        public async Task State_FollowsARepairedPermission_WithoutARescan() {
+            if (OperatingSystem.IsWindows()) {
+                Assert.Ignore("there is no execute permission");
+            }
+
+            const UnixFileMode Readable = UnixFileMode.UserRead | UnixFileMode.UserWrite;
+            Program("indi_a_ccd");
+            Program("indi_unlisted");
+            DriverFile("a.xml", Group("CCDs", Device("A", "", "indi_a_ccd")));
+            File.SetUnixFileMode(Path.Combine(bin, "indi_a_ccd"), Readable);
+            File.SetUnixFileMode(Path.Combine(bin, "indi_unlisted"), Readable);
+            var catalogue = Catalogue(Sources());
+
+            Assert.That((await catalogue.GetDriversAsync()).Single().State, Is.EqualTo(IndiDriverState.NotInstalled));
+
+            File.SetUnixFileMode(Path.Combine(bin, "indi_a_ccd"), Readable | UnixFileMode.UserExecute);
+            File.SetUnixFileMode(Path.Combine(bin, "indi_unlisted"), Readable | UnixFileMode.UserExecute);
+
+            var drivers = await catalogue.GetDriversAsync();
+
+            Assert.That(drivers.Select(d => (d.Name, d.State)), Is.EquivalentTo(new[] {
+                ("indi_a_ccd", IndiDriverState.Startable), ("indi_unlisted", IndiDriverState.Startable)
+            }));
+        }
+
+        // INDI's driver file names indi_myfocuserpro2, a program that does not exist.
+        [Test]
+        public async Task MyFocuserPro2_IsAFocuser_WithoutRegistryAndBeforeItsFirstStart() {
+            Program("indi_myfocuserpro2_focus");
+            DriverFile("drivers.xml", Group("Focusers", Device("MyFocuserPro2", "", "indi_myfocuserpro2")));
+
+            var driver = Driver(await Drivers(), "indi_myfocuserpro2_focus");
+
+            Assert.That(driver.State, Is.EqualTo(IndiDriverState.Startable));
+            Assert.That(driver.Types, Is.EqualTo(new[] { IndiDeviceTypes.Focuser }));
+        }
+
+        [Test]
         public async Task LearnedTypes_AddUp_AndSurviveARestart() {
             Program("indi_mount");
             DriverFile("a.xml", Group("Telescopes", Device("Mount", "", "indi_mount")));

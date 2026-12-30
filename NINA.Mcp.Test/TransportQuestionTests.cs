@@ -21,14 +21,14 @@ public class TransportQuestionTests {
         await server.DisposeAsync();
     }
 
-    private async Task StartAsync(TimeSpan? timeout = null) {
+    private async Task StartAsync(TimeSpan? timeout = null, IMcpAccess? access = null) {
         var tool = new ProtocolFakeTool("risky", ToolAnnotations.Hardware, async (_, context, token) => {
             var answer = context.AskUser is null ? "cannot ask" : (await context.AskUser("Really?", token)).ToString();
 
             return ToolCallResult.Success(answer);
         });
 
-        server = await ProtocolTestServer.StartAsync(new McpServerOptions { QuestionTimeout = timeout ?? TimeSpan.FromSeconds(20) }, [tool]);
+        server = await ProtocolTestServer.StartAsync(new McpServerOptions { QuestionTimeout = timeout ?? TimeSpan.FromSeconds(20) }, [tool], access: access);
     }
 
     private async Task<string> InitializeAsync(string elicitation = "{}", string version = "2025-11-25") {
@@ -104,6 +104,33 @@ public class TransportQuestionTests {
         using var own = await AnswerAsync(session, question, "\"result\":{\"action\":\"decline\"}");
 
         Assert.That(Text(await ReadEventAsync(stream)), Is.EqualTo("Declined"));
+    }
+
+    private sealed class Rights : IMcpAccess {
+
+        public McpAccess Current { get; set; } = new(Enabled: true, ReadOnly: false, TokenHash: null);
+    }
+
+    /// <summary>The settings are changed while the question is open; the client is still allowed to answer it.</summary>
+    [TestCase(false, true, TestName = "Control taken")]
+    [TestCase(false, false, TestName = "Control taken and given back")]
+    [TestCase(true, false, TestName = "Nothing changed")]
+    public async Task YesAfterTheRightsChanged_DoesNotCount(bool unchanged, bool readOnly) {
+        var rights = new Rights();
+        await StartAsync(access: rights);
+
+        var session = await InitializeAsync();
+        using var stream = await CallAsync(session);
+        var question = await ReadEventAsync(stream);
+
+        if (!unchanged) {
+            rights.Current = rights.Current with { ReadOnly = true };
+            rights.Current = rights.Current with { ReadOnly = readOnly };
+        }
+
+        using var answered = await AnswerAsync(session, question, "\"result\":{\"action\":\"accept\"}");
+
+        Assert.That(Text(await ReadEventAsync(stream)), Is.EqualTo(unchanged ? "Accepted" : "Revoked"));
     }
 
     [Test]

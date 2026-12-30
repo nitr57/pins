@@ -46,6 +46,8 @@ internal abstract class ObservatoryTool : McpTool {
     /// <summary>Says that the user agreed to this call; see <see cref="ConfirmationRules"/>.</summary>
     public const string ConfirmArgument = "confirm";
 
+    public const string PlanArgument = "plan";
+
     public const string WaitArgument = "wait_seconds";
 
     private readonly Lazy<ToolSchema> schema;
@@ -75,6 +77,12 @@ internal abstract class ObservatoryTool : McpTool {
     /// <summary>True for tools that run a background job; adds the <c>wait_seconds</c> argument.</summary>
     protected virtual bool StartsJob => false;
 
+    /// <summary>
+    /// True for tools whose confirmation is about the loaded sequence: a yes only counts for the sequence as it was when the
+    /// user was asked. Adds the <c>plan</c> argument, for clients that ask the user themselves.
+    /// </summary>
+    protected virtual bool ConfirmsPlan => false;
+
     protected virtual double DefaultWaitSeconds => JobPayload.DefaultStartWaitSeconds;
 
     protected IPinsObservatory Observatory { get; }
@@ -84,13 +92,14 @@ internal abstract class ObservatoryTool : McpTool {
         ToolContext context,
         CancellationToken cancellationToken) {
         Schema.Validate(arguments);
-        context = context.WithStopCount(Observatory.GetSequenceStopCount());
-
+        var stopCount = Observatory.GetSequenceStopCount();
         var refusal = CheckSequenceGuard(arguments);
 
         if (refusal is not null) {
             return refusal;
         }
+
+        context = context.AtRequest(stopCount, PlanToConfirm(arguments));
 
         refusal = await CheckConfirmationAsync(arguments, context, cancellationToken).ConfigureAwait(false);
 
@@ -188,14 +197,21 @@ internal abstract class ObservatoryTool : McpTool {
     private async Task<ToolCallResult?> CheckConfirmationAsync(ToolArguments arguments, ToolContext context, CancellationToken cancellationToken) {
         var question = ConfirmationRules.Question(Name, arguments);
 
-        if (question is null || arguments.GetBool(ConfirmArgument) == true) {
+        if (question is null) {
             return null;
         }
 
+        if (arguments.GetBool(ConfirmArgument) == true) {
+            return CheckPlanUnchanged(context);
+        }
+
+        var repeat = context.ConfirmedPlan is null
+            ? "the same call with confirm: true."
+            : $"the same call with confirm: true and plan: \"{context.ConfirmedPlan}\".";
+
         if (context.AskUser is null) {
             return ToolCallResult.Error(
-                $"Not done yet, the user has to agree first: {question} Ask the user, and only after a yes repeat the same call "
-                + "with confirm: true.",
+                $"Not done yet, the user has to agree first: {question} Ask the user, and only after a yes repeat {repeat}",
                 ErrorCode.ConfirmationRequired);
         }
 
@@ -203,11 +219,14 @@ internal abstract class ObservatoryTool : McpTool {
 
         return await context.AskUser($"{question} ({Name} {details})", cancellationToken).ConfigureAwait(false) switch {
             // The answer may have taken minutes, in which a sequence may have started or somebody stopped everything.
-            UserAnswer.Accepted => CheckStoppedSince(context) ?? CheckSequenceGuard(arguments),
+            UserAnswer.Accepted => CheckStoppedSince(context) ?? CheckSequenceGuard(arguments) ?? CheckPlanUnchanged(context),
             UserAnswer.Declined => ToolCallResult.Error($"Not done: the user declined {Name}. Do not repeat it unless the user asks for it.", ErrorCode.Declined),
+            UserAnswer.Revoked => ToolCallResult.Error(
+                $"Not done: what MCP clients may do was changed in the settings while the user was asked about {Name}, so the answer "
+                + "no longer counts.",
+                ErrorCode.Cancelled),
             _ => ToolCallResult.Error(
-                $"Not done: the user did not answer the question \"{question}\" Ask in the conversation, and only after a yes repeat "
-                + "the same call with confirm: true.",
+                $"Not done: the user did not answer the question \"{question}\" Ask in the conversation, and only after a yes repeat {repeat}",
                 ErrorCode.ConfirmationRequired)
         };
     }
@@ -221,6 +240,27 @@ internal abstract class ObservatoryTool : McpTool {
         return ToolCallResult.Error(
             $"Not done: a stop was requested while the user was asked about {Name}, so the answer no longer counts.",
             ErrorCode.Cancelled);
+    }
+
+    // With confirm: true the plan the client names, if any; otherwise the one the user is about to be asked about.
+    private string? PlanToConfirm(ToolArguments arguments) {
+        if (!ConfirmsPlan) {
+            return null;
+        }
+
+        return arguments.GetBool(ConfirmArgument) == true ? arguments.GetString(PlanArgument) : Observatory.GetSequenceRevision();
+    }
+
+    /// <summary>A yes to one sequence is no yes to another, or to the same one after an edit.</summary>
+    private ToolCallResult? CheckPlanUnchanged(ToolContext context) {
+        if (context.ConfirmedPlan is null || Observatory.GetSequenceRevision() == context.ConfirmedPlan) {
+            return null;
+        }
+
+        return ToolCallResult.Error(
+            $"Not done: the sequence changed since the user was asked about {Name}, so the answer no longer counts. Show the user the "
+            + $"sequence as it is now (get_sequence) and call {Name} again without confirm.",
+            ErrorCode.ConfirmationRequired);
     }
 
     private ToolSchema BuildSchema() {
@@ -253,6 +293,14 @@ internal abstract class ObservatoryTool : McpTool {
                 "Set to true only when the user agreed to exactly this action. Without it the call is refused and names the "
                 + "question to ask.",
                 defaultValue: false);
+        }
+
+        if (ConfirmsPlan) {
+            built.String(
+                PlanArgument,
+                "With confirm: the plan id from the refusal that named the question. The call is then refused if the sequence "
+                + "changed since.",
+                maxLength: 64);
         }
 
         return built;

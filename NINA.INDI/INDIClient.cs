@@ -1908,6 +1908,9 @@ namespace NINA.INDI {
         // Read per instance, not statically: tests point CoreUtil.APPLICATIONTEMPPATH at temporary folders.
         private readonly string _fifoPath = Path.Combine(CoreUtil.APPLICATIONTEMPPATH, "indiFIFO");
 
+        // Set once no other server reads the FIFO, so that this client may create and delete it
+        private volatile bool _ownsFifo;
+
         // Starts indiserver and connects to it; true once connected. The caller completes _serverReadyTcs:
         // the initial start, or a recovery once it has started the drivers again too.
         private async Task<bool> StartServerInFifoMode() {
@@ -1920,7 +1923,7 @@ namespace NINA.INDI {
                     return false;
                 }
 
-                // One that an earlier pins left behind
+                // One that a crashed pins left behind
                 await EndOwnServersAsync();
 
                 if (await IsPortInUseAsync()) {
@@ -1930,7 +1933,16 @@ namespace NINA.INDI {
                     return false;
                 }
 
+                // On another port, but it would take commands meant for the server of pins
+                if (ForeignFifoReader() is { } reader) {
+                    _startFailure = IndiServerState.PortInUse;
+                    Logger.Error($"INDI: another program's indiserver reads {_fifoPath} ({Describe(reader)}). pins does not end it; INDI devices are not available until it is stopped");
+                    Notification.ShowError("Another indiserver uses the command file of PINS. Stop it, then search for INDI drivers again.");
+                    return false;
+                }
+
                 // First create the FIFO (named pipe) if it doesnt exist
+                _ownsFifo = true;
                 CreateFifo(_fifoPath);
 
                 // In its own session and process group; setsid execs indiserver under the same PID. A Ctrl+C in the
@@ -2388,8 +2400,8 @@ namespace NINA.INDI {
                     Logger.Info("INDI server shutdown complete");
                 }
 
-                // Clean up the FIFO
-                if (File.Exists(_fifoPath)) {
+                // Clean up the FIFO, unless it belongs to a foreign server this client found and left alone
+                if (_ownsFifo && File.Exists(_fifoPath)) {
                     try {
                         File.Delete(_fifoPath);
                         Logger.Info($"Cleaned up FIFO: {_fifoPath}");
@@ -2404,11 +2416,11 @@ namespace NINA.INDI {
 
         private async Task EndOwnServersAsync() {
             var servers = IndiServerProcesses.List()
-                .Where(process => IndiServerProcesses.IsOwnServer(process, _fifoPath, _port))
+                .Where(process => IndiServerProcesses.IsOwnServer(process, _fifoPath))
                 .ToList();
 
             foreach (var server in servers) {
-                Logger.Info($"INDI: ending the indiserver an earlier pins left behind (PID {server.Pid})");
+                Logger.Info($"INDI: ending the indiserver a crashed pins left behind (PID {server.Pid})");
                 IndiServerProcesses.Kill(server);
             }
 
@@ -2430,14 +2442,23 @@ namespace NINA.INDI {
             }
         }
 
-        // The program that listens on the port, unless it is pins' own server; null when that can't be told, e.g. for one of
-        // another user. Never a guess: the user is asked to stop it. Only an indiserver is shown with its arguments.
+        // The program that listens on the port or reads the FIFO, unless it is pins' own server; null when that can't be told,
+        // e.g. for one of another user. Never a guess: the user is asked to stop it.
         private string ForeignServer() {
             var program = IndiServerProcesses.ListenersOn(_port)
-                .FirstOrDefault(process => !IndiServerProcesses.IsOwnServer(process, _fifoPath, _port));
+                .FirstOrDefault(process => !IndiServerProcesses.IsOwnServer(process, _fifoPath)) ?? ForeignFifoReader();
 
-            return program == null ? null
-                : $"PID {program.Pid}: {(program.IsIndiServer ? program.CommandLineText : Path.GetFileName(program.CommandLine[0]))}";
+            return program == null ? null : Describe(program);
+        }
+
+        private IndiProcess ForeignFifoReader() {
+            return IndiServerProcesses.List().FirstOrDefault(process =>
+                IndiServerProcesses.ReadsFifo(process, _fifoPath) && !IndiServerProcesses.IsOwnServer(process, _fifoPath));
+        }
+
+        // Only an indiserver is shown with its arguments
+        private static string Describe(IndiProcess program) {
+            return $"PID {program.Pid}: {(program.IsIndiServer ? program.CommandLineText : Path.GetFileName(program.CommandLine[0]))}";
         }
 
         // Why the last start failed, for ServerState

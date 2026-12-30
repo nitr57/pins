@@ -25,8 +25,11 @@ public sealed class McpHttpEndpoint {
 
     private const string JsonContentType = "application/json; charset=utf-8";
 
-    /// <summary>Stops, which are answered however many requests the session has open.</summary>
-    private static readonly string[] AlwaysAnswered = ["stop_all", "cancel_job"];
+    /// <summary>
+    /// Stops and the emergency shutdown, which are answered however many requests the session has open. A second
+    /// secure_observatory joins the running one.
+    /// </summary>
+    private static readonly string[] AlwaysAnswered = ["stop_all", "cancel_job", "secure_observatory"];
 
     private static readonly TimeSpan KeepAliveInterval = TimeSpan.FromSeconds(15);
 

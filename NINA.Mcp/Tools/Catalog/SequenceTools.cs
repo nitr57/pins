@@ -149,6 +149,8 @@ internal sealed class LoadSequenceTool : ObservatoryTool {
 
     public override SequenceGuard Guard => SequenceGuard.Strict;
 
+    protected override bool ConfirmsPlan => true;
+
     protected override void DefineArguments(ToolSchema arguments) {
         arguments.String("name", "Name of the saved sequence as listed by list_saved_sequences.", required: true, maxLength: 200);
     }
@@ -332,6 +334,8 @@ internal sealed class ClearTargetsTool : ObservatoryTool {
 
     public override SequenceGuard Guard => SequenceGuard.Strict;
 
+    protected override bool ConfirmsPlan => true;
+
     protected override void DefineArguments(ToolSchema arguments) {
     }
 
@@ -441,6 +445,8 @@ internal sealed class StartSequenceTool : ObservatoryTool {
 
     public override SequenceGuard Guard => SequenceGuard.Strict;
 
+    protected override bool ConfirmsPlan => true;
+
     protected override bool StartsJob => true;
 
     protected override double DefaultWaitSeconds => JobPayload.MaxWaitSeconds;
@@ -489,7 +495,7 @@ internal sealed class StartSequenceTool : ObservatoryTool {
                     using var releaseOnCancel = token.Register(reservation.Dispose);
 
                     try {
-                        var result = await Observatory.StartSequenceAsync(skipValidation, stopCount, token).ConfigureAwait(false);
+                        var result = await Observatory.StartSequenceAsync(skipValidation, stopCount, context.ConfirmedPlan, token).ConfigureAwait(false);
 
                         return JobPayload.ToOutcome(result.Success && note is not null ? OperationResult.Ok($"{result.Message} {note}") : result);
                     } finally {

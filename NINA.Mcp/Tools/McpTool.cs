@@ -90,11 +90,17 @@ public sealed class ToolContext {
     /// </summary>
     public int StopCountAtRequest { get; private init; }
 
-    internal ToolContext WithStopCount(int stopCount) {
+    /// <summary>
+    /// <see cref="IPinsObservatory.GetSequenceRevision"/> of the sequence the user agrees to; null when the call has none.
+    /// </summary>
+    public string? ConfirmedPlan { get; private init; }
+
+    internal ToolContext AtRequest(int stopCount, string? plan) {
         return new ToolContext(Jobs, Options) {
             AskUser = AskUser,
             ReportActivity = ReportActivity,
-            StopCountAtRequest = stopCount
+            StopCountAtRequest = stopCount,
+            ConfirmedPlan = plan
         };
     }
 }

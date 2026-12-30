@@ -34,15 +34,12 @@ namespace NINA.INDI {
     }
 
     /// <summary>
-    /// Finds the indiserver and driver processes pins started, also those an earlier pins left behind when it crashed, and
+    /// Finds the indiserver and driver processes pins started, also those a crashed pins left behind, and
     /// tells them from the ones of other programs, which are never touched. pins starts its server with an environment
     /// variable that the drivers inherit.
     /// </summary>
     internal static class IndiServerProcesses {
         public const string MarkerVariable = "PINS_INDI_SERVER";
-
-        // Where pins had its FIFO up to 1.2.0. INDI web managers use this path too, so there the whole command line decides.
-        private const string FormerFifoPath = "/tmp/indiFIFO";
 
         /// <summary>The marker of one start of the server; every start gets its own.</summary>
         public static string NewMarker(string fifoPath) => $"{fifoPath}|{Guid.NewGuid():N}";
@@ -51,22 +48,18 @@ namespace NINA.INDI {
             return marker != null && marker.StartsWith(fifoPath + "|", StringComparison.Ordinal);
         }
 
-        /// <summary>Whether pins, this version or an earlier one, started this server for this FIFO and port.</summary>
-        public static bool IsOwnServer(IndiProcess process, string fifoPath, int port) {
-            if (!process.IsIndiServer) {
-                return false;
-            }
+        /// <summary>
+        /// Whether pins started this server for this FIFO. Only the marker proves it: anybody can use the same command line, so
+        /// also a server that a pins from before the marker left behind counts as another program's.
+        /// </summary>
+        public static bool IsOwnServer(IndiProcess process, string fifoPath) {
+            return process.IsIndiServer && IsMarkerOf(process.Marker, fifoPath);
+        }
 
-            var arguments = process.CommandLine.Skip(1).ToList();
-            int fifo = arguments.IndexOf("-f");
-
-            if (fifo >= 0 && fifo + 1 < arguments.Count && arguments[fifo + 1] == fifoPath) {
-                return true;
-            }
-
-            string portText = port.ToString(CultureInfo.InvariantCulture);
-
-            return arguments.SequenceEqual(["-v", "-p", portText, "-m", "1000", "-f", FormerFifoPath]);
+        /// <summary>Whether this is an indiserver that takes its commands from the FIFO, whoever started it.</summary>
+        public static bool ReadsFifo(IndiProcess process, string fifoPath) {
+            return process.IsIndiServer
+                && process.CommandLine.Zip(process.CommandLine.Skip(1)).Any(pair => pair.First == "-f" && pair.Second == fifoPath);
         }
 
         /// <summary>All processes this user may look at; empty off Linux.</summary>

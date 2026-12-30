@@ -42,6 +42,10 @@ public sealed partial class NinaSequenceService {
     private const string PreparingMessage =
         "A start of the advanced sequence is being prepared. Try again in a moment, or stop it with stop_sequence.";
 
+    private const string PlanChangedMessage =
+        "Not started: the sequence changed since the user agreed to start it. Show the user the sequence as it is now "
+        + "(get_sequence) and ask again.";
+
     // How long a start job waits for the sequencer to prepare (linked templates after a restart) before it reports the
     // start as still pending. The job, not the request, waits: a client that gives up must not stop a start.
     private static readonly TimeSpan StartTimeout = TimeSpan.FromMinutes(10);
@@ -158,17 +162,30 @@ public sealed partial class NinaSequenceService {
         }
     }
 
-    public async Task<OperationResult> StartSequenceAsync(bool skipValidation, int stopCountAtRequest, CancellationToken cancellationToken) {
+    /// <summary>The <see cref="SequenceRevision"/> of the loaded sequence; null while the sequencer is not initialized.</summary>
+    public string? GetRevision() {
+        return TryGetAccess(out _) is { } access ? RunOnDispatcher(() => SequenceRevision.Of(access.Root, access.Factory)) : null;
+    }
+
+    public async Task<OperationResult> StartSequenceAsync(
+            bool skipValidation,
+            int stopCountAtRequest,
+            string? confirmedRevision,
+            CancellationToken cancellationToken) {
         Interlocked.Increment(ref startsInProgress);
 
         try {
-            return await StartAsync(skipValidation, stopCountAtRequest, cancellationToken).ConfigureAwait(false);
+            return await StartAsync(skipValidation, stopCountAtRequest, confirmedRevision, cancellationToken).ConfigureAwait(false);
         } finally {
             Interlocked.Decrement(ref startsInProgress);
         }
     }
 
-    private async Task<OperationResult> StartAsync(bool skipValidation, int stopsAtEntry, CancellationToken cancellationToken) {
+    private async Task<OperationResult> StartAsync(
+            bool skipValidation,
+            int stopsAtEntry,
+            string? confirmedRevision,
+            CancellationToken cancellationToken) {
         if (Volatile.Read(ref stopGeneration) != stopsAtEntry) {
             return OperationResult.Fail("A stop was requested while the start was being asked for; the sequence was not started.", ErrorCode.Cancelled);
         }
@@ -218,6 +235,11 @@ public sealed partial class NinaSequenceService {
 
             if (Volatile.Read(ref stopGeneration) != stopsAtEntry) {
                 return OperationResult.Fail("A stop was requested while the start was being prepared; the sequence was not started.", ErrorCode.Cancelled);
+            }
+
+            // As late as possible: Touch-N-Stars edits the sequence without the edit lock, also while it is validated.
+            if (confirmedRevision != null && GetRevision() != confirmedRevision) {
+                return OperationResult.Fail(PlanChangedMessage, ErrorCode.ConfirmationRequired);
             }
 
             // The issue prompt of NINA (a message box) is always skipped: the check above replaces it. Task.Run keeps

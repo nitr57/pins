@@ -272,8 +272,16 @@ public sealed partial class NinaObservatory : IPinsObservatory {
         return sequence.SaveSequenceAsync(name, overwrite, cancellationToken);
     }
 
-    public Task<OperationResult> StartSequenceAsync(bool skipValidation, int stopCountAtRequest, CancellationToken cancellationToken) {
-        return sequence.StartSequenceAsync(skipValidation, stopCountAtRequest, cancellationToken);
+    public Task<OperationResult> StartSequenceAsync(
+            bool skipValidation,
+            int stopCountAtRequest,
+            string? confirmedRevision,
+            CancellationToken cancellationToken) {
+        return sequence.StartSequenceAsync(skipValidation, stopCountAtRequest, confirmedRevision, cancellationToken);
+    }
+
+    public string? GetSequenceRevision() {
+        return sequence.GetRevision();
     }
 
     public int GetSequenceStopCount() {

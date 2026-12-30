@@ -191,6 +191,78 @@ public class ToolsConfirmationTests {
         Assert.That(catalog.Observatory.Calls, Does.Not.Contain("Slew"));
     }
 
+    private static readonly object[] PlanCalls = [
+        new object[] { "start_sequence", "{}", "StartSequence" },
+        new object[] { "load_sequence", """{"name":"Night"}""", "LoadSequence" },
+        new object[] { "clear_targets", "{}", "ClearTargets" }
+    ];
+
+    [TestCaseSource(nameof(PlanCalls))]
+    public async Task SequenceChangedWhileTheUserThinks_VoidsTheYes(string tool, string json, string call) {
+        Task<ToolCallResult> CallAsync(Action whileOpen) {
+            return catalog.Tool(tool).InvokeAsync(
+                new ToolArguments(JsonSerializer.SerializeToElement(JsonNode.Parse(json))),
+                new ToolContext(catalog.Jobs, catalog.Options) {
+                    AskUser = (_, _) => {
+                        whileOpen();
+                        return Task.FromResult(UserAnswer.Accepted);
+                    }
+                },
+                CancellationToken.None);
+        }
+
+        var refused = await CallAsync(() => catalog.Observatory.SequenceRevision = "plan-b");
+
+        Assert.That(refused.Text, Does.Contain("the sequence changed").And.Contain("[confirmation_required]"));
+        Assert.That(catalog.Observatory.Calls, Does.Not.Contain(call));
+
+        var again = await CallAsync(() => { });
+
+        Assert.That(again.IsError, Is.False, again.Text);
+        Assert.That(catalog.Observatory.Calls, Does.Contain(call));
+    }
+
+    /// <summary>The refusal names the plan, so that a client without questions of its own can bind its confirm to it.</summary>
+    [TestCaseSource(nameof(PlanCalls))]
+    public async Task ConfirmWithThePlanOfTheRefusal_OnlyCountsForThatPlan(string tool, string json, string call) {
+        var refused = await catalog.CallAsync(tool, json);
+
+        Assert.That(refused.Text, Does.Contain("plan: \"plan-a\""));
+
+        catalog.Observatory.SequenceRevision = "plan-b";
+        var stale = await catalog.CallAsync(tool, With(json, """
+            "confirm":true,"plan":"plan-a"
+            """));
+
+        Assert.That(stale.Text, Does.Contain("the sequence changed"));
+        Assert.That(catalog.Observatory.Calls, Does.Not.Contain(call));
+
+        var current = await catalog.CallAsync(tool, With(json, """
+            "confirm":true,"plan":"plan-b"
+            """));
+
+        Assert.That(current.IsError, Is.False, current.Text);
+    }
+
+    /// <summary>The start compares it once more under its own lock: the sequence can still change while it is prepared.</summary>
+    [Test]
+    public async Task Start_PassesTheConfirmedPlanOn() {
+        await catalog.Tool("start_sequence").InvokeAsync(
+            new ToolArguments(null),
+            new ToolContext(catalog.Jobs, catalog.Options) { AskUser = (_, _) => Task.FromResult(UserAnswer.Accepted) },
+            CancellationToken.None);
+
+        Assert.That(catalog.Observatory.LastConfirmedRevision, Is.EqualTo("plan-a"));
+    }
+
+    [Test]
+    public async Task RightsTakenWhileTheUserThinks_VoidTheYes() {
+        var result = await SlewAsync((_, _) => Task.FromResult(UserAnswer.Revoked));
+
+        Assert.That(result.Text, Does.Contain("changed in the settings").And.Contain("[cancelled]"));
+        Assert.That(catalog.Observatory.Calls, Does.Not.Contain("Slew"));
+    }
+
     [Test]
     public void BadArguments_AreReportedBeforeTheQuestion() {
         Assert.That(catalog.ArgumentError("slew_mount", """{"ra":25,"dec":5}"""), Does.Contain("ra"));

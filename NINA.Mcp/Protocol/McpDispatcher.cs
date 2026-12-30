@@ -291,7 +291,8 @@ public sealed class McpDispatcher {
 
         var name = nameElement.GetString()!;
 
-        var readOnly = access.Current.ReadOnly;
+        var rights = access.Current;
+        var readOnly = rights.ReadOnly;
 
         if (!toolsByName.TryGetValue(name, out var tool) || (readOnly && !tool.AllowedInReadOnlyMode)) {
             var reason = readOnly ? " (or it is not available in read-only mode)" : string.Empty;
@@ -318,13 +319,24 @@ public sealed class McpDispatcher {
         var context = link.AskUser is null && progress is null
             ? toolContext
             : new ToolContext(toolContext.Jobs, toolContext.Options) {
-                AskUser = link.AskUser,
+                AskUser = link.AskUser is { } askUser ? AskUnderSameRights(askUser, rights) : null,
                 ReportActivity = progress is null ? null : progress.SetActivity
             };
 
         var result = await InvokeToolAsync(tool, arguments, context, cancellationToken).ConfigureAwait(false);
 
         return SerializeResult(result);
+    }
+
+    /// <summary>The user may take minutes. A yes only counts while clients still have the rights the call came in with.</summary>
+    private Func<string, CancellationToken, Task<UserAnswer>> AskUnderSameRights(
+        Func<string, CancellationToken, Task<UserAnswer>> askUser,
+        McpAccess rights) {
+        return async (question, cancellationToken) => {
+            var answer = await askUser(question, cancellationToken).ConfigureAwait(false);
+
+            return answer == UserAnswer.Accepted && !ReferenceEquals(access.Current, rights) ? UserAnswer.Revoked : answer;
+        };
     }
 
     private static JsonElement? ProgressToken(JsonElement parameters) {

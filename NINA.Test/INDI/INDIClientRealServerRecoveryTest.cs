@@ -174,6 +174,38 @@ namespace NINA.Test.INDI {
             Assert.That(pins.GetDriversWithoutDevice(), Is.Empty);
         }
 
+        /// <summary>The command line pins itself uses, but without its marker: nobody can tell who started it.</summary>
+        [TestCase(Port, TestName = "UnmarkedServerWithTheFifoOfPins_OnItsPort_IsLeftAlone")]
+        [TestCase(Port + 1, TestName = "UnmarkedServerWithTheFifoOfPins_OnAnotherPort_IsLeftAlone")]
+        public async Task UnmarkedServerWithTheFifoOfPins_IsLeftAlone(int port) {
+            Assert.That(await client.WaitForServerReadyAsync(Timeout), Is.True, "indiserver started");
+            client.Dispose();
+
+            string fifo = System.IO.Path.Combine(NINA.Core.Utility.CoreUtil.APPLICATIONTEMPPATH, "indiFIFO");
+            using (var mkfifo = Process.Start("mkfifo", fifo)) {
+                await mkfifo.WaitForExitAsync();
+            }
+
+            using var foreign = Process.Start(new ProcessStartInfo("indiserver", $"-v -p {port} -m 1000 -f {fifo}") { UseShellExecute = false })!;
+
+            try {
+                await Task.Delay(1000);
+
+                using (var pins = new INDIClient(Port, startServer: true)) {
+                    Assert.That(await pins.WaitForServerReadyAsync(Timeout), Is.False);
+                    Assert.That(pins.ServerState, Is.EqualTo(IndiServerState.PortInUse));
+                    Assert.That(pins.GetForeignServer(), Does.Contain(foreign.Id.ToString()));
+                }
+
+                Assert.That(foreign.HasExited, Is.False);
+                Assert.That(System.IO.File.Exists(fifo), Is.True, "its FIFO is still there after pins ended");
+            } finally {
+                foreign.Kill();
+                await foreign.WaitForExitAsync();
+                System.IO.File.Delete(fifo);
+            }
+        }
+
         private async Task ConnectAndExposeAsync(INDIFocuser focuser, INDICamera camera, string when) {
             Assert.That(await focuser.Connect(CancellationToken.None), Is.True, $"the focuser connects {when}");
             Assert.That(await camera.Connect(CancellationToken.None), Is.True, $"the camera connects {when}");

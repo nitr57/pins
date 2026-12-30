@@ -9,5 +9,10 @@ public enum UserAnswer {
     Declined,
 
     /// <summary>Dismissed, not answered in time, or the client could not show the question.</summary>
-    None
+    None,
+
+    /// <summary>
+    /// Agreed, but what clients may do was changed while the question was open (<see cref="IMcpAccess"/>): no yes any more.
+    /// </summary>
+    Revoked
 }

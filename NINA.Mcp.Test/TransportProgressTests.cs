@@ -53,7 +53,7 @@ public class TransportProgressTests {
 
         server = await ProtocolTestServer.StartAsync(
             new McpServerOptions { ProgressInterval = TimeSpan.FromMilliseconds(50) },
-            [slow, job, new ProtocolFakeTool("stop_all", ToolAnnotations.Stop)]);
+            [slow, job, new ProtocolFakeTool("stop_all", ToolAnnotations.Stop), new ProtocolFakeTool("secure_observatory", ToolAnnotations.Hardware)]);
     }
 
     [TearDown]
@@ -167,7 +167,7 @@ public class TransportProgressTests {
     }
 
     [Test]
-    public async Task TooManyRequests_AreRefused_ButStopAllIsAnswered_AndOthersAreNotAffected() {
+    public async Task TooManyRequests_AreRefused_ButEmergenciesAreAnswered_AndOthersAreNotAffected() {
         var session = await server.InitializeAsync();
         var other = await server.InitializeAsync();
         var calls = Enumerable.Range(1, McpRequests.MaxOpen).Select(id => server.PostAsync(Call(id.ToString()), session)).ToList();
@@ -176,6 +176,7 @@ public class TransportProgressTests {
 
         using var refused = await server.PostAsync(Call("99"), session);
         using var stop = await server.PostAsync(Call("100", "stop_all"), session);
+        using var secure = await server.PostAsync(Call("101", "secure_observatory"), session);
         using var foreign = await server.PostAsync("""{"jsonrpc":"2.0","id":1,"method":"ping"}""", other);
 
         var error = JsonNode.Parse(await refused.Content.ReadAsStringAsync())!;
@@ -183,6 +184,7 @@ public class TransportProgressTests {
         Assert.That(error["id"]!.GetValue<int>(), Is.EqualTo(99));
         Assert.That(error["error"]!["code"]!.GetValue<int>(), Is.EqualTo(JsonRpcErrorCodes.TooManyRequests));
         Assert.That(await stop.Content.ReadAsStringAsync(), Does.Contain("\"isError\":false"));
+        Assert.That(await secure.Content.ReadAsStringAsync(), Does.Contain("\"isError\":false"));
         Assert.That(await foreign.Content.ReadAsStringAsync(), Does.Contain("\"result\""));
 
         release.SetResult();

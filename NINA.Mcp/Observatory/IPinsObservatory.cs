@@ -136,9 +136,20 @@ public interface IPinsObservatory {
     /// Starts the advanced sequence and returns once it runs (does not wait for it to end). Cancelling
     /// <paramref name="cancellationToken"/> while the sequencer still prepares stops the run. A stop since
     /// <paramref name="stopCountAtRequest"/> (<see cref="GetSequenceStopCount"/> read when the start was asked for) refuses
-    /// or stops the start.
+    /// or stops the start. With <paramref name="confirmedRevision"/> only the sequence of that
+    /// <see cref="GetSequenceRevision"/> is started, else the start is refused with ErrorCode.ConfirmationRequired.
     /// </summary>
-    Task<OperationResult> StartSequenceAsync(bool skipValidation, int stopCountAtRequest, CancellationToken cancellationToken);
+    Task<OperationResult> StartSequenceAsync(
+        bool skipValidation,
+        int stopCountAtRequest,
+        string? confirmedRevision,
+        CancellationToken cancellationToken);
+
+    /// <summary>
+    /// A short id of what the loaded sequence would do, which changes with every edit of it, whoever makes it; null while the
+    /// sequencer is not initialized. Not cheap: it goes through the whole sequence.
+    /// </summary>
+    string? GetSequenceRevision();
 
     /// <summary>Counts the stop requests of the advanced sequence (StopSequence).</summary>
     int GetSequenceStopCount();

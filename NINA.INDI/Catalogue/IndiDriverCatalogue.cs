@@ -176,8 +176,9 @@ namespace NINA.INDI.Catalogue {
             }
         }
 
-        // Changes when a package adds, replaces or removes a driver or a driver file. Only compared for equality, so a
-        // wrong system clock does not matter.
+        // Changes when a package adds, replaces or removes a driver or a driver file, and when a program becomes executable or
+        // stops being so, which leaves every time as it was. Only compared for equality, so a wrong system clock does not
+        // matter.
         private static string Fingerprint(Folders folders) {
             var text = new StringBuilder();
 
@@ -187,6 +188,10 @@ namespace NINA.INDI.Catalogue {
 
             foreach (string file in folders.Prefixes.SelectMany(DriverFiles)) {
                 text.Append(file).Append('|').Append(File.GetLastWriteTimeUtc(file).Ticks).Append('\n');
+            }
+
+            foreach (string dir in folders.Programs.Concat(folders.Prefixes.Select(prefix => System.IO.Path.Combine(prefix, "bin"))).Distinct(StringComparer.Ordinal)) {
+                text.Append(dir).Append(':').AppendJoin(' ', DriverPrograms([dir]).Order(StringComparer.Ordinal)).Append('\n');
             }
 
             return text.ToString();
@@ -226,7 +231,7 @@ namespace NINA.INDI.Catalogue {
                 }
             }
 
-            foreach (string program in UnlistedPrograms(folders.Programs)) {
+            foreach (string program in DriverPrograms(folders.Programs)) {
                 devices.TryAdd(program, []);
             }
 
@@ -240,7 +245,7 @@ namespace NINA.INDI.Catalogue {
                 .ToList();
         }
 
-        private IEnumerable<string> UnlistedPrograms(IReadOnlyList<string> dirs) {
+        private static IEnumerable<string> DriverPrograms(IReadOnlyList<string> dirs) {
             foreach (string dir in dirs) {
                 string[] files;
 

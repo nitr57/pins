@@ -2,6 +2,7 @@
 
 using NINA.Core.Utility;
 using NINA.Mcp;
+using NINA.Mcp.Adapter;
 using NINA.Mcp.Tools;
 using NINA.Mcp.Transport;
 using NUnit.Framework;
@@ -137,6 +138,25 @@ namespace NINA.Test.Mcp {
 
             Assert.Throws(Is.InstanceOf<IOException>(), () => settings.CreateToken());
             Assert.That(settings.Current.HasToken, Is.False);
+        }
+
+        /// <summary>What voids a user's yes to an open question: any change, also one that was taken back.</summary>
+        [Test]
+        public void Access_IsAnotherObject_OnlyAfterAChange() {
+            var settings = Open();
+            settings.CreateToken();
+            settings.Set(null, control: true);
+            var access = new McpSettingsAccess(settings);
+            var before = access.Current;
+
+            Assert.That(access.Current, Is.SameAs(before));
+
+            settings.Set(null, control: false);
+            Assert.That(access.Current.ReadOnly, Is.True);
+
+            settings.Set(null, control: true);
+            Assert.That(access.Current.ReadOnly, Is.False);
+            Assert.That(access.Current, Is.Not.SameAs(before));
         }
 
         /// <summary>A client must not change its own rights: nothing in the tool catalog knows the settings.</summary>
