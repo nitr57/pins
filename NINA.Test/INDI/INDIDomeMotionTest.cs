@@ -135,6 +135,37 @@ namespace NINA.Test.INDI {
         }
 
         [Test]
+        public async Task Closing_the_shutter_succeeds_when_the_driver_reports_it_closed() {
+            var dome = await RegisterDomeAsync();
+
+            var close = dome.CloseShutter(CancellationToken.None);
+            await WaitForShutterCommandAsync();
+            main.Send(SetShutter("Busy", open: false));
+            await Task.Delay(300);
+            main.Send(SetShutter("Ok", open: false));
+
+            Assert.That(async () => await close.WaitAsync(Timeout), Throws.Nothing);
+        }
+
+        // Stopped on its way, or never moved: the driver ends the motion with Ok, but with the shutter open
+        [TestCase(true)]
+        [TestCase(false)]
+        public async Task Closing_the_shutter_fails_when_it_is_still_open_afterwards(bool moved) {
+            var dome = await RegisterDomeAsync();
+
+            var close = dome.CloseShutter(CancellationToken.None);
+            await WaitForShutterCommandAsync();
+            if (moved) {
+                main.Send(SetShutter("Busy", open: false));
+                await Task.Delay(300);
+            }
+            main.Send(SetShutter("Ok", open: true));
+
+            Assert.That(async () => await close.WaitAsync(Timeout), Throws.TypeOf<InvalidOperationException>().With.Message.Contains("not closed"));
+            Assert.That(main.Received.Split("name=\"DOME_SHUTTER\"").Length - 1, Is.EqualTo(1), "a failed close is not repeated");
+        }
+
+        [Test]
         public async Task Cancelling_the_shutter_aborts_the_dome() {
             var dome = await RegisterDomeAsync();
             using var cts = new CancellationTokenSource();

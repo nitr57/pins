@@ -367,6 +367,17 @@ namespace NINA.Equipment.Equipment {
         }
 
         /// <summary>
+        /// For a command that changes properties without <see cref="SetProperty"/>: the next read asks the device again
+        /// </summary>
+        protected void InvalidatePropertyCache(params string[] propertyNames) {
+            foreach (var propertyName in propertyNames) {
+                if (propertyGETMemory.TryGetValue(propertyName, out var memory)) {
+                    memory.InvalidateCache();
+                }
+            }
+        }
+
+        /// <summary>
         /// Tries to set a property by its name. If an exception occurs it will be logged.
         /// If a ASCOM.NotImplementedException occurs, the "isImplemetned" value will be set to false
         /// </summary>

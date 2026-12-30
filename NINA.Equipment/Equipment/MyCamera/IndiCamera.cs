@@ -382,6 +382,9 @@ namespace NINA.Equipment.Equipment.MyCamera {
             // separate SetProperty calls fires two newNumberVector messages which can
             // cause some drivers (e.g. indi_toupcam_ccd) to crash during exposure.
             device.SetBinning(x, y);
+            // The comparison above has just cached BinX, and BinY only when BinX matched. Without this the caller
+            // reads the old X with the new Y (1x2 after a change to 2x2), and the next exposure is set to that.
+            InvalidatePropertyCache(nameof(IINDICamera.BinX), nameof(IINDICamera.BinY));
         }
 
         public void StartExposure(CaptureSequence sequence) {

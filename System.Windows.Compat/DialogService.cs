@@ -159,6 +159,7 @@ namespace System.Windows {
             object dataContext = null;
             Action<bool> resultCallback = null;
             bool hasOtherActiveDialogs = false;
+            int closedThroughDialogId = dialogId;
             lock (_lock) {
                 if (_activeDialogs.TryGetValue(dialogId, out var dialog)) {
                     contentType = dialog.ContentType;
@@ -173,6 +174,10 @@ namespace System.Windows {
                     // In that case, do NOT broadcast ClearDialog – the second operation's dialog
                     // is still alive and should remain visible in the frontend.
                     hasOtherActiveDialogs = _activeDialogs.Values.Any(d => d.ContentType == contentType);
+
+                    // Without another one, every dialog of this type registered until now is closed. Fixed here, not when the
+                    // clear below runs: a dialog registered in between has a higher id and must not be cleared with this one.
+                    closedThroughDialogId = Math.Max(dialogId, _nextDialogId - 1);
                 }
             }
 
@@ -204,9 +209,9 @@ namespace System.Windows {
                             var instanceProp = broadcasterType.GetProperty("Instance", System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Static);
                             var broadcaster = instanceProp?.GetValue(null);
                             if (broadcaster != null) {
-                                var clearMethod = broadcasterType.GetMethod("ClearDialogAsync");
+                                var clearMethod = broadcasterType.GetMethod("ClearClosedDialogsAsync");
                                 if (clearMethod != null) {
-                                    var task = clearMethod.Invoke(broadcaster, new object[] { contentType }) as System.Threading.Tasks.Task;
+                                    var task = clearMethod.Invoke(broadcaster, new object[] { contentType, closedThroughDialogId }) as System.Threading.Tasks.Task;
                                     if (task != null) {
                                         await task;
                                     }
