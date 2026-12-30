@@ -38,11 +38,12 @@
     <PackageReference Include="System.Data.SqlClient" Version="4.9.1" />
   </ItemGroup>
   <ItemGroup>
-    <!-- The star-field generator and the autofocus replay of the NINA.Benchmark developer tool, compiled into the tests:
+    <!-- The star-field generator, pipeline frames and autofocus replay of the NINA.Benchmark developer tool, compiled into the tests:
          the executable pulls in BenchmarkDotNet and is not referenced. The generator uses the base class library only,
          the replay the NINA projects referenced below; the command line entry points are not needed. -->
     <Compile Include="..\NINA.Benchmark\StarFields\**\*.cs" Exclude="..\NINA.Benchmark\StarFields\StarFieldCommands.cs" Link="Benchmark\StarFields\Generator\%(RecursiveDir)%(Filename)%(Extension)" />
     <Compile Include="..\NINA.Benchmark\AutoFocusReplay.cs" Link="Benchmark\AutoFocusReplay.cs" />
+    <Compile Include="..\NINA.Benchmark\ImagePipelineFrames.cs" Link="Benchmark\ImagePipelineFrames.cs" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\NINA.Astrometry\NINA.Astrometry.csproj" />

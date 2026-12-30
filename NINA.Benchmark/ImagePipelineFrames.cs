@@ -141,10 +141,23 @@ namespace NINA.Benchmark {
         // shortcut: reads only the primary header, so a tile-compressed file counts as mono; decode it first if that matters.
         private static bool HasBayerPattern(string name) {
             using var stream = File.OpenRead(FitsPath(name));
-            var header = new byte[10 * 2880];
-            var length = stream.ReadAtLeast(header, header.Length, throwOnEndOfStream: false);
+            Span<byte> card = stackalloc byte[80];
 
-            return Encoding.ASCII.GetString(header, 0, length).Contains("BAYERPAT=", StringComparison.Ordinal);
+            while (stream.ReadAtLeast(card, card.Length, throwOnEndOfStream: false) == card.Length) {
+                if (card.StartsWith("END     "u8)) {
+                    break;
+                }
+
+                if (card.StartsWith("BAYERPAT="u8)) {
+                    var value = Encoding.ASCII.GetString(card[9..]).Split('/', 2)[0].Trim().Trim('\'').Trim();
+
+                    return Enum.TryParse<SensorType>(value, out var sensor)
+                        && Enum.IsDefined(sensor)
+                        && sensor is not (SensorType.Monochrome or SensorType.Color);
+                }
+            }
+
+            return false;
         }
 
         private static BenchmarkFrame LoadFits(string name, IImageDataFactory imageDataFactory) {
