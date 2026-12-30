@@ -52,6 +52,8 @@ namespace Wanderer {
             WR_ERROR_INVALID_STATE,             // Device is not in correct state for specific API call
             WR_ERROR_COMMUNICATION,             // Data communication error such as device has been removed from USB port
             WR_ERROR_NULL_POINTER,              // Caller passes null-pointer parameter which is not expected
+            WR_ERROR_NOT_SUPPORTED,             // Not supported by the firmware of the rotator
+            WR_ERROR_CANCELLED,                 // Not carried out: stopped, closed or reconnected while it waited for a move
         }
 
         /// <summary>
