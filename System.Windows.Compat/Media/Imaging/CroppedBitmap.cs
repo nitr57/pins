@@ -42,6 +42,7 @@ namespace System.Windows.Media.Imaging {
                 _mat.Dispose(); // the empty Mat base() created
                 _mat = cropped;
             }
+            CreatedFormat = source.CreatedFormat;
             AddMemoryPressure();
         }
     }

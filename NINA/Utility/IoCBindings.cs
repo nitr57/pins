@@ -275,7 +275,9 @@ namespace NINA.Utility {
                 services.AddSingleton<IMicroCacheFactory, DefaultMicroCacheFactory>();
 
                 // Pluggable Instances
-                services.AddSingleton<StarDetection>();
+                // pins: the built-in detection with its optimized path (see NINA.Performance), also for callers
+                // that use it directly, such as the built-in autofocus. Profiles keep the upstream ContentId.
+                services.AddSingleton<StarDetection>(_ => NINA.Performance.PerformanceModule.CreateStarDetection());
                 services.AddSingleton<StarAnnotator>();
                 services.AddSingleton<BuiltInAutoFocusVMFactory>();
                 services.AddSingleton<IPluggableBehaviorSelector<IStarDetection>, PluggableBehaviorSelector<IStarDetection, StarDetection>>();

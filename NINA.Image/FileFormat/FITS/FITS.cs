@@ -15,6 +15,7 @@
 using NINA.Core.Utility;
 using NINA.Image.ImageData;
 using NINA.Image.Interfaces;
+using NINA.Image.Pipeline;
 using System;
 using System.Globalization;
 using System.IO;
@@ -221,7 +222,13 @@ namespace NINA.Image.FileFormat.FITS {
         public void Write(Stream s) {
             this.Header.Write(s);
 
-            this.Data.Write(s);
+            var pipeline = ImagePipeline.Current;
+
+            if (pipeline != null) {
+                pipeline.WriteFitsData(this.Data.Data, s);
+            } else {
+                this.Data.Write(s);
+            }
 
             long remainingBlockPadding = (long)Math.Ceiling((double)s.Position / (double)BLOCKSIZE) * (long)BLOCKSIZE - s.Position;
             byte zeroByte = 0;

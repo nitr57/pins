@@ -70,7 +70,9 @@ namespace System.Windows.Media.Imaging {
                 return;
             }
 
-            _mat = ConvertFormat(sourceMat, _source.Format, _destinationFormat);
+            // From the source's layout, not its reported format: formats that share a layout convert alike.
+            _mat = ConvertFormat(sourceMat, _source.LayoutFormat, _destinationFormat);
+            CreatedFormat = _destinationFormat;
             AddMemoryPressure();
         }
 
@@ -82,8 +84,9 @@ namespace System.Windows.Media.Imaging {
             ColorConversionCodes? conversionCode = null;
 
             // The compat layer keeps every 32-bit image as straight BGRA (Graphics blends straight alpha, a Bitmap has
-            // no premultiplied form), and a CV_8UC4 Mat always reports Bgra32. So Bgra32, Pbgra32 and Bgr32 are one
-            // layout here: converting between them copies, and Bgr32, which has no alpha, makes every pixel opaque.
+            // no premultiplied form), and the source arrives as its layout format, Bgra32 for a CV_8UC4 Mat. So
+            // Bgra32, Pbgra32 and Bgr32 are one layout here: converting between them copies, and Bgr32, which has no
+            // alpha, makes every pixel opaque.
             if (source.Type() == MatType.CV_8UC4 && IsThirtyTwoBit(sourceFormat) && IsThirtyTwoBit(destFormat)) {
                 Mat result = source.Clone();
 
@@ -95,8 +98,8 @@ namespace System.Windows.Media.Imaging {
                 return result;
             }
 
-            // Same format in and out: only when the Mat really has that layout, since Format reports Bgr24 for layouts
-            // it does not know.
+            // Same format in and out: only when the Mat really has that layout, since LayoutFormat reports Bgr24 for
+            // layouts it does not know.
             if (sourceFormat == destFormat && MatTypeOf(destFormat) is MatType expected && source.Type() == expected) {
                 return source.Clone();
             }
@@ -198,7 +201,7 @@ namespace System.Windows.Media.Imaging {
             return format == Media.PixelFormats.Bgra32 || format == Media.PixelFormats.Pbgra32 || format == Media.PixelFormats.Bgr32;
         }
 
-        /// <summary>The Mat layout <see cref="BitmapSource.Format"/> reports as <paramref name="format"/>, or null.</summary>
+        /// <summary>The Mat layout of <paramref name="format"/>, or null.</summary>
         private static MatType? MatTypeOf(Media.PixelFormat format) {
             if (format == Media.PixelFormats.Gray8 || format == Media.PixelFormats.Indexed8) {
                 return MatType.CV_8UC1;
