@@ -206,13 +206,20 @@ public class TransportProgressTests {
         var lifetime = new Lifetime();
 
         context.Features.Set<IHttpRequestLifetimeFeature>(lifetime);
-        context.Response.Body = new StuckStream();
+        var body = new StuckStream();
 
-        var stream = new McpEventStream(context, TimeSpan.FromMilliseconds(300));
+        context.Response.Body = body;
+
+        var stream = new McpEventStream(context, TimeSpan.FromSeconds(1));
         var message = new JsonObject { ["method"] = "notifications/progress" };
+
+        // The writer has to hold the first message before the queue is filled: taking it later would free a place.
+        Assert.That(stream.TrySend((JsonObject)message.DeepClone()), Is.True);
+        await body.Writing.Task.WaitAsync(TimeSpan.FromSeconds(30));
+
         var accepted = Enumerable.Range(0, 1000).Count(_ => stream.TrySend((JsonObject)message.DeepClone()));
 
-        Assert.That(accepted, Is.InRange(McpEventStream.Capacity, McpEventStream.Capacity + 1), "one is being written, the rest waits or is dropped");
+        Assert.That(accepted, Is.EqualTo(McpEventStream.Capacity), "one is being written, the rest waits or is dropped");
         Assert.ThrowsAsync(Is.InstanceOf<OperationCanceledException>(), () => stream.SendAsync(message));
 
         await stream.CompleteAsync();
