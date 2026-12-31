@@ -1226,7 +1226,7 @@ build_wandereretasdk_package() {
   rm -rf "$deb_root"
   mkdir -p "$install_root" "$control_dir"
 
-  mapfile -t lib_files < <(find "WandererETASDK/build" -type f \( -name 'lib*.so' -o -name 'lib*.so.*' \))
+  mapfile -t lib_files < <(find "WandererETASDK/build" \( -type f -o -type l \) \( -name 'lib*.so' -o -name 'lib*.so.*' \))
   [[ ${#lib_files[@]} -gt 0 ]] || fail "No shared libraries found in WandererETASDK/build"
 
   cp -a "${lib_files[@]}" "$install_root/"

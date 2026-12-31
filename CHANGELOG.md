@@ -23,6 +23,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Updated NINA to 3.3.0.1073-nightly
 
 ### Fixed
+- Build: the packages of the Wanderer SDKs contained only the versioned library (e.g. `libWandererETASDK.so.1.5.0`) and not the links to it, so `libWandererETASDK.so` could not be loaded from an installed package. The links are now packaged as well
 - OnStepX: the time sync cut off the fraction of a second, up to 15″ of pointing error before the first sync. The time is now sent with milliseconds and taken right before it is sent
 - OnStepX: guide pulses longer than 9999 ms were cut without a note, e.g. for a large Dec play. The driver now sends up to 32767 ms, the most OnStepX takes, and logs a warning when it cuts a longer one
 - OnStepX: after unparking, the tracking rate could still show as Custom although the mount tracked at the sidereal rate: without absolute encoders the controller clears the custom rate when it unparks. The driver now reads it again, as after homing
