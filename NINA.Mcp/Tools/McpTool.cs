@@ -32,6 +32,9 @@ public abstract class McpTool {
     /// <summary>JSON Schema (type "object") of the arguments. Must not be mutated after construction.</summary>
     public abstract JsonObject InputSchema { get; }
 
+    /// <summary>JSON Schema (type "object") of <see cref="ToolCallResult.Structured"/>; null when the tool does not declare one.</summary>
+    public virtual JsonObject? OutputSchema => null;
+
     /// <summary>Behavior hints. Tools that are not <see cref="ToolAnnotations.ReadOnly"/> are hidden in read-only mode.</summary>
     public abstract ToolAnnotations Annotations { get; }
 
@@ -74,6 +77,32 @@ public sealed class ToolContext {
     public IJobManager Jobs { get; }
 
     public McpServerOptions Options { get; }
+
+    /// <summary>Shows the user a yes/no question through the client; null when this client can't do that.</summary>
+    public Func<string, CancellationToken, Task<UserAnswer>>? AskUser { get; init; }
+
+    /// <summary>Takes what the call is waiting for ("Slew to ..."), shown with its progress; null when nobody reads it.</summary>
+    public Action<string>? ReportActivity { get; init; }
+
+    /// <summary>
+    /// <see cref="IPinsObservatory.GetSequenceStopCount"/> when the call came in, before the user was asked about it: a stop
+    /// since then also ends this call.
+    /// </summary>
+    public int StopCountAtRequest { get; private init; }
+
+    /// <summary>
+    /// <see cref="IPinsObservatory.GetSequenceRevision"/> of the sequence the user agrees to; null when the call has none.
+    /// </summary>
+    public string? ConfirmedPlan { get; private init; }
+
+    internal ToolContext AtRequest(int stopCount, string? plan) {
+        return new ToolContext(Jobs, Options) {
+            AskUser = AskUser,
+            ReportActivity = ReportActivity,
+            StopCountAtRequest = stopCount,
+            ConfirmedPlan = plan
+        };
+    }
 }
 
 /// <summary>Invalid tool arguments. The message is shown to the model so it can correct the call.</summary>

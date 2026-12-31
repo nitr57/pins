@@ -14,8 +14,7 @@ public static class ToolServiceCollectionExtensions {
     /// and the server <see cref="McpServerInstructions"/>. Requires an <c>IPinsObservatory</c> registration.
     /// </summary>
     public static IServiceCollection AddPinsMcpTools(this IServiceCollection services) {
-        services.AddSingleton(provider => new McpServerInstructions(
-            PinsInstructions.Build(provider.GetService<McpServerOptions>()?.ReadOnly ?? false)));
+        services.AddSingleton(new McpServerInstructions(PinsInstructions.Text, PinsInstructions.ReadOnlyNote));
 
         // Filled by the host (the adapter's event bridge), read by get_events.
         services.TryAddSingleton<ObservatoryEventLog>();
@@ -23,6 +22,7 @@ public static class ToolServiceCollectionExtensions {
         // Status and queries.
         Add(services, observatory => new GetStatusTool(observatory));
         Add(services, observatory => new GetRecentImagesTool(observatory));
+        Add(services, observatory => new GetImagePreviewTool(observatory));
         Add(services, observatory => new GetSequenceTool(observatory));
         Add(services, observatory => new ListSavedSequencesTool(observatory));
         Add(services, observatory => new ListTargetTemplatesTool(observatory));
@@ -42,6 +42,9 @@ public static class ToolServiceCollectionExtensions {
         services.AddSingleton<McpTool>(provider => new GetEventsTool(
             provider.GetRequiredService<IPinsObservatory>(),
             provider.GetRequiredService<ObservatoryEventLog>()));
+        Add(services, observatory => new ListIndiDriversTool(observatory));
+        Add(services, observatory => new GetIndiSetupTool(observatory));
+        Add(services, observatory => new GetIndiMessagesTool(observatory));
 
         // Stop tools.
         Add(services, observatory => new StopAllTool(observatory));
@@ -53,6 +56,7 @@ public static class ToolServiceCollectionExtensions {
         // Hardware.
         Add(services, observatory => new ConnectDeviceTool(observatory));
         Add(services, observatory => new DisconnectDeviceTool(observatory));
+        Add(services, observatory => new SelectIndiDriverTool(observatory));
         Add(services, observatory => new SlewMountTool(observatory));
         Add(services, MountMotionTool.Park);
         Add(services, MountMotionTool.Unpark);

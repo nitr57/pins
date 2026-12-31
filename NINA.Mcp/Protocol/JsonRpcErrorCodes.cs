@@ -17,6 +17,12 @@ public static class JsonRpcErrorCodes {
     public const int InvalidParams = -32602;
 
     public const int InternalError = -32603;
+
+    /// <summary>MCP: no resource of that URI.</summary>
+    public const int ResourceNotFound = -32002;
+
+    /// <summary>The session has too many requests open.</summary>
+    public const int TooManyRequests = -32000;
 }
 
 /// <summary>Thrown inside the dispatcher to answer a request with a JSON-RPC error.</summary>

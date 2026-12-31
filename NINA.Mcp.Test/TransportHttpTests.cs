@@ -363,7 +363,7 @@ public class TransportHttpTests {
         var server = await StartAsync();
         var sessionId = await server.InitializeAsync();
 
-        using var response = await server.PostAsync("""{"jsonrpc":"2.0","id":5,"method":"resources/list"}""", sessionId);
+        using var response = await server.PostAsync("""{"jsonrpc":"2.0","id":5,"method":"completion/complete"}""", sessionId);
         var json = await ReadJsonAsync(response);
 
         Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.OK));

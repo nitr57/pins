@@ -26,6 +26,11 @@ internal sealed class FindTargetsTool : ObservatoryTool {
         + "(three-letter IAU code such as ORI or CYG), max_magnitude and size limits; order by name, magnitude (brightest "
         + "first) or size (largest first). Side-effect free.";
 
+    protected override string Output =>
+        "{ count: integer, objects: [{ name: string, aliases: [string], type: string, constellation: string, raHours: "
+        + "number, decDegrees: number, ra: string, dec: string, magnitude: number, surfaceBrightness: number, sizeArcmin: "
+        + "number, sizeMinArcmin: number, positionAngleDegrees: number }], next: string }";
+
     public override ToolAnnotations Annotations => ToolAnnotations.Query;
 
     protected override void DefineArguments(ToolSchema arguments) {

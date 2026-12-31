@@ -38,6 +38,8 @@ Build shape from `NINA.Core.csproj`:
   Base observable types used across the solution.
 - `Utility/DeviceUpdateTimer.cs`
   Standard polling loop abstraction used by device-facing code to gather and publish state updates.
+- `Utility/UsbSysfsReader.cs`
+  Lists the USB devices Linux knows (`/sys/bus/usb/devices`); null elsewhere. Used by the USB device watcher and the INDI driver catalogue.
 - `Utility/ApplicationResourceDictionary.cs`
   Minimal adapter over `Application.Current.Resources`.
 

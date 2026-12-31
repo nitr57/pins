@@ -21,6 +21,8 @@ internal sealed class GetJobTool : ObservatoryTool {
         + "cancelRequested, startedAt, finishedAt, outcome: { success, message, data } } }. Set wait_seconds to long-poll: "
         + "the call returns as soon as the job finishes or the wait elapses. Finished jobs are kept for one hour.";
 
+    protected override string Output => OutputShape.Job;
+
     public override ToolAnnotations Annotations => ToolAnnotations.Query;
 
     protected override void DefineArguments(ToolSchema arguments) {
@@ -36,10 +38,14 @@ internal sealed class GetJobTool : ObservatoryTool {
         var id = arguments.GetString("job_id", required: true)!.Trim();
         var wait = JobPayload.ReadWait(arguments, 0);
 
+        if (context.Jobs.Get(id) is { } known) {
+            context.ReportActivity?.Invoke(known.Description);
+        }
+
         var job = await context.Jobs.WaitAsync(id, wait, cancellationToken).ConfigureAwait(false);
 
         if (job is null) {
-            return ToolCallResult.Error($"Unknown job '{id}'. It may have expired (finished jobs are kept for one hour); see list_jobs.");
+            return ToolCallResult.Error($"Unknown job '{id}'. It may have expired (finished jobs are kept for one hour); see list_jobs.", ErrorCode.NotFound);
         }
 
         return JobPayload.Result(job);
@@ -59,6 +65,8 @@ internal sealed class ListJobsTool : ObservatoryTool {
         "All background jobs of this pins instance (from any MCP session): running jobs first, then finished jobs of the last "
         + "hour, newest first, in the same shape as get_job. Use it to find a job id after losing track of it, or to see "
         + "what currently holds the mount, camera, focuser or other device.";
+
+    protected override string Output => $"{{ running: integer, jobs: [{OutputShape.JobBody}] }}";
 
     public override ToolAnnotations Annotations => ToolAnnotations.Query;
 
@@ -94,6 +102,8 @@ internal sealed class CancelJobTool : ObservatoryTool {
         + "abandon: true releases its resource anyway; the device may still be busy, so check get_status afterwards. "
         + "Available even in read-only mode and while a sequence runs. To stop everything at once use stop_all.";
 
+    protected override string Output => OutputShape.Job;
+
     public override ToolAnnotations Annotations => ToolAnnotations.Stop;
 
     public override bool AllowedInReadOnlyMode => true;
@@ -120,7 +130,7 @@ internal sealed class CancelJobTool : ObservatoryTool {
         var abandon = arguments.GetBool("abandon") ?? false;
 
         if (context.Jobs.Get(id) is null) {
-            return ToolCallResult.Error($"Unknown job '{id}'. See list_jobs.");
+            return ToolCallResult.Error($"Unknown job '{id}'. See list_jobs.", ErrorCode.NotFound);
         }
 
         var cancel = context.Jobs.Cancel(id);
@@ -132,7 +142,7 @@ internal sealed class CancelJobTool : ObservatoryTool {
         }
 
         if (job is null) {
-            return ToolCallResult.Error($"Job '{id}' disappeared while cancelling. See list_jobs.");
+            return ToolCallResult.Error($"Job '{id}' disappeared while cancelling. See list_jobs.", ErrorCode.NotFound);
         }
 
         return JobPayload.Result(job, cancel.Errors);

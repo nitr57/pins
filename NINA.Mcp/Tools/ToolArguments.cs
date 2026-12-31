@@ -32,6 +32,10 @@ public sealed class ToolArguments {
     /// <summary>Names of all members of the arguments object in document order, including members whose value is null.</summary>
     public IReadOnlyList<string> Names => root.EnumerateObject().Select(property => property.Name).ToList();
 
+    internal JsonElement ToElement() {
+        return root;
+    }
+
     public bool Has(string name) {
         return TryGet(name, out _);
     }

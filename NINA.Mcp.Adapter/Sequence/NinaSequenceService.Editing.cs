@@ -15,38 +15,55 @@ namespace NINA.Mcp.Adapter.Sequence;
 public sealed partial class NinaSequenceService {
     private const int MaxSequenceNameLength = 100;
 
-    public async Task<OperationResult> LoadSequenceAsync(string name, CancellationToken cancellationToken) {
+    private const string EditedPlanChangedMessage =
+        "Not done: the sequence changed since the user agreed, so nothing was replaced or removed. Show the user the sequence as "
+        + "it is now (get_sequence) and ask again.";
+
+    /// <summary>
+    /// Runs on the dispatcher, directly before the change and in one step with it: while the edit waited for the lock another
+    /// client may have loaded a sequence the user never agreed to replace or clear.
+    /// </summary>
+    private bool IsConfirmedPlan(string? confirmedRevision) {
+        return confirmedRevision == null || GetRevision() == confirmedRevision;
+    }
+
+    public async Task<OperationResult> LoadSequenceAsync(string name, string? confirmedRevision, CancellationToken cancellationToken) {
         try {
             await editLock.WaitAsync(cancellationToken).ConfigureAwait(false);
         } catch (OperationCanceledException) {
-            return OperationResult.Fail("Loading was cancelled; the current sequence is unchanged.");
+            return OperationResult.Fail("Loading was cancelled; the current sequence is unchanged.", ErrorCode.Cancelled);
         }
 
         try {
             SequencerAccess? access = TryGetAccess(out string error);
             if (access == null) {
-                return OperationResult.Fail(error);
+                return OperationResult.Fail(error, ErrorCode.WrongState);
             }
 
             if (access.ViewModel.IsRunning || IsStartPending()) {
-                return OperationResult.Fail(RunningMessage);
+                return OperationResult.Fail(RunningMessage, ErrorCode.SequenceRunning);
             }
 
             string? file = ResolveSavedSequenceFile(name, out error);
             if (file == null) {
-                return OperationResult.Fail(error);
+                return OperationResult.Fail(error, ErrorCode.WrongState);
             }
 
             cancellationToken.ThrowIfCancellationRequested();
 
             string title = Path.GetFileNameWithoutExtension(file);
-            string message = await Task.Run(() => RunOnDispatcher(() => LoadFromFile(access, file, title)), CancellationToken.None)
-                .ConfigureAwait(false);
+            string? message = await Task.Run(
+                () => RunOnDispatcher(() => IsConfirmedPlan(confirmedRevision) ? LoadFromFile(access, file, title) : null),
+                CancellationToken.None).ConfigureAwait(false);
+
+            if (message == null) {
+                return OperationResult.Fail(EditedPlanChangedMessage, ErrorCode.ConfirmationRequired);
+            }
 
             Logger.Info($"MCP: loaded sequence {file}");
             return OperationResult.Ok(message);
         } catch (OperationCanceledException) {
-            return OperationResult.Fail("Loading was cancelled; the current sequence is unchanged.");
+            return OperationResult.Fail("Loading was cancelled; the current sequence is unchanged.", ErrorCode.Cancelled);
         } catch (Exception ex) {
             Logger.Error($"MCP: loading sequence '{name}' failed", ex);
             return OperationResult.Fail($"Loading the sequence '{name}' failed: {ex.Message}");
@@ -57,29 +74,29 @@ public sealed partial class NinaSequenceService {
 
     public async Task<OperationResult> AddTargetAsync(TargetRequest request, CancellationToken cancellationToken) {
         if (request == null) {
-            return OperationResult.Fail("No target given.");
+            return OperationResult.Fail("No target given.", ErrorCode.InvalidArgument);
         }
 
         string? requestError = ValidateTargetRequest(request);
         if (requestError != null) {
-            return OperationResult.Fail(requestError);
+            return OperationResult.Fail(requestError, ErrorCode.InvalidArgument);
         }
 
         try {
             await editLock.WaitAsync(cancellationToken).ConfigureAwait(false);
         } catch (OperationCanceledException) {
-            return OperationResult.Fail("Adding the target was cancelled; the sequence is unchanged.");
+            return OperationResult.Fail("Adding the target was cancelled; the sequence is unchanged.", ErrorCode.Cancelled);
         }
 
         try {
             SequencerAccess? access = TryGetAccess(out string error);
             if (access == null) {
-                return OperationResult.Fail(error);
+                return OperationResult.Fail(error, ErrorCode.WrongState);
             }
 
             // Also with force: the sequencer materializes the linked templates of the tree meanwhile.
             if (IsStartPending()) {
-                return OperationResult.Fail(PreparingMessage);
+                return OperationResult.Fail(PreparingMessage, ErrorCode.Busy);
             }
 
             cancellationToken.ThrowIfCancellationRequested();
@@ -92,7 +109,7 @@ public sealed partial class NinaSequenceService {
             return await Task.Run(() => RunOnDispatcher(() => AddTargetFromPlan(access, request)), CancellationToken.None)
                 .ConfigureAwait(false);
         } catch (OperationCanceledException) {
-            return OperationResult.Fail("Adding the target was cancelled; the sequence is unchanged.");
+            return OperationResult.Fail("Adding the target was cancelled; the sequence is unchanged.", ErrorCode.Cancelled);
         } catch (Exception ex) {
             Logger.Error($"MCP: adding target '{request.Name}' failed", ex);
             return OperationResult.Fail($"Adding the target '{request.Name}' failed: {ex.Message}");
@@ -101,32 +118,37 @@ public sealed partial class NinaSequenceService {
         }
     }
 
-    public async Task<OperationResult> ClearTargetsAsync(CancellationToken cancellationToken) {
+    public async Task<OperationResult> ClearTargetsAsync(string? confirmedRevision, CancellationToken cancellationToken) {
         try {
             await editLock.WaitAsync(cancellationToken).ConfigureAwait(false);
         } catch (OperationCanceledException) {
-            return OperationResult.Fail("Clearing was cancelled; the sequence is unchanged.");
+            return OperationResult.Fail("Clearing was cancelled; the sequence is unchanged.", ErrorCode.Cancelled);
         }
 
         try {
             SequencerAccess? access = TryGetAccess(out string error);
             if (access == null) {
-                return OperationResult.Fail(error);
+                return OperationResult.Fail(error, ErrorCode.WrongState);
             }
 
             if (access.ViewModel.IsRunning || IsStartPending()) {
-                return OperationResult.Fail(RunningMessage);
+                return OperationResult.Fail(RunningMessage, ErrorCode.SequenceRunning);
             }
 
             ISequenceContainer? targetArea = FindTargetArea(access.Root);
             if (targetArea == null) {
-                return OperationResult.Fail("The loaded sequence has no target area.");
+                return OperationResult.Fail("The loaded sequence has no target area.", ErrorCode.NotSupported);
             }
 
             cancellationToken.ThrowIfCancellationRequested();
 
-            int removed = await Task.Run(() => RunOnDispatcher(() => ClearContainerItems(targetArea)), CancellationToken.None)
-                .ConfigureAwait(false);
+            int? removed = await Task.Run(
+                () => RunOnDispatcher(() => IsConfirmedPlan(confirmedRevision) ? ClearContainerItems(targetArea) : (int?)null),
+                CancellationToken.None).ConfigureAwait(false);
+
+            if (removed == null) {
+                return OperationResult.Fail(EditedPlanChangedMessage, ErrorCode.ConfirmationRequired);
+            }
 
             Logger.Info($"MCP: removed {removed} entries from the target area");
             if (removed == 0) {
@@ -137,7 +159,7 @@ public sealed partial class NinaSequenceService {
                 $"Removed {removed} entr{(removed == 1 ? "y" : "ies")} from the target area. Its triggers and "
                 + "conditions as well as the start and end areas are unchanged.");
         } catch (OperationCanceledException) {
-            return OperationResult.Fail("Clearing was cancelled; the sequence is unchanged.");
+            return OperationResult.Fail("Clearing was cancelled; the sequence is unchanged.", ErrorCode.Cancelled);
         } catch (Exception ex) {
             Logger.Error("MCP: clearing the targets failed", ex);
             return OperationResult.Fail($"Clearing the targets failed: {ex.Message}");
@@ -149,41 +171,41 @@ public sealed partial class NinaSequenceService {
     public async Task<OperationResult> SaveSequenceAsync(string name, bool overwrite, CancellationToken cancellationToken) {
         string? baseName = NormalizeSaveName(name, out string nameError);
         if (baseName == null) {
-            return OperationResult.Fail(nameError);
+            return OperationResult.Fail(nameError, ErrorCode.InvalidArgument);
         }
 
         try {
             await editLock.WaitAsync(cancellationToken).ConfigureAwait(false);
         } catch (OperationCanceledException) {
-            return OperationResult.Fail("Saving was cancelled; nothing was written.");
+            return OperationResult.Fail("Saving was cancelled; nothing was written.", ErrorCode.Cancelled);
         }
 
         string? tempFile = null;
         try {
             SequencerAccess? access = TryGetAccess(out string error);
             if (access == null) {
-                return OperationResult.Fail(error);
+                return OperationResult.Fail(error, ErrorCode.WrongState);
             }
 
             // The sequencer materializes the linked templates of the tree meanwhile.
             if (IsStartPending()) {
-                return OperationResult.Fail(PreparingMessage);
+                return OperationResult.Fail(PreparingMessage, ErrorCode.Busy);
             }
 
             string? folder = SequenceFolder();
             if (folder == null) {
-                return OperationResult.Fail("The active profile has no sequence folder configured.");
+                return OperationResult.Fail("The active profile has no sequence folder configured.", ErrorCode.WrongState);
             }
 
             string file = Path.GetFullPath(Path.Combine(folder, baseName + ".json"));
             if (!IsInsideFolder(folder, file)) {
-                return OperationResult.Fail("Invalid sequence name.");
+                return OperationResult.Fail("Invalid sequence name.", ErrorCode.InvalidArgument);
             }
 
             bool exists = File.Exists(file);
             if (exists && !overwrite) {
                 return OperationResult.Fail(
-                    $"A sequence named '{baseName}' already exists. Choose another name or pass overwrite=true.");
+                    $"A sequence named '{baseName}' already exists. Choose another name or pass overwrite=true.", ErrorCode.InvalidArgument);
             }
 
             cancellationToken.ThrowIfCancellationRequested();
@@ -205,7 +227,7 @@ public sealed partial class NinaSequenceService {
                 $"{(exists ? "Overwrote" : "Saved")} the sequence as '{baseName}' ({file}). Load it later with "
                 + $"load_sequence name='{baseName}'.");
         } catch (OperationCanceledException) {
-            return OperationResult.Fail("Saving was cancelled; nothing was written.");
+            return OperationResult.Fail("Saving was cancelled; nothing was written.", ErrorCode.Cancelled);
         } catch (Exception ex) {
             Logger.Error($"MCP: saving the sequence as '{name}' failed", ex);
             return OperationResult.Fail($"Saving the sequence failed: {ex.Message}");
@@ -293,7 +315,7 @@ public sealed partial class NinaSequenceService {
             string available = templates.Count == 0
                 ? "There are no target templates."
                 : "Available templates: " + string.Join(", ", templates.Select(t => $"'{t.Name}'").Distinct()) + ".";
-            return OperationResult.Fail($"No target template named '{request.TemplateName}'. {available}");
+            return OperationResult.Fail($"No target template named '{request.TemplateName}'. {available}", ErrorCode.NotFound);
         }
 
         if (template.Clone() is not IDeepSkyObjectContainer container) {

@@ -68,7 +68,7 @@ public class ProtocolDispatcherTests {
 
         var body = response["result"]!;
 
-        Assert.That(body["capabilities"]!.ToJsonString(), Is.EqualTo("""{"tools":{"listChanged":false}}"""));
+        Assert.That(body["capabilities"]!.ToJsonString(), Is.EqualTo("""{"tools":{"listChanged":false},"resources":{"subscribe":false,"listChanged":false},"prompts":{"listChanged":false}}"""));
         Assert.That(body["serverInfo"]!["name"]!.GetValue<string>(), Is.EqualTo("pins"));
         Assert.That(body["serverInfo"]!["title"]!.GetValue<string>(), Is.EqualTo("PI 'N' Stars"));
         Assert.That(body["serverInfo"]!["version"]!.GetValue<string>(), Is.EqualTo("3.2.1"));
@@ -184,8 +184,8 @@ public class ProtocolDispatcherTests {
         Assert.That(result.Response!["id"], Is.Null);
     }
 
-    [TestCase("resources/list")]
-    [TestCase("prompts/list")]
+    [TestCase("resources/subscribe")]
+    [TestCase("completion/complete")]
     [TestCase("completion/complete")]
     [TestCase("")]
     public async Task UnknownMethod_MethodNotFound(string method) {
@@ -337,9 +337,13 @@ public class ProtocolDispatcherTests {
 
         var result = await DispatchAsync(dispatcher, """{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"slew_mount","arguments":{}}}""");
 
-        Assert.That(
-            result.Response!["result"]!.ToJsonString(),
-            Is.EqualTo("""{"content":[{"type":"text","text":"Mount not connected."}],"isError":true}"""));
+        AssertToolError(result, "Mount not connected.");
+
+        var error = result.Response!["result"]!["structuredContent"]!["error"]!;
+
+        Assert.That(error["code"]!.GetValue<string>(), Is.EqualTo("failed"));
+        Assert.That(error["reason"]!.GetValue<string>(), Is.EqualTo("Mount not connected."));
+        Assert.That(error["action"]!.GetValue<string>(), Is.Not.Empty);
     }
 
     [Test]
@@ -354,6 +358,22 @@ public class ProtocolDispatcherTests {
 
         AssertToolError(result, "Argument 'missing' is required.");
         Assert.That(logger.Entries, Is.Empty);
+    }
+
+    [TestCase(false, "busy", "then repeat the call")]
+    [TestCase(true, "held", "only if the user asks")]
+    public async Task ToolsCall_JobConflict_SaysWhetherToTryAgain(bool fenced, string code, string action) {
+        using var holder = fenced ? jobs.Fence(["mount"], "securing") : jobs.Reserve(["mount"], "starting");
+        var tool = new ProtocolFakeTool("park_mount", ToolAnnotations.Hardware, (_, context, _) => {
+            context.Jobs.Start("park", "Park", "mount", _ => Task.FromResult(JobOutcome.Ok()));
+            return Task.FromResult(ToolCallResult.Success("unreachable"));
+        });
+
+        var result = await DispatchAsync(CreateDispatcher(tools: [tool]), """{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"park_mount"}}""");
+        var error = result.Response!["result"]!["structuredContent"]!["error"]!;
+
+        Assert.That(error["code"]!.GetValue<string>(), Is.EqualTo(code));
+        Assert.That(error["action"]!.GetValue<string>(), Does.Contain(action));
     }
 
     [Test]
@@ -562,7 +582,7 @@ public class ProtocolDispatcherTests {
 
         Assert.That(body["isError"]!.GetValue<bool>(), Is.True);
         Assert.That(body["content"]![0]!["type"]!.GetValue<string>(), Is.EqualTo("text"));
-        Assert.That(body["content"]![0]!["text"]!.GetValue<string>(), Is.EqualTo(message));
+        Assert.That(body["content"]![0]!["text"]!.GetValue<string>(), Does.StartWith(message + "\n["));
     }
 
     private static IEnumerable<string> ToolNames(McpDispatchResult result) {

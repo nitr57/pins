@@ -16,6 +16,10 @@ This project is pins-specific; it does not exist in upstream NINA. It is consume
 
 - `INDIClient.cs`
   The hub. A process-wide singleton (`INDIClient.Instance`) that starts/stops `indiserver`, maintains the TCP connections (one main connection plus one image connection per camera, see Concurrency Notes), parses inbound XML, owns the global property store and message log, loads/unloads drivers, and routes property updates to registered devices.
+- `IndiServerProcesses.cs`, `IndiServerLog.cs`, `IndiServerState.cs`
+  Recognize the server and driver processes pins started (`/proc`), keep the server's newest output lines (bounded), and name the server's state.
+- `Catalogue/`
+  Finds the INDI drivers installed on this machine and checks the INDI installation, see Driver Catalogue.
 - `Protocol/`
   Wire-protocol layer. `INDIProperty.cs` (the number/switch/text/light/blob property + element model), `INDIProtocolParser.cs` (XML ⇄ model), `INDIImageReader.cs` (camera images straight from the received bytes), and `INDISnapshot.cs` (immutable, JSON-friendly snapshots for the control panel).
 - `Devices/`
@@ -31,22 +35,35 @@ This project is pins-specific; it does not exist in upstream NINA. It is consume
 
 `INDIClient` manages a local `indiserver` started in **FIFO mode**, which is what makes drivers loadable/unloadable at runtime:
 
-- On construction it runs `StartServerInFifoMode()`: `pkill -9 indiserver`, `mkfifo ~/.local/share/NINA/indiFIFO` (`CoreUtil.APPLICATIONTEMPPATH`), then launches `indiserver -v -p 7624 -m 1000 -f` with that path.
+- On construction it runs `StartServerInFifoMode()`: checks that `indiserver` is installed, ends a server a crashed pins left behind, checks that nothing else answers on the port or reads the FIFO, `mkfifo ~/.local/share/NINA/indiFIFO` (`CoreUtil.APPLICATIONTEMPPATH`), then launches `indiserver -v -p 7624 -m 1000 -f` with that path.
+- pins only ends its own processes. Its server gets the environment variable `PINS_INDI_SERVER=<fifo>|<id of this start>`, which the drivers inherit: that is how a server left behind and drivers that outlived one are found. Only this mark counts, never a command line, which anybody can use. So a server left behind by a pins from before the mark is reported like another program's, and is never ended. Processes are ended by pid, checked against their start time.
+- Another program's server on the port, or one that reads pins' FIFO, is neither used nor ended: the start fails with `ServerState` `PortInUse` and a notification. `GetForeignServer` names the process only when `/proc` shows that it listens on this port or reads the FIFO, since the user is asked to stop it; other indiservers and processes of other users are never guessed. `RetryServerStartAsync` starts again once it is gone, or once `indiserver` was installed, with the drivers that ran before (`_driversToRestart` keeps them over failed restarts).
 - The FIFO is not in `/tmp`: on new installs of Debian 13 based systems `systemd-tmpfiles` deletes files there whose atime, mtime and ctime are all older than 10 days. A Pi without RTC boots with an old date and jumps forward with NTP after creating the FIFO, so it was deleted under the running server: driver starts failed, and indiserver, which opens the path again after every command, exits when it is gone.
 - Drivers are started/stopped by writing `start <driver>` / `stop <driver>` lines into the FIFO.
 - Readiness is exposed through `WaitForServerReadyAsync`; callers (e.g. device enumeration) wait on it with a bounded timeout so a missing/broken server never hangs the app.
-- `Dispose` / `CleanupServer` kill the server process and remove the FIFO.
+- `Dispose` / `CleanupServer` kill the server process. The FIFO stays and is used again by the next start: once pins' server has ended, another program's server may read it, and that one exits when the path is gone. For the same reason `start` and `stop` are only written while pins' own server runs.
 
 **Losing the server.** An uncancelled end of the main receive loop or the indiserver process's `Exited` event calls `HandleServerConnectionLost`, once for both (`_recovering`; a loss during a start or recovery is picked up by `FinishRecovery` afterwards):
 
 - The dead session is torn down (cancelled first, so it applies no buffered element), the image connections are closed and the property store is cleared.
 - Every registered `INDIDevice` gets `OnServerConnectionLost`: it is disconnected, fails its pending async operations, drops its properties and sets `ServerConnectionLost`, and `OnConnectionLost` releases type-specific waits. Waits ended that way throw (`ThrowIfServerConnectionLost`) instead of returning as completed. `ServerConnectionLost` stays set until the device is connected again, so the equipment layer does not take the `CONNECT=On` that a still-running server reports after the reconnect as connected: that session's image connection and `PostConnect` setup are gone.
-- Recovery: a server that still runs keeps its drivers, so only the connection is restored. A dead one is restarted under `_getDriversSemaphore` (so no `GetDevices` starts a driver in between): driver processes that outlived it get up to 5 s to exit and are then killed, and the drivers that ran under it are started again through `LoadDriver`, which waits until each has described itself. Readiness (`_serverReadyTcs`, replaced for the recovery) is only signalled after that. At most `MaxRecoveries` (3) within `RecoveryWindow` (10 minutes), then the client gives up and asks for a restart of pins.
+- Recovery: a server that still runs keeps its drivers, so only the connection is restored. A dead one is restarted under `_getDriversSemaphore` (so no `GetDevices` starts a driver in between): its driver processes that outlived it get up to 5 s to exit and are then killed (at every start, so also those of a crashed pins), and the drivers that ran under it are started again through `LoadDriver`, which waits until each has described itself. Readiness (`_serverReadyTcs`, replaced for the recovery) is only signalled after that. At most `MaxRecoveries` (3) within `RecoveryWindow` (10 minutes), then the client gives up and asks for a restart of pins.
 - Only a server that was ready once is recovered; a failed start stays a start error. A loss reported while a start or recovery runs is turned away and picked up by `FinishRecovery` through `_endedSession` (set before the loss is reported) or the process state.
 - Equipment is not reconnected automatically. `Dispose` and `Disconnect` are never treated as a loss.
 - Shutdown: `Program.cs` calls `BeginShutdown` first in `ApplicationStopping`, before the equipment disconnects and `WaitForDeviceDisconnects`. A loss from then on (indiserver ending on its own, or a unit that still stops it with pins) still tears the session down and marks the devices, so their disconnect waits end at once, but is neither recovered nor announced. `pins.service` uses `KillMode=mixed`, so systemd signals only pins and the server keeps running until `Dispose` ends it.
 
-This is inherently a Linux deployment story (`mkfifo`, `pkill`, an `indiserver` binary on `PATH`). It aligns with pins being a headless Linux fork — see "Runtime Model (pins fork)" in [`../AGENTS.md`](../AGENTS.md).
+This is inherently a Linux deployment story (`mkfifo`, `/proc`, an `indiserver` binary on `PATH`). It aligns with pins being a headless Linux fork — see "Runtime Model (pins fork)" in [`../AGENTS.md`](../AGENTS.md).
+
+## Driver Catalogue
+
+`IndiDriverCatalogue.Instance` answers which drivers this machine has, so nobody has to maintain driver lists. It reads the disk only on a pool thread and on demand, never at the start of pins, and keeps the result until a searched folder or driver file changes or `RescanAsync` is called.
+
+- **Drivers**: every `share/indi/*.xml` (except the `*_sk.xml` skeletons) below `$INDIPREFIX`, `/usr`, `/usr/local` and the parents of the `PATH` folders named `bin`, plus the `indi_*` programs on the `PATH` that no file lists, except INDI's tools. One entry per program with all its models and manufacturers. Files are read without DTD and up to 4 MiB; a broken one is logged and skipped. `IndiDriverName` holds the rules for names: strict for the catalogue, while a name from a profile may have a path, arguments or `@host`, but never a line break, as every line in the FIFO is a command.
+- **State**: `Startable` uses the same check as `LoadDriver` (`IsDriverInstalled`); `NotOnPath` is installed where indiserver can't find it; `NotInstalled` is only named in a driver file.
+- **Types** (`IndiDeviceTypes`): from the driver file's group and from the `DRIVER_INTERFACE` a running driver reported, which `IndiLearnedTypes` keeps in `indi-driver-types.json` together with the program's modification time, so it is learned again after an update. Both are in `ConfirmedTypes`. INDI's groups Auxiliary and Others say nothing about the type, so the small table in `IndiDriverHints` supplements some drivers. It never removes a type, and a driver without any is still listed: show it as "other", don't drop it.
+- **Detected**: a USB device of the driver's vendor is plugged in (`NINA.Core`'s `UsbSysfsReader`). Vendors of generic serial converters suggest nothing.
+
+`IndiSetup.CheckAsync` reports what a user needs to get INDI going: whether `indiserver` is installed and with which command it can be, the server's state, a foreign server, drivers that run without a device and the newest log lines.
 
 ## Wire Protocol And Property Model
 
@@ -109,6 +126,8 @@ When adding behavior, respect which lock owns which state; the comments in `INDI
 - An image has to reach the camera with the same bytes whether `INDIImageReader` or the XML scanner reads it. `INDIImageReaderTest` compares `ReceiveLoop` with and without the reader for sample elements, split at every position; add a sample there when you change either of them.
 - Maintain the `IINDIDevice` / per-type interfaces when adding capabilities; `NINA.Equipment` depends on them.
 - Do not add WPF or profile-setting dependencies here — keep the project portable and headless-friendly.
-- The server lifecycle assumes a Linux host with `indiserver`, `mkfifo`, and `pkill` available; treat that as a platform constraint.
-- Tests never let `INDIClient.Instance` create the real client: its first access starts `indiserver` after a `pkill`. They use `new INDIClient(port, startServer: false)` (whose `Dispose` leaves the machine's server alone) against `NINA.Test/INDI/FakeIndiServer`, swap it in with `INDIClient.SetInstanceForTests`, and on teardown restore the previous instance or keep the disposed test client, never null (`SetInstanceForTests` rejects null).
+- The server lifecycle assumes a Linux host with `indiserver`, `mkfifo`, and `/proc` available; treat that as a platform constraint.
+- Tests never let `INDIClient.Instance` create the real client: its first access ends pins' running `indiserver` and starts one. They use `new INDIClient(port, startServer: false)` (whose `Dispose` leaves the machine's server alone) against `NINA.Test/INDI/FakeIndiServer`, swap it in with `INDIClient.SetInstanceForTests`, and on teardown restore the previous instance or keep the disposed test client, never null (`SetInstanceForTests` rejects null).
+- Catalogue tests use `new IndiDriverCatalogue(new IndiCatalogueSources { … })` on temporary folders, never the machine's drivers.
+- No code or data from INDI, KStars/Ekos or other GPL projects belongs here: the hint tables are written by hand, everything else is read on the machine.
 - This project participates in the pins INDI control panel and INDI equipment integrations; cross-check the related pins project notes and `NINA.Equipment` when changing the property store or device adapters.

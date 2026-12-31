@@ -17,7 +17,7 @@ Use the relevant route when more context is needed. Guidance already loaded for 
 
 PI 'N' Stars (pins) is a Linux fork of N.I.N.A. (see [`README.md`](README.md)) and runs **headless**. This changes how the upstream-named projects below should be read:
 
-- **Target platform is Linux** (down to Raspberry Pi). Code, scripts, and runtime assumptions should not assume Windows. `NINA.INDI`, for example, shells out to `indiserver`/`mkfifo`/`pkill`.
+- **Target platform is Linux** (down to Raspberry Pi). Code, scripts, and runtime assumptions should not assume Windows. `NINA.INDI`, for example, shells out to `indiserver`/`mkfifo` and reads `/proc`.
 - **There is no WPF window/shell as the user surface.** The app is not launched as an interactive WPF desktop application the way upstream NINA is, so XAML views and the main-window shell are largely irrelevant to the running product.
 - **The WPF view models still execute.** Projects like `NINA.WPF.Base` (and the view models under `NINA`) remain the live runtime/business layer — they are *not* dead code. Do not delete or gut view models on the assumption that "headless means no WPF"; only the XAML/view shell is unused.
 - **The user-facing UI is the Touch-N-Stars Vue app**, which drives the backend over HTTP/WebSocket through the `ninaAPI` plugin (under `NINA.Plugins/`). New user-facing behavior is generally surfaced through an API endpoint consumed by that frontend, not through a WPF view.

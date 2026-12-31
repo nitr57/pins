@@ -22,6 +22,7 @@
     <ProjectReference Include="..\NINA.Astrometry\NINA.Astrometry.csproj" />
     <ProjectReference Include="..\NINA.Core\NINA.Core.csproj" />
     <ProjectReference Include="..\NINA.Equipment\NINA.Equipment.csproj" />
+    <ProjectReference Include="..\NINA.INDI\NINA.INDI.csproj" />
     <ProjectReference Include="..\NINA.Image\NINA.Image.csproj" />
     <ProjectReference Include="..\NINA.Platesolving\NINA.PlateSolving.csproj" />
     <ProjectReference Include="..\NINA.Profile\NINA.Profile.csproj" />

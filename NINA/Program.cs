@@ -148,7 +148,7 @@ Logger.Info(NINA.Image.Pipeline.ImagePipeline.Optimized
 // Register application services NOW that we have an active profile
 new IoCBindings(profileService, commandLineOptions).Load(builder.Services);
 
-// MCP endpoint for AI clients (Claude Code etc.) on this web host; configured through PINS_MCP_* environment variables
+// MCP endpoint for AI clients (Claude Code etc.) on this web host; configured in Touch-N-Stars (McpSettings) or through PINS_MCP_* environment variables
 var mcpOptions = McpServerOptions.FromEnvironment(CoreUtil.Version);
 builder.Services.AddPinsMcpForNina(mcpOptions);
 
@@ -195,9 +195,10 @@ app.MapHub<ProgressHub>("/hubs/progress");
 // MCP endpoint (Streamable HTTP); maps nothing when PINS_MCP_ENABLED is off
 app.MapPinsMcp();
 if (mcpOptions.Enabled) {
-    Logger.Info($"MCP endpoint enabled at {mcpOptions.Path} (token {(mcpOptions.BearerToken is null ? "off" : "on")}, read-only {(mcpOptions.ReadOnly ? "on" : "off")})");
+    var mcpState = McpSettings.Instance.Current;
+    Logger.Info($"MCP endpoint {(mcpState.Enabled ? "enabled" : "switched off")} at {mcpOptions.Path} (token {(mcpState.HasToken ? "on" : "off")}, read-only {(mcpState.Control ? "off" : "on")})");
 
-    if (mcpOptions.BearerToken is null && !mcpOptions.ReadOnly) {
+    if (mcpState.Enabled && !mcpState.HasToken && mcpState.Control) {
         Logger.Warning("MCP endpoint allows hardware control without PINS_MCP_TOKEN: anyone on the network can move the telescope");
     }
 }

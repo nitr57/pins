@@ -29,11 +29,30 @@ public interface IPinsObservatory {
     /// <summary>The newest image history entries, newest first.</summary>
     IReadOnlyList<ImageRecord> GetRecentImages(int count);
 
+    /// <summary>The frame pins shows (the last one prepared, stretched as on screen), at most <paramref name="maxWidth"/> pixels wide.</summary>
+    Task<ImagePreviewResult> GetImagePreviewAsync(int maxWidth, CancellationToken cancellationToken);
+
     // ----- Equipment connection (uses the device selected in the active profile) -----
 
     Task<OperationResult> ConnectAsync(DeviceKind kind, CancellationToken cancellationToken);
 
     Task<OperationResult> DisconnectAsync(DeviceKind kind, CancellationToken cancellationToken);
+
+    // ----- INDI drivers -----
+
+    /// <summary>The INDI drivers of the box, those of a plugged in USB device first. Reads the disk again with <paramref name="rescan"/>.</summary>
+    Task<IReadOnlyList<IndiDriverInfo>> GetIndiDriversAsync(bool rescan, CancellationToken cancellationToken);
+
+    Task<IndiSetupInfo> GetIndiSetupAsync(CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Stores <paramref name="driver"/> for the slot in the active profile, starts it and selects its device:
+    /// <paramref name="device"/>, or the only one it reports. Does not connect the device.
+    /// </summary>
+    Task<IndiSelectionResult> SelectIndiDriverAsync(DeviceKind kind, string driver, string? device, CancellationToken cancellationToken);
+
+    /// <summary>The newest messages of the INDI drivers, oldest first.</summary>
+    IReadOnlyList<IndiDriverMessage> GetIndiMessages();
 
     // ----- Mount -----
 
@@ -101,14 +120,17 @@ public interface IPinsObservatory {
     /// <summary>Names of the saved target (deep sky object container) templates.</summary>
     IReadOnlyList<string> ListTargetTemplates();
 
-    /// <summary>Loads a saved sequence (by <see cref="SavedSequenceInfo.Name"/>) into the advanced sequencer, replacing the current one.</summary>
-    Task<OperationResult> LoadSequenceAsync(string name, CancellationToken cancellationToken);
+    /// <summary>Loads a saved sequence (by <see cref="SavedSequenceInfo.Name"/>) into the advanced sequencer, replacing the current one. With
+    /// <paramref name="confirmedRevision"/> only the sequence of that <see cref="GetSequenceRevision"/> is replaced, else the
+    /// call is refused with ErrorCode.ConfirmationRequired.</summary>
+    Task<OperationResult> LoadSequenceAsync(string name, string? confirmedRevision, CancellationToken cancellationToken);
 
     /// <summary>Adds a target to the advanced sequence, from a template or built from an exposure plan.</summary>
     Task<OperationResult> AddTargetAsync(TargetRequest request, CancellationToken cancellationToken);
 
-    /// <summary>Removes all targets from the advanced sequence (start and end areas stay).</summary>
-    Task<OperationResult> ClearTargetsAsync(CancellationToken cancellationToken);
+    /// <summary>Removes all targets from the advanced sequence (start and end areas stay), with
+    /// <paramref name="confirmedRevision"/> as in <see cref="LoadSequenceAsync"/>.</summary>
+    Task<OperationResult> ClearTargetsAsync(string? confirmedRevision, CancellationToken cancellationToken);
 
     /// <summary>Saves the current advanced sequence under <paramref name="name"/> in the sequence folder.</summary>
     Task<OperationResult> SaveSequenceAsync(string name, bool overwrite, CancellationToken cancellationToken);
@@ -117,9 +139,20 @@ public interface IPinsObservatory {
     /// Starts the advanced sequence and returns once it runs (does not wait for it to end). Cancelling
     /// <paramref name="cancellationToken"/> while the sequencer still prepares stops the run. A stop since
     /// <paramref name="stopCountAtRequest"/> (<see cref="GetSequenceStopCount"/> read when the start was asked for) refuses
-    /// or stops the start.
+    /// or stops the start. With <paramref name="confirmedRevision"/> only the sequence of that
+    /// <see cref="GetSequenceRevision"/> is started, else the start is refused with ErrorCode.ConfirmationRequired.
     /// </summary>
-    Task<OperationResult> StartSequenceAsync(bool skipValidation, int stopCountAtRequest, CancellationToken cancellationToken);
+    Task<OperationResult> StartSequenceAsync(
+        bool skipValidation,
+        int stopCountAtRequest,
+        string? confirmedRevision,
+        CancellationToken cancellationToken);
+
+    /// <summary>
+    /// A short id of what the loaded sequence would do, which changes with every edit of it, whoever makes it; null while the
+    /// sequencer is not initialized. Not cheap: it goes through the whole sequence.
+    /// </summary>
+    string? GetSequenceRevision();
 
     /// <summary>Counts the stop requests of the advanced sequence (StopSequence).</summary>
     int GetSequenceStopCount();
@@ -241,12 +274,15 @@ public sealed record SwitchTarget(string? DeviceId, int? ChannelId, int? Index, 
 
 public sealed record OperationResult(bool Success, string Message) {
 
+    /// <summary>Only meaningful for a failure.</summary>
+    public ErrorCode Code { get; init; }
+
     public static OperationResult Ok(string message) {
         return new OperationResult(true, message);
     }
 
-    public static OperationResult Fail(string message) {
-        return new OperationResult(false, message);
+    public static OperationResult Fail(string message, ErrorCode code = ErrorCode.Failed) {
+        return new OperationResult(false, message) { Code = code };
     }
 }
 
@@ -295,7 +331,15 @@ public sealed record CaptureRequest(
     int? Binning = null,
     bool Save = false);
 
-public sealed record CaptureResult(bool Success, string Message, ImageRecord? Image);
+public sealed record CaptureResult(bool Success, string Message, ImageRecord? Image) {
+
+    /// <summary>Only meaningful for a failure.</summary>
+    public ErrorCode Code { get; init; }
+
+    public static CaptureResult Fail(string message, ErrorCode code = ErrorCode.Failed) {
+        return new CaptureResult(false, message, null) { Code = code };
+    }
+}
 
 public sealed record AutofocusResult(
     bool Success,
@@ -303,7 +347,15 @@ public sealed record AutofocusResult(
     int? Position,
     double? Hfr,
     string? Filter,
-    double? Temperature);
+    double? Temperature) {
+
+    /// <summary>Only meaningful for a failure.</summary>
+    public ErrorCode Code { get; init; }
+
+    public static AutofocusResult Fail(string message, ErrorCode code = ErrorCode.Failed) {
+        return new AutofocusResult(false, message, null, null, null, null) { Code = code };
+    }
+}
 
 public sealed record SequenceSnapshot(
     bool Initialized,
@@ -352,7 +404,15 @@ public sealed record ExposurePlanItem(
     int? Binning = null);
 
 /// <summary>Result of <see cref="IPinsObservatory.PlateSolveAsync"/> and <see cref="IPinsObservatory.CenterAsync"/>.</summary>
-public sealed record PlateSolveOutcome(bool Success, string Message, PlateSolution? Solution);
+public sealed record PlateSolveOutcome(bool Success, string Message, PlateSolution? Solution) {
+
+    /// <summary>Only meaningful for a failure.</summary>
+    public ErrorCode Code { get; init; }
+
+    public static PlateSolveOutcome Fail(string message, ErrorCode code = ErrorCode.Failed) {
+        return new PlateSolveOutcome(false, message, null) { Code = code };
+    }
+}
 
 /// <summary>
 /// The last solve. Coordinates are J2000. <see cref="ErrorArcmin"/>, <see cref="RaErrorArcsec"/> and

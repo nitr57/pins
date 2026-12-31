@@ -6,6 +6,7 @@ using NINA.Core.Utility;
 using NINA.Core.Utility.WindowService;
 using NINA.Equipment.Interfaces;
 using NINA.Equipment.Interfaces.Mediator;
+using NINA.Equipment.Interfaces.ViewModel;
 using NINA.Mcp.Adapter.Sequence;
 using NINA.Mcp.Observatory;
 using NINA.PlateSolving.Interfaces;
@@ -45,6 +46,7 @@ public sealed partial class NinaObservatory : IPinsObservatory {
     private readonly IImagingMediator imagingMediator;
     private readonly IImageSaveMediator imageSaveMediator;
     private readonly IImageHistoryVM imageHistory;
+    private readonly IImageControlVM imageControl;
     private readonly IAutoFocusVMFactory autoFocusVMFactory;
     private readonly IWindowServiceFactory windowServiceFactory;
     private readonly IApplicationStatusMediator applicationStatusMediator;
@@ -56,6 +58,8 @@ public sealed partial class NinaObservatory : IPinsObservatory {
     private readonly NinaSequenceService sequence;
 
     private readonly MountParkOrHomeWatch mountParkOrHome;
+
+    private readonly IIndiAccess indi;
 
     private readonly object focuserMoveLock = new();
     private CancellationTokenSource? focuserMoveCts;
@@ -81,6 +85,7 @@ public sealed partial class NinaObservatory : IPinsObservatory {
             IImagingMediator imagingMediator,
             IImageSaveMediator imageSaveMediator,
             IImageHistoryVM imageHistory,
+            IImageControlVM imageControl,
             IAutoFocusVMFactory autoFocusVMFactory,
             IWindowServiceFactory windowServiceFactory,
             IApplicationStatusMediator applicationStatusMediator,
@@ -89,7 +94,8 @@ public sealed partial class NinaObservatory : IPinsObservatory {
             IDomeFollower domeFollower,
             IAdvancedGuider internalGuider,
             NinaSequenceService sequence,
-            MountParkOrHomeWatch mountParkOrHome) {
+            MountParkOrHomeWatch mountParkOrHome,
+            IIndiAccess indi) {
         this.cameraMediator = cameraMediator ?? throw new ArgumentNullException(nameof(cameraMediator));
         this.telescopeMediator = telescopeMediator ?? throw new ArgumentNullException(nameof(telescopeMediator));
         this.focuserMediator = focuserMediator ?? throw new ArgumentNullException(nameof(focuserMediator));
@@ -104,6 +110,7 @@ public sealed partial class NinaObservatory : IPinsObservatory {
         this.imagingMediator = imagingMediator ?? throw new ArgumentNullException(nameof(imagingMediator));
         this.imageSaveMediator = imageSaveMediator ?? throw new ArgumentNullException(nameof(imageSaveMediator));
         this.imageHistory = imageHistory ?? throw new ArgumentNullException(nameof(imageHistory));
+        this.imageControl = imageControl ?? throw new ArgumentNullException(nameof(imageControl));
         this.autoFocusVMFactory = autoFocusVMFactory ?? throw new ArgumentNullException(nameof(autoFocusVMFactory));
         this.windowServiceFactory = windowServiceFactory ?? throw new ArgumentNullException(nameof(windowServiceFactory));
         this.applicationStatusMediator = applicationStatusMediator ?? throw new ArgumentNullException(nameof(applicationStatusMediator));
@@ -113,6 +120,7 @@ public sealed partial class NinaObservatory : IPinsObservatory {
         this.internalGuider = internalGuider ?? throw new ArgumentNullException(nameof(internalGuider));
         this.sequence = sequence ?? throw new ArgumentNullException(nameof(sequence));
         this.mountParkOrHome = mountParkOrHome ?? throw new ArgumentNullException(nameof(mountParkOrHome));
+        this.indi = indi ?? throw new ArgumentNullException(nameof(indi));
     }
 
     // ----- Equipment connection -----
@@ -227,8 +235,8 @@ public sealed partial class NinaObservatory : IPinsObservatory {
         return sequence.ListTargetTemplates();
     }
 
-    public Task<OperationResult> LoadSequenceAsync(string name, CancellationToken cancellationToken) {
-        return sequence.LoadSequenceAsync(name, cancellationToken);
+    public Task<OperationResult> LoadSequenceAsync(string name, string? confirmedRevision, CancellationToken cancellationToken) {
+        return sequence.LoadSequenceAsync(name, confirmedRevision, cancellationToken);
     }
 
     /// <summary>
@@ -256,16 +264,24 @@ public sealed partial class NinaObservatory : IPinsObservatory {
             + "if it needs one.");
     }
 
-    public Task<OperationResult> ClearTargetsAsync(CancellationToken cancellationToken) {
-        return sequence.ClearTargetsAsync(cancellationToken);
+    public Task<OperationResult> ClearTargetsAsync(string? confirmedRevision, CancellationToken cancellationToken) {
+        return sequence.ClearTargetsAsync(confirmedRevision, cancellationToken);
     }
 
     public Task<OperationResult> SaveSequenceAsync(string name, bool overwrite, CancellationToken cancellationToken) {
         return sequence.SaveSequenceAsync(name, overwrite, cancellationToken);
     }
 
-    public Task<OperationResult> StartSequenceAsync(bool skipValidation, int stopCountAtRequest, CancellationToken cancellationToken) {
-        return sequence.StartSequenceAsync(skipValidation, stopCountAtRequest, cancellationToken);
+    public Task<OperationResult> StartSequenceAsync(
+            bool skipValidation,
+            int stopCountAtRequest,
+            string? confirmedRevision,
+            CancellationToken cancellationToken) {
+        return sequence.StartSequenceAsync(skipValidation, stopCountAtRequest, confirmedRevision, cancellationToken);
+    }
+
+    public string? GetSequenceRevision() {
+        return sequence.GetRevision();
     }
 
     public int GetSequenceStopCount() {

@@ -29,6 +29,18 @@ internal sealed class PlanTargetsTool : ObservatoryTool {
         + "order them, to check whether a target is still high enough, and before add_target. Side-effect free; does not "
         + "move anything.";
 
+    protected override string Output =>
+        "{ site: { latitude: number, longitude: number, elevation: number, customHorizon: boolean }, night: { from: "
+        + "string, to: string, now: string, resolutionMinutes: number, minAltitude: number }, sun: { sunset: string, "
+        + "civilDusk: string, nauticalDusk: string, astronomicalDusk: string, astronomicalDawn: string, nauticalDawn: "
+        + "string, civilDawn: string, sunrise: string, darkness: string, darkFrom: string, darkTo: string, darkHours: "
+        + "number }, moon: { illuminationPercent: number, phase: string, rise: string, set: string, upDuringDarkHours: "
+        + "number }, targets: [{ name: string, raHours: number, decDegrees: number, now: { altitude: number, azimuth: "
+        + "number, aboveMinAltitude: boolean }, transit: { time: string, altitude: number, azimuth: number, inDark: "
+        + "boolean, moonSeparation: number }, lowestAltitude: number, risesAboveLimit: string, setsBelowLimit: string, "
+        + "usableDarkHours: number, bestWindow: { from: string, to: string, hours: number, minMoonSeparation: number }, "
+        + "notes: [string] }], hourly: [{ time: string, sun: number, moon: number, targets: [number] }], notes: [string] }";
+
     public override ToolAnnotations Annotations => ToolAnnotations.Query;
 
     protected override void DefineArguments(ToolSchema arguments) {

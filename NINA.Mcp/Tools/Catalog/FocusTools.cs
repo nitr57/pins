@@ -88,7 +88,7 @@ internal sealed class RunAutofocusTool : ObservatoryTool {
 
                 return result.Success
                     ? JobOutcome.Ok(result.Message, data)
-                    : JobOutcome.Fail(result.Message, data);
+                    : JobOutcome.Fail(result.Message, data, result.Code);
             },
             cancellationToken);
     }

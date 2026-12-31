@@ -19,19 +19,19 @@ public sealed partial class NinaObservatory {
         var info = rotatorMediator.GetInfo();
 
         if (info?.Connected != true) {
-            return OperationResult.Fail("Rotator is not connected.");
+            return OperationResult.Fail("Rotator is not connected.", ErrorCode.NotConnected);
         }
 
         // A second move replaces the first one's cancellation, and the first one then never reaches its target. NINA keeps
         // reporting a move that was cancelled as moving until its next poll, so the move need not be someone else's.
         if (info.IsMoving) {
-            return OperationResult.Fail($"The rotator is still moving (a move from Touch-N-Stars or the sequence, or one that was just cancelled). {WaitDoNotStop}");
+            return OperationResult.Fail($"The rotator is still moving (a move from Touch-N-Stars or the sequence, or one that was just cancelled). {WaitDoNotStop}", ErrorCode.Busy);
         }
 
         // RotatorVM.GetTargetPosition throws for sky angles until a plate solve synced the rotator.
         if (!mechanical && !info.Synced) {
             return OperationResult.Fail(
-                "The rotator is not synced yet, so it has no sky position angle: run plate_solve with sync first, or pass mechanical: true.");
+                "The rotator is not synced yet, so it has no sky position angle: run plate_solve with sync first, or pass mechanical: true.", ErrorCode.WrongState);
         }
 
         try {
@@ -65,21 +65,21 @@ public sealed partial class NinaObservatory {
         var info = flatDeviceMediator.GetInfo();
 
         if (info?.Connected != true) {
-            return OperationResult.Fail("Flat device is not connected.");
+            return OperationResult.Fail("Flat device is not connected.", ErrorCode.NotConnected);
         }
 
         if ((action is FlatDeviceAction.OpenCover or FlatDeviceAction.CloseCover) && !info.SupportsOpenClose) {
-            return OperationResult.Fail("This flat device has no cover that can be opened or closed.");
+            return OperationResult.Fail("This flat device has no cover that can be opened or closed.", ErrorCode.NotSupported);
         }
 
         // SupportsOnOff means a calibrator (light) is present; without one the drivers ignore brightness changes.
         if ((action is FlatDeviceAction.LightOn or FlatDeviceAction.LightOff or FlatDeviceAction.SetBrightness) && !info.SupportsOnOff) {
-            return OperationResult.Fail("This flat device has no light (calibrator) that can be switched or dimmed.");
+            return OperationResult.Fail("This flat device has no light (calibrator) that can be switched or dimmed.", ErrorCode.NotSupported);
         }
 
         if (action == FlatDeviceAction.SetBrightness
             && (brightness is null || brightness < info.MinBrightness || brightness > info.MaxBrightness)) {
-            return OperationResult.Fail(Invariant($"Brightness must be between {info.MinBrightness} and {info.MaxBrightness} (got {brightness})."));
+            return OperationResult.Fail(Invariant($"Brightness must be between {info.MinBrightness} and {info.MaxBrightness} (got {brightness})."), ErrorCode.InvalidArgument);
         }
 
         try {
@@ -159,7 +159,7 @@ public sealed partial class NinaObservatory {
         var info = domeMediator.GetInfo();
 
         if (info?.Connected != true) {
-            return OperationResult.Fail("Dome is not connected.");
+            return OperationResult.Fail("Dome is not connected.", ErrorCode.NotConnected);
         }
 
         var unsupported = action switch {
@@ -171,7 +171,7 @@ public sealed partial class NinaObservatory {
         };
 
         if (unsupported != null) {
-            return OperationResult.Fail(unsupported);
+            return OperationResult.Fail(unsupported, ErrorCode.NotSupported);
         }
 
         // A close under way (rain, an unsafe safety monitor, Touch-N-Stars) is never undone or disturbed by MCP; a close is
@@ -179,7 +179,7 @@ public sealed partial class NinaObservatory {
         if (action != DomeAction.CloseShutter && action != DomeAction.StopFollowing && ShutterClosing()) {
             return OperationResult.Fail(
                 "The dome shutter is closing (started outside this MCP request: the safety monitor, the sequence or Touch-N-Stars). "
-                + "Wait until it is closed; do not move or reopen the dome unless the user asks.");
+                + "Wait until it is closed; do not move or reopen the dome unless the user asks.", ErrorCode.Busy);
         }
 
         try {
@@ -224,7 +224,7 @@ public sealed partial class NinaObservatory {
 
                 case DomeAction.SlewToAzimuth:
                     if (domeMediator.IsFollowingScope) {
-                        return OperationResult.Fail("The dome follows the telescope; stop_following first, or it would turn back.");
+                        return OperationResult.Fail("The dome follows the telescope; stop_following first, or it would turn back.", ErrorCode.WrongState);
                     }
 
                     var target = azimuthDegrees!.Value;
@@ -244,7 +244,7 @@ public sealed partial class NinaObservatory {
 
                 case DomeAction.SyncToMount:
                     if (telescopeMediator.GetInfo()?.Connected != true) {
-                        return OperationResult.Fail("Mount is not connected; the dome needs its position.");
+                        return OperationResult.Fail("Mount is not connected; the dome needs its position.", ErrorCode.NotConnected);
                     }
 
                     return await domeFollower.TriggerTelescopeSync()
@@ -262,7 +262,7 @@ public sealed partial class NinaObservatory {
                         : OperationResult.Fail("Dome following could not be disabled; the pins log has details.");
 
                 default:
-                    return OperationResult.Fail($"Unknown dome action {action}.");
+                    return OperationResult.Fail($"Unknown dome action {action}.", ErrorCode.NotFound);
             }
         } catch (OperationCanceledException) {
             throw;

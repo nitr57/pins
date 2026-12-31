@@ -259,6 +259,9 @@ jobs:
               echo "Architecture: ${DEB_ARCH}"
               echo "Maintainer: PINS Team"
               echo "Installed-Size: ${installed_size}"
+              # What pins offers its own plugins beyond NINA; 1: INDI driver catalogue and MCP settings. Independent of the
+              # version, which follows NINA's. Same number in build-pins-package.yml and build-and-install-pins-x64.sh.
+              echo "Provides: pins-plugin-api (= 1)"
               echo "Description: Pins build for Raspberry Pi"
             } > "$control_dir/control"
 
@@ -797,7 +800,7 @@ jobs:
               ;;
             plugin-touch-n-stars)
               clone_selected_plugin_repo
-              build_plugin_package "NINA.Plugins/Touch-N-Stars/Touch-N-Stars/Touch-N-Stars.csproj" "Touch-N-Stars" "pins-plugin-touch-n-stars" "" "yes" "no"
+              build_plugin_package "NINA.Plugins/Touch-N-Stars/Touch-N-Stars/Touch-N-Stars.csproj" "Touch-N-Stars" "pins-plugin-touch-n-stars" "" "yes" "no" "pins-plugin-api (>= 1)"
               ;;
             plugin-luckycapture)
               clone_selected_plugin_repo

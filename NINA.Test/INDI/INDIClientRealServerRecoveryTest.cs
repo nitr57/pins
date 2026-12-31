@@ -28,7 +28,7 @@ namespace NINA.Test.INDI {
     /// Kills a real indiserver under the client and checks the recovery end to end: the devices report the
     /// loss, the server and its drivers are restarted (a rescan right after readiness finds them), and new
     /// device objects, as the equipment layer builds after a loss, connect without a rescan and get images. Needs indiserver and the INDI simulator drivers, and kills every indiserver
-    /// on the machine (as INDIClient's start does), so it only runs when selected explicitly.
+    /// on the machine, so it only runs when selected explicitly.
     /// </summary>
     [TestFixture]
     [Explicit("Starts and kills a real indiserver; needs indiserver and the INDI simulator drivers")]
@@ -91,6 +91,161 @@ namespace NINA.Test.INDI {
             Assert.That(newCamera.ServerConnectionLost, Is.False);
         }
 
+        // The restart fails for lack of an indiserver on the PATH; a port taken meanwhile fails at the same place.
+        [Test]
+        public async Task FailedRestart_KeepsTheDriversForTheNextTry() {
+            Assert.That(await client.WaitForServerReadyAsync(Timeout), Is.True, "indiserver started");
+            Assert.That(await client.GetDevices(DeviceInterface.FOCUSER_INTERFACE, FocuserDriver, "Focuser"), Has.Count.EqualTo(1));
+            Assert.That(await client.GetDevices(DeviceInterface.CCD_INTERFACE, CameraDriver, "Camera"), Has.Count.EqualTo(1));
+
+            string path = Environment.GetEnvironmentVariable("PATH")!;
+
+            try {
+                Environment.SetEnvironmentVariable("PATH", "/nonexistent");
+                KillAllIndiServers();
+                await WaitUntilAsync(() => client.ServerState == IndiServerState.NotInstalled, "the restart has failed");
+                Assert.That(await client.RetryServerStartAsync(), Is.False, "a second failure must not lose them either");
+            } finally {
+                Environment.SetEnvironmentVariable("PATH", path);
+            }
+
+            Assert.That(await client.RetryServerStartAsync(), Is.True);
+
+            var drivers = client.GetDeviceSnapshots().Select(device => device.DriverExec).Distinct();
+            Assert.That(drivers, Is.EquivalentTo(new[] { FocuserDriver, CameraDriver }), "back without a rescan");
+        }
+
+        [Test]
+        public async Task PortOfAnUnrelatedProgram_DoesNotBlameAnotherIndiserver() {
+            Assert.That(await client.WaitForServerReadyAsync(Timeout), Is.True, "indiserver started");
+            client.Dispose();
+
+            using var unrelated = Process.Start(new ProcessStartInfo("indiserver", $"-p {Port + 1} {FocuserDriver}") { UseShellExecute = false })!;
+            var holder = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, Port);
+            holder.Start();
+
+            try {
+                using var pins = new INDIClient(Port, startServer: true);
+
+                Assert.That(await pins.WaitForServerReadyAsync(Timeout), Is.False);
+                Assert.That(pins.ServerState, Is.EqualTo(IndiServerState.PortInUse));
+                Assert.That(pins.GetForeignServer(), Does.StartWith($"PID {Environment.ProcessId}:"));
+            } finally {
+                holder.Stop();
+                unrelated.Kill();
+                await unrelated.WaitForExitAsync();
+            }
+        }
+
+        [Test]
+        public async Task ServerOfACrashedPins_IsReplaced() {
+            Assert.That(await client.WaitForServerReadyAsync(Timeout), Is.True, "indiserver started");
+            Assert.That(await client.GetDevices(DeviceInterface.FOCUSER_INTERFACE, FocuserDriver, "Focuser"), Has.Count.EqualTo(1));
+
+            // A crashed pins does not recover its server, which goes on running with its driver
+            client.BeginShutdown();
+            using var second = new INDIClient(Port, startServer: true);
+
+            Assert.That(await second.WaitForServerReadyAsync(Timeout), Is.True, "the new pins gets a server of its own");
+            Assert.That(second.ServerState, Is.EqualTo(IndiServerState.Running));
+        }
+
+        [Test]
+        public async Task ServerOfAnotherProgram_IsLeftAlone_UntilItIsGone() {
+            Assert.That(await client.WaitForServerReadyAsync(Timeout), Is.True, "indiserver started");
+            client.Dispose();
+
+            using var foreign = Process.Start(new ProcessStartInfo("indiserver", $"-p {Port} {FocuserDriver}") { UseShellExecute = false })!;
+            await Task.Delay(1000);
+
+            using var pins = new INDIClient(Port, startServer: true);
+            Assert.That(await pins.WaitForServerReadyAsync(Timeout), Is.False);
+            Assert.That(pins.ServerState, Is.EqualTo(IndiServerState.PortInUse));
+            Assert.That(pins.GetForeignServer(), Does.Contain(foreign.Id.ToString()));
+            Assert.That(pins.IsConnected, Is.False, "not connected to it silently");
+            Assert.That(foreign.HasExited, Is.False);
+
+            foreign.Kill();
+            await foreign.WaitForExitAsync();
+
+            Assert.That(await pins.RetryServerStartAsync(), Is.True, "started once the port is free");
+            Assert.That(await pins.GetDevices(DeviceInterface.FOCUSER_INTERFACE, FocuserDriver, "Focuser"), Has.Count.EqualTo(1));
+            Assert.That(pins.GetServerLog(), Is.Not.Empty);
+            Assert.That(pins.GetDriversWithoutDevice(), Is.Empty);
+        }
+
+        /// <summary>The command line pins itself uses, but without its marker: nobody can tell who started it.</summary>
+        [TestCase(Port, TestName = "UnmarkedServerWithTheFifoOfPins_OnItsPort_IsLeftAlone")]
+        [TestCase(Port + 1, TestName = "UnmarkedServerWithTheFifoOfPins_OnAnotherPort_IsLeftAlone")]
+        public async Task UnmarkedServerWithTheFifoOfPins_IsLeftAlone(int port) {
+            Assert.That(await client.WaitForServerReadyAsync(Timeout), Is.True, "indiserver started");
+            client.Dispose();
+
+            string fifo = System.IO.Path.Combine(NINA.Core.Utility.CoreUtil.APPLICATIONTEMPPATH, "indiFIFO");
+            using (var mkfifo = Process.Start("mkfifo", fifo)) {
+                await mkfifo.WaitForExitAsync();
+            }
+
+            using var foreign = Process.Start(new ProcessStartInfo("indiserver", $"-v -p {port} -m 1000 -f {fifo}") { UseShellExecute = false })!;
+
+            try {
+                await Task.Delay(1000);
+
+                using (var pins = new INDIClient(Port, startServer: true)) {
+                    Assert.That(await pins.WaitForServerReadyAsync(Timeout), Is.False);
+                    Assert.That(pins.ServerState, Is.EqualTo(IndiServerState.PortInUse));
+                    Assert.That(pins.GetForeignServer(), Does.Contain(foreign.Id.ToString()));
+                }
+
+                Assert.That(foreign.HasExited, Is.False);
+                Assert.That(System.IO.File.Exists(fifo), Is.True, "its FIFO is still there after pins ended");
+            } finally {
+                foreign.Kill();
+                await foreign.WaitForExitAsync();
+                System.IO.File.Delete(fifo);
+            }
+        }
+
+        /// <summary>The server of pins ends, another program's takes over the FIFO, and the same client fails to restart.</summary>
+        [TestCase(Port, TestName = "FifoTakenOverAfterALoss_OnThePortOfPins_StaysUsable")]
+        [TestCase(Port + 1, TestName = "FifoTakenOverAfterALoss_OnAnotherPort_StaysUsable")]
+        public async Task FifoTakenOverAfterALoss_StaysUsable(int port) {
+            Assert.That(await client.WaitForServerReadyAsync(Timeout), Is.True, "indiserver started");
+            string path = Environment.GetEnvironmentVariable("PATH")!;
+            string fifo = System.IO.Path.Combine(NINA.Core.Utility.CoreUtil.APPLICATIONTEMPPATH, "indiFIFO");
+
+            try {
+                Environment.SetEnvironmentVariable("PATH", "/nonexistent");
+                KillAllIndiServers();
+                await WaitUntilAsync(() => client.ServerState == IndiServerState.NotInstalled, "the restart has failed");
+            } finally {
+                Environment.SetEnvironmentVariable("PATH", path);
+            }
+
+            using var foreign = Process.Start(new ProcessStartInfo("indiserver", $"-v -p {port} -m 1000 -f {fifo}") { UseShellExecute = false })!;
+
+            try {
+                await Task.Delay(1000);
+
+                Assert.That(await client.RetryServerStartAsync(), Is.False);
+                Assert.That(client.ServerState, Is.EqualTo(IndiServerState.PortInUse));
+                Assert.That(await client.GetDevices(DeviceInterface.FOCUSER_INTERFACE, FocuserDriver, "Focuser"), Is.Empty);
+                await Task.Delay(1000);
+                Assert.That(CountProcesses(FocuserDriver), Is.Zero, "pins gives the other server no commands");
+
+                client.Dispose();
+
+                await System.IO.File.WriteAllTextAsync(fifo, $"start {CameraDriver}\n");
+                await WaitUntilAsync(() => CountProcesses(CameraDriver) == 1, "the other server still takes commands");
+                await System.IO.File.WriteAllTextAsync(fifo, $"stop {CameraDriver}\n");
+                await WaitUntilAsync(() => CountProcesses(CameraDriver) == 0, "and further ones");
+                Assert.That(foreign.HasExited, Is.False);
+            } finally {
+                foreign.Kill();
+                await foreign.WaitForExitAsync();
+            }
+        }
+
         private async Task ConnectAndExposeAsync(INDIFocuser focuser, INDICamera camera, string when) {
             Assert.That(await focuser.Connect(CancellationToken.None), Is.True, $"the focuser connects {when}");
             Assert.That(await camera.Connect(CancellationToken.None), Is.True, $"the camera connects {when}");
@@ -105,7 +260,7 @@ namespace NINA.Test.INDI {
         }
 
         private static void KillAllIndiServers() {
-            using var pkill = Process.Start(new ProcessStartInfo("pkill", "-9 -x indiserver") { UseShellExecute = false });
+            using var pkill = Process.Start(new ProcessStartInfo("/usr/bin/pkill", "-9 -x indiserver") { UseShellExecute = false });
             pkill!.WaitForExit();
         }
 

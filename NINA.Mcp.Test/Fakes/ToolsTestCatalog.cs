@@ -52,13 +52,31 @@ internal sealed class ToolsTestCatalog : IDisposable {
         return Tools.Single(tool => tool.Name == name);
     }
 
+    /// <summary>
+    /// Whether <see cref="CallAsync"/> adds confirm: true to calls that need it and do not set it, so that tests of a
+    /// tool's behavior need not repeat it. The confirmation tests turn it off.
+    /// </summary>
+    public bool ConfirmCalls { get; set; } = true;
+
     /// <summary>Invokes a tool directly. <see cref="ToolArgumentException"/> propagates (the dispatcher would turn it into an error result).</summary>
-    public Task<ToolCallResult> CallAsync(string name, string argumentsJson = "{}", CancellationToken cancellationToken = default) {
-        using var document = JsonDocument.Parse(argumentsJson);
+    public async Task<ToolCallResult> CallAsync(string name, string argumentsJson = "{}", CancellationToken cancellationToken = default) {
+        var json = JsonNode.Parse(argumentsJson)!.AsObject();
 
-        var arguments = new ToolArguments(document.RootElement.Clone());
+        if (ConfirmCalls && ConfirmationRules.Applies(name) && !json.ContainsKey(ObservatoryTool.ConfirmArgument)) {
+            json[ObservatoryTool.ConfirmArgument] = true;
 
-        return Tool(name).InvokeAsync(arguments, Context, cancellationToken);
+            if (Tool(name).InputSchema["properties"]!.AsObject().ContainsKey(ObservatoryTool.PlanArgument)) {
+                json[ObservatoryTool.PlanArgument] = Observatory.SequenceRevision;
+            }
+        }
+
+        var arguments = new ToolArguments(JsonSerializer.SerializeToElement(json));
+
+        var result = await Tool(name).InvokeAsync(arguments, Context, cancellationToken);
+
+        ToolsOutputCheck.Verify(name, Tool(name).OutputSchema, result.Structured);
+
+        return result;
     }
 
     /// <summary>Invokes a tool and expects a <see cref="ToolArgumentException"/>; returns its message.</summary>

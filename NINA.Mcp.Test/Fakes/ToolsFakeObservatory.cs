@@ -30,6 +30,18 @@ internal sealed class ToolsFakeObservatory : IPinsObservatory {
 
     public List<ImageRecord> Images { get; } = [];
 
+    public ImagePreview? Preview { get; set; }
+
+    public int LastPreviewWidth { get; private set; }
+
+    public Task<ImagePreviewResult> GetImagePreviewAsync(int maxWidth, CancellationToken cancellationToken) {
+        LastPreviewWidth = maxWidth;
+
+        return Task.FromResult(Preview is null
+            ? ImagePreviewResult.Fail("No image yet.", ErrorCode.NotFound)
+            : new ImagePreviewResult(true, string.Empty, Preview));
+    }
+
     public List<SavedSequenceInfo> SavedSequences { get; } = [];
 
     public List<string> Templates { get; } = [];
@@ -83,7 +95,22 @@ internal sealed class ToolsFakeObservatory : IPinsObservatory {
     /// <summary>The night returned by GetNightSky; defaults to <see cref="ToolsNightSky.Create"/>.</summary>
     public Func<NightSkyRequest, NightSky> NightSkyFactory { get; set; } = request => ToolsNightSky.Create(request.Targets);
 
+    public List<IndiDriverInfo> IndiDrivers { get; } = [
+        new IndiDriverInfo("indi_asi_ccd", "ZWO CCD", [DeviceKind.Camera], ["ZWO CCD ASI2600MM"], ["ZWO"], null, true),
+        new IndiDriverInfo("indi_lx200_OnStep", "LX200 OnStep", [DeviceKind.Mount, DeviceKind.Focuser], ["LX200 OnStep"], ["OnStep"], null, false),
+        new IndiDriverInfo("indi_new", "New thing", [], ["New thing"], [], null, false),
+        new IndiDriverInfo("indi_old", "Old camera", [DeviceKind.Camera], ["Old camera"], ["Old"], "not installed", false)
+    ];
+
+    public IndiSetupInfo IndiSetup { get; set; } = new("running", null, null, 3, [], [], [], []);
+
+    public List<IndiDriverMessage> IndiMessages { get; } = [];
+
     // ----- Last arguments -----
+
+    public bool? LastIndiRescan { get; private set; }
+
+    public (DeviceKind Kind, string Driver, string? Device)? LastIndiSelection { get; private set; }
 
     public (double Ra, double Dec)? LastSlew { get; private set; }
 
@@ -230,6 +257,33 @@ internal sealed class ToolsFakeObservatory : IPinsObservatory {
         return OperateAsync("Disconnect", cancellationToken);
     }
 
+    public Task<IReadOnlyList<IndiDriverInfo>> GetIndiDriversAsync(bool rescan, CancellationToken cancellationToken) {
+        Record("GetIndiDrivers");
+        LastIndiRescan = rescan;
+
+        return Task.FromResult<IReadOnlyList<IndiDriverInfo>>(IndiDrivers.ToList());
+    }
+
+    public Task<IndiSetupInfo> GetIndiSetupAsync(CancellationToken cancellationToken) {
+        Record("GetIndiSetup");
+
+        return Task.FromResult(IndiSetup);
+    }
+
+    public async Task<IndiSelectionResult> SelectIndiDriverAsync(DeviceKind kind, string driver, string? device, CancellationToken cancellationToken) {
+        LastIndiSelection = (kind, driver, device);
+
+        var result = await OperateAsync("SelectIndiDriver", cancellationToken);
+
+        return new IndiSelectionResult(result.Success, result.Message, ["Device A"], result.Success ? device ?? "Device A" : null);
+    }
+
+    public IReadOnlyList<IndiDriverMessage> GetIndiMessages() {
+        Record("GetIndiMessages");
+
+        return IndiMessages.ToList();
+    }
+
     public Task<OperationResult> SlewAsync(double raHours, double decDegrees, CancellationToken cancellationToken) {
         LastSlew = (raHours, decDegrees);
 
@@ -359,7 +413,8 @@ internal sealed class ToolsFakeObservatory : IPinsObservatory {
         return Templates.ToList();
     }
 
-    public Task<OperationResult> LoadSequenceAsync(string name, CancellationToken cancellationToken) {
+    public Task<OperationResult> LoadSequenceAsync(string name, string? confirmedRevision, CancellationToken cancellationToken) {
+        LastConfirmedRevision = confirmedRevision;
         LastLoadedSequence = name;
 
         return OperateAsync("LoadSequence", cancellationToken);
@@ -371,7 +426,9 @@ internal sealed class ToolsFakeObservatory : IPinsObservatory {
         return OperateAsync("AddTarget", cancellationToken);
     }
 
-    public Task<OperationResult> ClearTargetsAsync(CancellationToken cancellationToken) {
+    public Task<OperationResult> ClearTargetsAsync(string? confirmedRevision, CancellationToken cancellationToken) {
+        LastConfirmedRevision = confirmedRevision;
+
         return OperateAsync("ClearTargets", cancellationToken);
     }
 
@@ -381,7 +438,21 @@ internal sealed class ToolsFakeObservatory : IPinsObservatory {
         return OperateAsync("SaveSequence", cancellationToken);
     }
 
-    public Task<OperationResult> StartSequenceAsync(bool skipValidation, int stopCountAtRequest, CancellationToken cancellationToken) {
+    /// <summary>Another value stands for a loaded or edited sequence.</summary>
+    public string? SequenceRevision { get; set; } = "plan-a";
+
+    public string? LastConfirmedRevision { get; private set; }
+
+    public string? GetSequenceRevision() {
+        return SequenceRevision;
+    }
+
+    public Task<OperationResult> StartSequenceAsync(
+        bool skipValidation,
+        int stopCountAtRequest,
+        string? confirmedRevision,
+        CancellationToken cancellationToken) {
+        LastConfirmedRevision = confirmedRevision;
         LastSkipValidation = skipValidation;
         LastStopCountAtStart = stopCountAtRequest;
 

@@ -7,7 +7,10 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Logging;
 using NINA.Mcp.Jobs;
+using NINA.Mcp.Observatory;
+using NINA.Mcp.Prompts;
 using NINA.Mcp.Protocol;
+using NINA.Mcp.Resources;
 using NINA.Mcp.Tools;
 using NINA.Mcp.Transport;
 
@@ -16,9 +19,9 @@ namespace NINA.Mcp;
 public static class McpServiceCollectionExtensions {
 
     /// <summary>
-    /// Registers the MCP server: options, job manager, dispatcher, transport and every tool (via
+    /// Registers the MCP server: options, job manager, dispatcher, transport, resources, prompts and every tool (via
     /// <see cref="ToolServiceCollectionExtensions.AddPinsMcpTools"/>). The host must also register an
-    /// <c>IPinsObservatory</c>.
+    /// <c>IPinsObservatory</c>, and before this call its own <see cref="IMcpAccess"/> if the rights can change.
     /// </summary>
     public static IServiceCollection AddPinsMcp(this IServiceCollection services, McpServerOptions options) {
         ArgumentNullException.ThrowIfNull(options);
@@ -34,10 +37,17 @@ public static class McpServiceCollectionExtensions {
         services.AddSingleton<McpDispatcher>();
         services.AddSingleton<McpSessionStore>();
         services.AddSingleton(new McpOriginValidator(options));
-        services.AddSingleton(new McpBearerToken(options));
+        services.TryAddSingleton<IMcpAccess>(new FixedMcpAccess(options));
         services.AddSingleton<McpHttpEndpoint>();
 
         services.AddPinsMcpTools();
+
+        services.AddSingleton(provider => PinsResources.Status(
+            provider.GetRequiredService<IPinsObservatory>(),
+            provider.GetRequiredService<IJobManager>()));
+        services.AddSingleton(provider => PinsResources.Sequence(provider.GetRequiredService<IPinsObservatory>()));
+        services.AddSingleton(PinsPrompts.StartNight);
+        services.AddSingleton(PinsPrompts.MorningReport);
 
         return services;
     }

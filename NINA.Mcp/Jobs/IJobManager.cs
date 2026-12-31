@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 
+using NINA.Mcp.Observatory;
+
 namespace NINA.Mcp.Jobs;
 
 /// <summary>
@@ -107,12 +109,15 @@ public sealed record JobCancelResult(int Requested, IReadOnlyList<string> Errors
 /// <summary>What a job's work returns. <see cref="Data"/> is serialized with <c>McpJson.Options</c>.</summary>
 public sealed record JobOutcome(bool Success, string? Message = null, object? Data = null) {
 
+    /// <summary>Only meaningful for a failure.</summary>
+    public ErrorCode Code { get; init; }
+
     public static JobOutcome Ok(string? message = null, object? data = null) {
         return new JobOutcome(true, message, data);
     }
 
-    public static JobOutcome Fail(string message, object? data = null) {
-        return new JobOutcome(false, message, data);
+    public static JobOutcome Fail(string message, object? data = null, ErrorCode code = ErrorCode.Failed) {
+        return new JobOutcome(false, message, data) { Code = code };
     }
 }
 
@@ -159,4 +164,6 @@ public sealed class JobConflictException : Exception {
 
     /// <summary>True when a <see cref="IJobManager.Fence"/> holds the resource.</summary>
     public bool Fenced { get; }
+
+    public ErrorCode Code => Fenced ? ErrorCode.Held : ErrorCode.Busy;
 }

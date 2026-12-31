@@ -14,6 +14,7 @@
 
 using NINA.Core.Utility;
 using NINA.Core.Utility.Notification;
+using NINA.INDI.Catalogue;
 using NINA.INDI.Devices;
 using NINA.INDI.Enums;
 using NINA.INDI.Protocol;
@@ -116,6 +117,8 @@ namespace NINA.INDI {
         // eviction is scoped by NINA device-type category (_lastDriverPerCategory) rather than
         // by interface, so a rescan of one category never stops a driver still serving another.
         private readonly HashSet<string> _loadedDrivers = [];
+        // Drivers a restart of the server still has to start again. Kept when the restart fails, for the next try.
+        private readonly Dictionary<string, DeviceInterface> _driversToRestart = [];
 
         // Maps NINA device-type category name (e.g. "WeatherData", "SafetyMonitor") to the
         // driver last requested for that category, whether this request loaded it or another
@@ -146,7 +149,7 @@ namespace NINA.INDI {
         private const int MaxLoggedMessages = 500;
         private readonly Dictionary<string, DateTime> _messageLastLogged = [];
 
-        // Private: the class manages a machine-wide indiserver (pkill on start, a fixed FIFO
+        // Private: the class manages one indiserver per user (ended on start, a fixed FIFO
         // path), so a second instance would fight the first. Use INDIClient.Instance.
         private INDIClient(int port) : this(port, startServer: true) {
         }
@@ -167,6 +170,7 @@ namespace NINA.INDI {
                 ? name => IsDriverInstalled(name, Environment.GetEnvironmentVariable("PATH"))
                 : _ => true;
             if (startServer) {
+                DriverInterfaceReported = (driver, reported) => _ = IndiDriverCatalogue.Instance.LearnAsync(driver, reported);
                 // Held like a recovery, so a server that dies during its start doesn't start a second one alongside
                 _recovering = 1;
                 Task.Run(async () => {
@@ -198,6 +202,12 @@ namespace NINA.INDI {
         /// Whether indiserver can start a driver of this name; replaced by tests. See <see cref="IsDriverInstalled"/>.
         /// </summary>
         internal Func<string, bool> DriverIsInstalled { get; set; }
+
+        /// <summary>
+        /// Told each driver program and its DRIVER_INTERFACE, also when it changes. Called on the receive thread, with
+        /// locks held, so it must return at once. Not set for a test client.
+        /// </summary>
+        internal Action<string, DeviceInterface> DriverInterfaceReported { get; set; }
 
         // Drivers the user was told are not installed, so that a rescan does not repeat the notification
         private readonly HashSet<string> _notInstalledNotified = [];
@@ -250,7 +260,7 @@ namespace NINA.INDI {
         /// <summary>
         /// Tests only: makes <see cref="Instance"/>, which every INDIDevice talks to, return this client.
         /// Returns the previous instance to restore afterwards. Never restore null: the next access to
-        /// <see cref="Instance"/> would then create a real client, which kills the machine's indiserver.
+        /// <see cref="Instance"/> would then create a real client, which replaces pins' running indiserver.
         /// </summary>
         internal static INDIClient SetInstanceForTests(INDIClient client) {
             ArgumentNullException.ThrowIfNull(client);
@@ -403,6 +413,12 @@ namespace NINA.INDI {
                 return true;
             }
 
+            // Every line in the FIFO is a command
+            if (!IndiDriverName.IsSafeForFifo(driverName)) {
+                Logger.Error("INDI: refusing to start a driver whose name contains a line break or another control character");
+                return false;
+            }
+
             bool alreadyLoaded;
             lock (_driverLock) {
                 alreadyLoaded = _loadedDrivers.Contains(driverName);
@@ -539,6 +555,12 @@ namespace NINA.INDI {
                 // A test client never writes to the machine's FIFO, which may belong to a running indiserver.
                 FifoCommandsForTests?.Invoke(command);
                 return true;
+            }
+
+            // Another program's server may read the FIFO by now
+            if (!IsServerProcessRunning()) {
+                Logger.Error($"INDI: '{command}' was not sent, the indiserver of pins is not running");
+                return false;
             }
 
             try {
@@ -1264,6 +1286,8 @@ namespace NINA.INDI {
                             }
                         }
 
+                        DriverInterfaceReported?.Invoke(exec, _discoveredDevices[t.DeviceName].Interface);
+
                         // Release tcs (moved outside to handle duplicate DRIVER_INFO messages) —
                         // but only if this DRIVER_INFO actually belongs to the driver LoadDriver
                         // is waiting on. Without this check, a re-broadcast from an unrelated,
@@ -1927,14 +1951,39 @@ namespace NINA.INDI {
         // start then fails, and as indiserver opens the path again after every command, it ends when the path is gone
         // at that moment.
         // Read per instance, not statically: tests point CoreUtil.APPLICATIONTEMPPATH at temporary folders.
+        // Never deleted: when the server of pins has ended, another program's server may have taken the path over, and not every
+        // reader can be seen. Without a server the FIFO is an empty directory entry that the next start uses again.
         private readonly string _fifoPath = Path.Combine(CoreUtil.APPLICATIONTEMPPATH, "indiFIFO");
 
         // Starts indiserver and connects to it; true once connected. The caller completes _serverReadyTcs:
         // the initial start, or a recovery once it has started the drivers again too.
         private async Task<bool> StartServerInFifoMode() {
             try {
-                // Kill any existing indiserver processes
-                KillExistingServer();
+                _startFailure = IndiServerState.Failed;
+
+                if (!DriverIsInstalled("indiserver")) {
+                    _startFailure = IndiServerState.NotInstalled;
+                    Logger.Warning("INDI: indiserver is not installed (no executable of that name on the PATH), INDI devices are not available");
+                    return false;
+                }
+
+                // One that a crashed pins left behind
+                await EndOwnServersAsync();
+
+                if (await IsPortInUseAsync()) {
+                    _startFailure = IndiServerState.PortInUse;
+                    Logger.Error($"INDI: another program answers on port {_port} ({ForeignServer() ?? "unknown program"}). pins neither uses nor ends it; INDI devices are not available until it is stopped");
+                    Notification.ShowError($"Another program already uses port {_port}. Stop it, then search for INDI drivers again.");
+                    return false;
+                }
+
+                // On another port, but it would take commands meant for the server of pins
+                if (ForeignFifoReader() is { } reader) {
+                    _startFailure = IndiServerState.PortInUse;
+                    Logger.Error($"INDI: another program's indiserver reads {_fifoPath} ({Describe(reader)}). pins does not end it; INDI devices are not available until it is stopped");
+                    Notification.ShowError("Another indiserver uses the command file of PINS. Stop it, then search for INDI drivers again.");
+                    return false;
+                }
 
                 // First create the FIFO (named pipe) if it doesnt exist
                 CreateFifo(_fifoPath);
@@ -1963,6 +2012,10 @@ namespace NINA.INDI {
                     RedirectStandardError = true
                 };
 
+                // The drivers inherit it, so they are recognized as well when they outlive the server
+                var marker = IndiServerProcesses.NewMarker(_fifoPath);
+                startInfo.Environment[IndiServerProcesses.MarkerVariable] = marker;
+
                 if (_shuttingDown) {
                     return false;
                 }
@@ -1981,12 +2034,8 @@ namespace NINA.INDI {
                 // indiserver -v forwards every driver's stderr too, so this can be very
                 // chatty. Drain both streams regardless: if nobody reads them, the ~64 KB
                 // pipe buffer fills and indiserver blocks on write(), hanging the whole stack.
-                process.OutputDataReceived += (s, e) => {
-                    if (!string.IsNullOrEmpty(e.Data)) Logger.Debug($"[indiserver] {e.Data}");
-                };
-                process.ErrorDataReceived += (s, e) => {
-                    if (!string.IsNullOrEmpty(e.Data)) Logger.Debug($"[indiserver] {e.Data}");
-                };
+                process.OutputDataReceived += (s, e) => LogServerLine(e.Data);
+                process.ErrorDataReceived += (s, e) => LogServerLine(e.Data);
                 process.BeginOutputReadLine();
                 process.BeginErrorReadLine();
 
@@ -2009,6 +2058,8 @@ namespace NINA.INDI {
                     Logger.Error("Could not connect to INDI server after 10 attempts");
                     return false;
                 }
+
+                await EndOldDriverProcessesAsync(marker);
 
                 return true;
             } catch (Exception ex) {
@@ -2221,9 +2272,11 @@ namespace NINA.INDI {
             try {
                 Dictionary<string, DeviceInterface> drivers;
                 lock (_driverLock) {
-                    drivers = _loadedDrivers.ToDictionary(
-                        driver => driver,
-                        driver => _discoveredDevices.Values.Where(d => d.Driver == driver).Aggregate((DeviceInterface)0, (all, d) => all | d.Interface));
+                    foreach (string driver in _loadedDrivers) {
+                        _driversToRestart[driver] = _discoveredDevices.Values.Where(d => d.Driver == driver).Aggregate((DeviceInterface)0, (all, d) => all | d.Interface);
+                    }
+
+                    drivers = new Dictionary<string, DeviceInterface>(_driversToRestart);
                     _loadedDrivers.Clear();
                     _discoveredDevices.Clear();
                 }
@@ -2240,10 +2293,20 @@ namespace NINA.INDI {
                     return false;
                 }
 
-                await EndOldDriverProcessesAsync(drivers.Keys);
-
                 foreach (var (driver, deviceInterface) in drivers) {
-                    if (await LoadDriver(driver, deviceInterface)) {
+                    bool started = await LoadDriver(driver, deviceInterface);
+
+                    if (!started && !IsServerProcessRunning()) {
+                        // The new server is gone too; the next restart gets this driver and the ones after it
+                        Logger.Error("INDI: indiserver ended while its drivers were started again");
+                        return false;
+                    }
+
+                    lock (_driverLock) {
+                        _driversToRestart.Remove(driver);
+                    }
+
+                    if (started) {
                         Logger.Info($"INDI: started driver '{driver}' again");
                     } else {
                         Logger.Error($"INDI: driver '{driver}' did not come back after the restart");
@@ -2259,50 +2322,27 @@ namespace NINA.INDI {
         }
 
         // A driver ends when its server is gone (EOF on stdin), but one stuck in an SDK or USB call can outlive
-        // it for a moment and still hold its device, which the new instance then cannot open. Waits for them
-        // and kills what is left after DriverExitTimeout.
-        private static async Task EndOldDriverProcessesAsync(IEnumerable<string> drivers) {
-            var remaining = drivers.ToList();
-            var deadline = DateTime.UtcNow + DriverExitTimeout;
-            while (remaining.Count > 0) {
-                remaining = remaining.Where(driver => RunPgrep("-c", driver) > 0).ToList();
-                if (remaining.Count == 0 || DateTime.UtcNow > deadline) {
-                    break;
-                }
+        // it for a moment and still hold its device, which the new instance then cannot open. Waits for the drivers of
+        // pins' earlier servers and kills what is left after ProcessExitTimeout. Drivers of other programs' servers don't
+        // carry pins' marker.
+        private async Task EndOldDriverProcessesAsync(string currentMarker) {
+            var remaining = IndiServerProcesses.List()
+                .Where(process => process.Marker != currentMarker && IndiServerProcesses.IsMarkerOf(process.Marker, _fifoPath))
+                .ToList();
+            var clock = Stopwatch.StartNew();
 
+            while (remaining.Count > 0 && clock.Elapsed < ProcessExitTimeout) {
                 await Task.Delay(200);
+                remaining = remaining.Where(process => IndiServerProcesses.IsRunning(process)).ToList();
             }
 
-            foreach (var driver in remaining) {
-                Logger.Warning($"INDI: driver '{driver}' outlived its server, killing it");
-                using var pkill = Process.Start(new ProcessStartInfo("pkill", $"-9 -f \"^{driver}( |$)\"") {
-                    UseShellExecute = false,
-                    CreateNoWindow = true
-                });
-                pkill?.WaitForExit();
+            foreach (var process in remaining) {
+                Logger.Warning($"INDI: driver '{process.CommandLineText}' (PID {process.Pid}) outlived its server, killing it");
+                IndiServerProcesses.Kill(process);
             }
         }
 
-        private static readonly TimeSpan DriverExitTimeout = TimeSpan.FromSeconds(5);
-
-        // Matches driver processes by command line: Linux cuts process names to 15 characters, which many
-        // INDI driver names share
-        private static int RunPgrep(string options, string driver) {
-            try {
-                var startInfo = new ProcessStartInfo("pgrep", $"{options} -f \"^{driver}( |$)\"") {
-                    UseShellExecute = false,
-                    CreateNoWindow = true,
-                    RedirectStandardOutput = true
-                };
-                using var pgrep = Process.Start(startInfo);
-                var output = pgrep!.StandardOutput.ReadToEnd();
-                pgrep.WaitForExit();
-                return int.TryParse(output.Trim(), out var count) ? count : 0;
-            } catch (Exception ex) {
-                Logger.Warning($"INDI: could not look for old '{driver}' processes: {ex.Message}");
-                return 0;
-            }
-        }
+        private static readonly TimeSpan ProcessExitTimeout = TimeSpan.FromSeconds(5);
 
         // Ends a start or recovery. A loss during it was turned away (one recovery at a time), so check again.
         // After a failed recovery a loss found here is retried without announcing it a second time.
@@ -2402,49 +2442,134 @@ namespace NINA.INDI {
                     _process = null;
                     Logger.Info("INDI server shutdown complete");
                 }
-
-                // Clean up the FIFO
-                if (File.Exists(_fifoPath)) {
-                    try {
-                        File.Delete(_fifoPath);
-                        Logger.Info($"Cleaned up FIFO: {_fifoPath}");
-                    } catch (Exception fifoEx) {
-                        Logger.Warning($"Failed to delete FIFO {_fifoPath}: {fifoEx.Message}");
-                    }
-                }
             } catch (Exception ex) {
                 Logger.Error($"Error shutting down INDI server: {ex.Message}");
             }
         }
 
-        private void KillExistingServer() {
-            try {
-                // Use pkill to kill all indiserver processes
-                var pkillStartInfo = new ProcessStartInfo {
-                    FileName = "pkill",
-                    Arguments = "-9 indiserver",
-                    UseShellExecute = false,
-                    CreateNoWindow = true,
-                    RedirectStandardOutput = true,
-                    RedirectStandardError = true
-                };
+        private async Task EndOwnServersAsync() {
+            var servers = IndiServerProcesses.List()
+                .Where(process => IndiServerProcesses.IsOwnServer(process, _fifoPath))
+                .ToList();
 
-                using (var pkillProcess = Process.Start(pkillStartInfo)) {
-                    if (pkillProcess != null) {
-                        pkillProcess.WaitForExit();
-                        if (pkillProcess.ExitCode == 0) {
-                            Logger.Info("Killed existing indiserver processes");
-                        } else if (pkillProcess.ExitCode == 1) {
-                            // Exit code 1 means no processes found, which is fine
-                            Logger.Debug("No existing indiserver processes found");
-                        } else {
-                            Logger.Warning($"pkill returned exit code: {pkillProcess.ExitCode}");
-                        }
-                    }
-                }
-            } catch (Exception ex) {
-                Logger.Error($"Error killing existing indiserver processes: {ex.Message}");
+            foreach (var server in servers) {
+                Logger.Info($"INDI: ending the indiserver a crashed pins left behind (PID {server.Pid})");
+                IndiServerProcesses.Kill(server);
             }
+
+            var clock = Stopwatch.StartNew();
+
+            while (servers.Any(server => IndiServerProcesses.IsRunning(server)) && clock.Elapsed < ProcessExitTimeout) {
+                await Task.Delay(50);
+            }
+        }
+
+        private async Task<bool> IsPortInUseAsync() {
+            try {
+                using var probe = new TcpClient();
+                using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(2));
+                await probe.ConnectAsync("localhost", _port, timeout.Token);
+                return true;
+            } catch (Exception ex) when (ex is SocketException or OperationCanceledException) {
+                return false;
+            }
+        }
+
+        // The program that listens on the port or reads the FIFO, unless it is pins' own server; null when that can't be told,
+        // e.g. for one of another user. Never a guess: the user is asked to stop it.
+        private string ForeignServer() {
+            var program = IndiServerProcesses.ListenersOn(_port)
+                .FirstOrDefault(process => !IndiServerProcesses.IsOwnServer(process, _fifoPath)) ?? ForeignFifoReader();
+
+            return program == null ? null : Describe(program);
+        }
+
+        private IndiProcess ForeignFifoReader() {
+            return IndiServerProcesses.List().FirstOrDefault(process =>
+                IndiServerProcesses.ReadsFifo(process, _fifoPath) && !IndiServerProcesses.IsOwnServer(process, _fifoPath));
+        }
+
+        // Only an indiserver is shown with its arguments
+        private static string Describe(IndiProcess program) {
+            return $"PID {program.Pid}: {(program.IsIndiServer ? program.CommandLineText : Path.GetFileName(program.CommandLine[0]))}";
+        }
+
+        // Why the last start failed, for ServerState
+        private volatile IndiServerState _startFailure = IndiServerState.Failed;
+
+        private readonly IndiServerLog _serverLog = new();
+
+        private void LogServerLine(string line) {
+            if (!string.IsNullOrEmpty(line)) {
+                _serverLog.Add(line);
+                Logger.Debug($"[indiserver] {line}");
+            }
+        }
+
+        /// <summary>The newest lines indiserver and its drivers wrote, oldest first.</summary>
+        public IReadOnlyList<string> GetServerLog(int limit = 50) {
+            return _serverLog.Last(limit);
+        }
+
+        public IndiServerState ServerState {
+            get {
+                var ready = _serverReadyTcs.Task;
+
+                if (!ready.IsCompleted) {
+                    return IndiServerState.Starting;
+                }
+
+                return ready.Result && IsConnected ? IndiServerState.Running
+                    : ready.Result ? IndiServerState.Failed
+                    : _startFailure;
+            }
+        }
+
+        /// <summary>The program that holds the port while <see cref="ServerState"/> is PortInUse, else null.</summary>
+        public string GetForeignServer() {
+            return ServerState == IndiServerState.PortInUse ? ForeignServer() ?? $"unknown program on port {_port}" : null;
+        }
+
+        /// <summary>The drivers that run without having reported a device, e.g. because it is switched off.</summary>
+        public IReadOnlyList<string> GetDriversWithoutDevice() {
+            lock (_driverLock) {
+                var withDevice = _discoveredDevices.Values.Select(device => device.Driver).ToHashSet(StringComparer.Ordinal);
+
+                return _loadedDrivers.Where(driver => !withDevice.Contains(driver)).Order(StringComparer.Ordinal).ToList();
+            }
+        }
+
+        /// <summary>
+        /// Starts the server again after its start failed or pins gave up on it, e.g. once indiserver was installed or
+        /// another program's server was stopped. Does nothing while the server runs or is being started.
+        /// </summary>
+        /// <returns>Whether the server is ready.</returns>
+        public async Task<bool> RetryServerStartAsync(CancellationToken ct = default) {
+            if (!_managesServer || _shuttingDown || ServerState is IndiServerState.Running or IndiServerState.Starting) {
+                return await WaitForServerReadyAsync(TimeSpan.FromSeconds(15), ct);
+            }
+
+            if (Interlocked.Exchange(ref _recovering, 1) == 1) {
+                return await WaitForServerReadyAsync(TimeSpan.FromSeconds(15), ct);
+            }
+
+            _serverReadyTcs = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            _gaveUp = false;
+            _recoveries.Clear();
+            var ready = false;
+
+            try {
+                // With the drivers that ran before a loss
+                ready = await RestartServerAsync();
+            } catch (Exception ex) {
+                Logger.Error($"INDI: starting the INDI server again failed: {ex.Message}");
+            } finally {
+                _everReady |= ready;
+                _serverReadyTcs.TrySetResult(ready);
+                FinishRecovery(ready);
+            }
+
+            return ready;
         }
 
         #endregion

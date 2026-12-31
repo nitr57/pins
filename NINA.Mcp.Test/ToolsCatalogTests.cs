@@ -15,6 +15,7 @@ public class ToolsCatalogTests {
     private static readonly string[] ExpectedOrder = [
         "get_status",
         "get_recent_images",
+        "get_image_preview",
         "get_sequence",
         "list_saved_sequences",
         "list_target_templates",
@@ -30,6 +31,9 @@ public class ToolsCatalogTests {
         "get_session_summary",
         "get_system_health",
         "get_events",
+        "list_indi_drivers",
+        "get_indi_setup",
+        "get_indi_messages",
         "stop_all",
         "cancel_job",
         "stop_sequence",
@@ -37,6 +41,7 @@ public class ToolsCatalogTests {
         "secure_observatory",
         "connect_device",
         "disconnect_device",
+        "select_indi_driver",
         "slew_mount",
         "park_mount",
         "unpark_mount",
@@ -66,6 +71,7 @@ public class ToolsCatalogTests {
     private static readonly string[] QueryTools = [
         "get_status",
         "get_recent_images",
+        "get_image_preview",
         "get_sequence",
         "list_saved_sequences",
         "list_target_templates",
@@ -80,12 +86,15 @@ public class ToolsCatalogTests {
         "find_targets",
         "get_session_summary",
         "get_system_health",
-        "get_events"
+        "get_events",
+        "list_indi_drivers",
+        "get_indi_setup",
+        "get_indi_messages"
     ];
 
     private static readonly string[] StopTools = ["stop_all", "cancel_job", "stop_sequence", "stop_guiding"];
 
-    private static readonly string[] ChangeTools = ["add_target"];
+    private static readonly string[] ChangeTools = ["add_target", "select_indi_driver"];
 
     private static readonly string[] DestructiveChangeTools = ["load_sequence", "clear_targets", "reset_sequence", "save_sequence"];
 
@@ -93,6 +102,7 @@ public class ToolsCatalogTests {
         "start_sequence",
         "connect_device",
         "disconnect_device",
+        "select_indi_driver",
         "slew_mount",
         "park_mount",
         "unpark_mount",
@@ -284,7 +294,7 @@ public class ToolsCatalogTests {
 
     [Test]
     public void Instructions_CoverTheGuide() {
-        var text = catalog.Instructions.Text;
+        var text = catalog.Instructions.For(false);
 
         Assert.That(text, Does.Contain("J2000"));
         Assert.That(text, Does.Contain("get_job"));
@@ -298,7 +308,7 @@ public class ToolsCatalogTests {
     [Test]
     public void Instructions_MentionOnlyRegisteredTools() {
         var names = catalog.Tools.Select(tool => tool.Name).ToHashSet();
-        var mentioned = Regex.Matches(catalog.Instructions.Text, "\\b[a-z]+(?:_[a-z]+)+\\b").Select(match => match.Value).Distinct();
+        var mentioned = Regex.Matches(catalog.Instructions.For(false), "\\b[a-z]+(?:_[a-z]+)+\\b").Select(match => match.Value).Distinct();
 
         foreach (var word in mentioned) {
             var known = names.Contains(word) || word is "wait_seconds" or "filter_wheel";

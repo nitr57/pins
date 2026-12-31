@@ -3,6 +3,7 @@
 using NINA.Mcp.Jobs;
 using NINA.Mcp.Observatory;
 using NINA.Mcp.Test.Fakes;
+using NINA.Mcp.Tools;
 using NINA.Mcp.Tools.Catalog;
 using NUnit.Framework;
 
@@ -320,7 +321,7 @@ public class ToolsSessionAndSafetyTests {
 
         Assert.That(second["id"]!.GetValue<string>(), Is.EqualTo(first["id"]!.GetValue<string>()));
         Assert.That(second["state"]!.GetValue<string>(), Is.EqualTo("running"));
-        Assert.That(second["cancelRequested"]!.GetValue<bool>(), Is.False, "the retry must not cancel the shutdown");
+        Assert.That(second.ContainsKey("cancelRequested"), Is.False, "the retry must not cancel the shutdown");
         Assert.That(catalog.Observatory.Calls.Count(call => call == "StopSequence"), Is.EqualTo(1));
         Assert.That(catalog.Observatory.Calls.Count(call => call == "StopSlew"), Is.EqualTo(0));
         Assert.That(catalog.Jobs.List().Count(job => job.Kind == "secure"), Is.EqualTo(1));
@@ -383,9 +384,35 @@ public class ToolsSessionAndSafetyTests {
 
         Assert.That(start.IsError, Is.True);
         Assert.That(start.Text, Does.Contain("secure_observatory").And.Contain("Do not retry"));
+        AssertHeld(start);
+
+        var conflict = Assert.ThrowsAsync<JobConflictException>(() => catalog.CallAsync("move_focuser", """{"position":100}"""));
+
+        AssertHeld(ToolCallResult.Error(conflict!.Message, conflict.Code));
 
         catalog.Jobs.Cancel(job["id"]!.GetValue<string>());
         catalog.Observatory.Release("Slew");
+    }
+
+    private static void AssertHeld(ToolCallResult refused) {
+        var error = refused.Structured!["error"]!;
+
+        Assert.That(error["code"]!.GetValue<string>(), Is.EqualTo("held"));
+        Assert.That(error["action"]!.GetValue<string>(), Does.Contain("only if the user asks"));
+        Assert.That(refused.Text, Does.Not.Contain("then repeat the call"));
+    }
+
+    [Test]
+    public async Task OrdinaryJob_IsStillBusy() {
+        ConnectAll(atPark: false);
+        catalog.Observatory.Block("MoveFocuser");
+        await catalog.CallAsync("move_focuser", """{"position":100,"wait_seconds":0}""");
+
+        var conflict = Assert.ThrowsAsync<JobConflictException>(() => catalog.CallAsync("move_focuser", """{"position":200}"""));
+
+        Assert.That(conflict!.Code, Is.EqualTo(ErrorCode.Busy));
+
+        catalog.Observatory.Release("MoveFocuser");
     }
 
     [Test]
