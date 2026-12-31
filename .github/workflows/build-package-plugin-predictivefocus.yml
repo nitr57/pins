@@ -1,0 +1,13 @@
+name: Build package pins-plugin-predictivefocus
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    uses: ./.github/workflows/build-single-package.yml
+    with:
+      package_key: plugin-predictivefocus
