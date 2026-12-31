@@ -19,7 +19,6 @@ using System.Threading;
 using System.Threading.Tasks;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
-using NINA.Astrometry;
 using NINA.Core.Locale;
 using NINA.Core.MyMessageBox;
 using NINA.Core.Utility;
@@ -33,6 +32,11 @@ namespace NINA.Equipment.Equipment.MyRotator {
     public partial class NitecrawlerRotator : BaseINPC, IRotator {
         private readonly IProfileService _profileService;
         private readonly int _uniqueId;
+
+        // Texts of this pins-only driver, kept here so that upstream's Locale.resx stays unchanged
+        private const string NotAvailableError = "Selected Nitecrawler rotator is not available. Please check connection and rescan for devices.";
+        private const string SyncPositionPrompt = "Set current position to sync position?";
+        private const string SyncFailedError = "The Nitecrawler did not take over the new position";
 
         public NitecrawlerRotator(int id, uint serial, IProfileService profileService) {
             Id = $"{serial}";
@@ -50,7 +54,7 @@ namespace NINA.Equipment.Equipment.MyRotator {
                 if (!TryGetStatus("get moving state", out var status)) {
                     return false;
                 }
-                return status.moving == 1;
+                return status.moving != 0;
             }
         }
 
@@ -73,7 +77,11 @@ namespace NINA.Equipment.Equipment.MyRotator {
                     mask = (uint)MASK_ROTATOR_REVERSE_DIRECTION,
                     reverseDirection = value ? 1 : 0
                 };
-                var err = SetRotatorConfig(_uniqueId, config);
+                var err = SetReverseDirection(config, out var positionLost);
+                if (positionLost) {
+                    LoseSync();
+                }
+
                 if (err != NC_ERROR_TYPE.NC_SUCCESS) {
                     // the getter reads the rotator again, so the change below shows the direction it kept
                     Logger.Error($"Nitecrawler failed to set the reverse direction to {value}: {err}");
@@ -83,6 +91,7 @@ namespace NINA.Equipment.Equipment.MyRotator {
                     }
                 }
 
+                RaisePropertyChanged(nameof(Position));
                 RaisePropertyChanged(nameof(Reverse));
             }
         }
@@ -97,20 +106,103 @@ namespace NINA.Equipment.Equipment.MyRotator {
             }
         }
 
-        private float offset = 0;
+        // Direction, offset and position belong together: whoever reads or changes more than one of them holds this lock.
+        // Only calls into the SDK are made meanwhile, nothing that shows a message, raises an event or disconnects.
+        // Halt never takes it.
+        private readonly object positionLock = new();
 
-        public float Position => AstroUtil.EuclidianModulus(MechanicalPosition + offset, 360);
+        // Sky angle minus mechanical angle. RotatorVM turns a target that is a hair outside the configured range by 90° or
+        // 180°, so no rest may come from rounding: all angles are multiples of AngleUnit, and a rotator that stands on the
+        // motor step for a given angle stands at that angle (see AngleOf).
+        private double offset = 0;
 
-        public float MechanicalPosition {
-            get {
-                if (!Connected) {
-                    return -1;
+        // 0.00006°, less than a tenth of a motor step. RotatorVM calculates with float, which is exact for these angles.
+        private const double AngleUnit = 1.0 / 16384;
+
+        // The mechanical angle of the last move or sync
+        private double givenPosition = 0;
+
+        // Counts what gives the angle of a running move another meaning
+        private int directionChanges = 0;
+
+        // Counts the disconnects: a move from before must not start after connecting again
+        private int disconnects = 0;
+
+        // The last position read. For a read that fails it is only good if the rotator has not moved since: RotatorVM
+        // calculates targets from the positions, and an outdated one would move the rotator to a wrong angle.
+        private double lastMechanicalPosition = -1;
+        private bool lastPositionIsCurrent = false;
+
+        public float Position => ReadPosition("get Position", out _, out var sky) ? sky : -1;
+
+        public float MechanicalPosition => ReadPosition("get Position", out var mechanical, out _) ? mechanical : -1;
+
+        /// <summary>
+        /// Reads both angles. If that fails, the last ones are returned as long as they still hold, otherwise it is tried
+        /// again until it succeeds or the failures end the connection.
+        /// </summary>
+        private bool ReadPosition(string context, out float mechanical, out float sky) {
+            for (var attempt = 0; attempt <= _maxConsecutiveCommErrors && Connected; attempt++) {
+                var read = TryGetStatus(context, out _);
+                lock (positionLock) {
+                    if (Connected && (read || lastPositionIsCurrent)) {
+                        mechanical = ToAngle(lastMechanicalPosition);
+                        sky = ToAngle(lastMechanicalPosition + offset);
+                        return true;
+                    }
                 }
-                if (!TryGetStatus("get Position", out var status)) {
-                    return -1;
-                }
-                return status.position;
+
+                Thread.Sleep(100);
             }
+
+            mechanical = sky = -1;
+            return false;
+        }
+
+        /// <summary>
+        /// Reads the status and remembers the position. The only place that does, so that both always match.
+        /// </summary>
+        private NC_ERROR_TYPE ReadStatus(out NC_ROTATOR_STATUS status) {
+            lock (positionLock) {
+                var err = GetRotatorStatus(_uniqueId, out status);
+                if (err == NC_ERROR_TYPE.NC_SUCCESS) {
+                    lastMechanicalPosition = AngleOf(status);
+                    lastPositionIsCurrent = status.moving == 0;
+                }
+                return err;
+            }
+        }
+
+        /// <summary>
+        /// As <see cref="ReadStatus"/>, tried a few times, for where a failure has to wait until the lock is released.
+        /// </summary>
+        private bool TryReadStatusLocked(out NC_ROTATOR_STATUS status) {
+            for (var attempt = 1; ; attempt++) {
+                if (ReadStatus(out status) == NC_ERROR_TYPE.NC_SUCCESS) {
+                    return true;
+                }
+                if (attempt == 2) {
+                    return false;
+                }
+                Thread.Sleep(200);
+            }
+        }
+
+        // The rotator stands on whole motor steps, for 30° at 29.99976°
+        private double AngleOf(NC_ROTATOR_STATUS status) {
+            var oneStep = status.stepsPerRevolution > 0 ? 360.0 / status.stepsPerRevolution : 0;
+            return Math.Abs(Math.IEEERemainder(status.position - givenPosition, 360)) <= oneStep ? givenPosition : RoundAngle(status.position);
+        }
+
+        private static double RoundAngle(double value) => Math.Round(value / AngleUnit) * AngleUnit;
+
+        private static double NormalizeOffset(double value) => Math.IEEERemainder(RoundAngle(value), 360);
+
+        // To [0, 360)
+        private static float ToAngle(double value) {
+            value -= 360 * Math.Floor(value / 360);
+            var angle = (float)value;
+            return angle < 360 ? angle : 0; // just below 360 is rounded up to it
         }
 
         /// <summary>
@@ -118,25 +210,104 @@ namespace NINA.Equipment.Equipment.MyRotator {
         /// read turned into a move by the wrong angle or a wrong sync offset, so a failed read is tried once more and then
         /// the move or sync is refused (as for the Wanderer).
         /// </summary>
-        private float ReadMechanicalPositionForMove() {
-            if (Connected && TryGetStatus("get Position", out var status)) {
-                return status.position;
+        private void ReadPositionForMove() {
+            if (Connected && TryGetStatus("get Position", out _)) {
+                return;
             }
 
             Thread.Sleep(200);
-            if (Connected && TryGetStatus("get Position", out status)) {
-                return status.position;
+            if (Connected && TryGetStatus("get Position", out _)) {
+                return;
             }
 
             throw new InvalidOperationException("Could not read the position of the Nitecrawler rotator");
         }
 
         public void Sync(float skyAngle) {
-            var mechanicalPosition = ReadMechanicalPositionForMove();
-            offset = skyAngle - mechanicalPosition;
+            ReadPositionForMove();
+            lock (positionLock) {
+                offset = NormalizeOffset(skyAngle - lastMechanicalPosition);
+                Logger.Debug($"Mechanical Position is {lastMechanicalPosition}° - Sync Position to Sky Angle {skyAngle}° using offset {offset}");
+            }
             RaisePropertyChanged(nameof(Position));
             Synced = true;
-            Logger.Debug($"Mechanical Position is {mechanicalPosition}° - Sync Position to Sky Angle {skyAngle}° using offset {offset}");
+        }
+
+        /// <summary>
+        /// Reversing turns the mechanical angle a into -a, but not the rotator: once synced, the sky angle stays what it is,
+        /// so the offset takes up the difference. This also holds while the rotator turns, as it needs only one reading.
+        /// </summary>
+        private NC_ERROR_TYPE SetReverseDirection(NC_ROTATOR_CONFIG config, out bool positionLost) {
+            positionLost = false;
+            lock (positionLock) {
+                var wasReversed = Reverse;
+                var err = SetRotatorConfig(_uniqueId, config);
+                if (err != NC_ERROR_TYPE.NC_SUCCESS || !Connected || (config.reverseDirection != 0) == wasReversed) {
+                    return err;
+                }
+
+                directionChanges++;
+                lastMechanicalPosition = -lastMechanicalPosition;
+                givenPosition = -givenPosition;
+                if (Synced) {
+                    if (TryReadStatusLocked(out _) || lastPositionIsCurrent) {
+                        offset = NormalizeOffset(offset - 2 * lastMechanicalPosition);
+                    } else {
+                        positionLost = true;
+                    }
+                }
+                return err;
+            }
+        }
+
+        /// <summary>
+        /// Gives the angle the rotator stands at a new mechanical value. Once synced, the sky angle stays what it is, so
+        /// the offset takes up the difference. This only works while the rotator stands still, otherwise nothing is changed.
+        /// </summary>
+        private NC_ERROR_TYPE SyncMechanicalPosition(float newPosition) {
+            NC_ERROR_TYPE err;
+            var positionLost = false;
+            lock (positionLock) {
+                if (startedMove != null) {
+                    return NC_ERROR_TYPE.NC_ERROR_INVALID_STATE;
+                }
+                if (!TryReadStatusLocked(out var status)) {
+                    return NC_ERROR_TYPE.NC_ERROR_COMMUNICATION;
+                }
+                if (status.moving != 0) {
+                    return NC_ERROR_TYPE.NC_ERROR_INVALID_STATE;
+                }
+
+                var before = lastMechanicalPosition;
+                lastPositionIsCurrent = false;
+                givenPosition = RoundAngle(newPosition);
+                err = RotatorSyncPosition(_uniqueId, newPosition);
+
+                // The rotator takes the angle in whole steps, and after a communication error it may or may not have
+                // taken it: what it reports now counts
+                if (err == NC_ERROR_TYPE.NC_SUCCESS || err == NC_ERROR_TYPE.NC_ERROR_COMMUNICATION) {
+                    var read = TryReadStatusLocked(out status) && status.moving == 0;
+                    if (!read && err == NC_ERROR_TYPE.NC_SUCCESS) {
+                        lastMechanicalPosition = givenPosition;
+                        lastPositionIsCurrent = true;
+                    }
+
+                    if (Synced && lastPositionIsCurrent) {
+                        offset = NormalizeOffset(offset + before - lastMechanicalPosition);
+                    }
+                    positionLost = Synced && !lastPositionIsCurrent;
+                }
+            }
+
+            if (positionLost) {
+                LoseSync();
+            }
+            return err;
+        }
+
+        private void LoseSync() {
+            Logger.Warning("Nitecrawler rotator position not readable, the rotator has to be synced again");
+            Synced = false;
         }
 
         private void DisconnectOnRemovedError() {
@@ -162,7 +333,7 @@ namespace NINA.Equipment.Equipment.MyRotator {
         /// should fall back to a safe value and the connection is only dropped on a confirmed removal.
         /// </summary>
         private bool TryGetStatus(string context, out NC_ROTATOR_STATUS status) {
-            var err = GetRotatorStatus(_uniqueId, out status);
+            var err = ReadStatus(out status);
             if (err == NC_ERROR_TYPE.NC_SUCCESS) {
                 System.Threading.Interlocked.Exchange(ref _consecutiveCommErrors, 0);
                 return true;
@@ -228,8 +399,13 @@ namespace NINA.Equipment.Equipment.MyRotator {
         [RelayCommand]
         public void ResetPosition() {
             if (MyMessageBox.Show(Loc.Instance["LblZwoResetZeroPositionPrompt"], "", System.Windows.MessageBoxButton.YesNo, System.Windows.MessageBoxResult.No) == System.Windows.MessageBoxResult.Yes) {
-                if (Position > 0) {
-                    RotatorSyncPosition(_uniqueId, 0);
+                if (MechanicalPosition > 0) {
+                    var err = SyncMechanicalPosition(0);
+                    if (err != NC_ERROR_TYPE.NC_SUCCESS) {
+                        Logger.Error($"Nitecrawler failed to sync the rotator to 0: {err}");
+                        Notification.ShowError(SyncFailedError);
+                    }
+
                     RaisePropertyChanged(nameof(Position));
                 }
             }
@@ -248,9 +424,14 @@ namespace NINA.Equipment.Equipment.MyRotator {
 
         [RelayCommand]
         public void SyncToPosition() {
-            if (MyMessageBox.Show(Loc.Instance["LblNitecrawlerSyncPositionPrompt"], "", System.Windows.MessageBoxButton.YesNo, System.Windows.MessageBoxResult.No) == System.Windows.MessageBoxResult.Yes) {
-                if (Position != SyncPosition) {
-                    RotatorSyncPosition(_uniqueId, SyncPosition);
+            if (MyMessageBox.Show(SyncPositionPrompt, "", System.Windows.MessageBoxButton.YesNo, System.Windows.MessageBoxResult.No) == System.Windows.MessageBoxResult.Yes) {
+                if (MechanicalPosition != SyncPosition) {
+                    var err = SyncMechanicalPosition(SyncPosition);
+                    if (err != NC_ERROR_TYPE.NC_SUCCESS) {
+                        Logger.Error($"Nitecrawler failed to sync the rotator to {SyncPosition}: {err}");
+                        Notification.ShowError(SyncFailedError);
+                    }
+
                     RaisePropertyChanged(nameof(Position));
                 }
             }
@@ -269,7 +450,7 @@ namespace NINA.Equipment.Equipment.MyRotator {
                     int[] ids = new int[NC_MAX_NUM];
                     var scanErr = ScanRotators(out var count, ids);
                     if (scanErr != NC_ERROR_TYPE.NC_SUCCESS || !ids.Take(count).Contains(_uniqueId)) {
-                        Notification.ShowError(Loc.Instance["LblNitecrawlerRotatorNotAvailableError"]);
+                        Notification.ShowError(NotAvailableError);
                         Logger.Error($"Selected Nitecrawler Rotator not available (disconnected?), scan result {scanErr}");
                         return false;
                     }
@@ -278,7 +459,14 @@ namespace NINA.Equipment.Equipment.MyRotator {
                     if (openErr == NC_ERROR_TYPE.NC_SUCCESS) {
                         DriverInfo = $"SDK: {DriverVersion}; FW: {GetFwVersionString()}";
 
-                        GetRotatorConfig(_uniqueId, out var config);
+                        // Opening read the position, so this only fails if the connection broke right after
+                        System.Threading.Interlocked.Exchange(ref _consecutiveCommErrors, 0);
+                        var statusErr = ReadStatus(out _);
+                        if (statusErr != NC_ERROR_TYPE.NC_SUCCESS) {
+                            Logger.Error($"Failed to read the position of the Nitecrawler Rotator: {statusErr}");
+                            RotatorClose(_uniqueId);
+                            return false;
+                        }
 
                         Connected = true;
                         return true;
@@ -302,16 +490,24 @@ namespace NINA.Equipment.Equipment.MyRotator {
                 return "Unknown";
             }
 
-            uint major = (version.firmware >> 24) & 0xFF;
-            uint minor = (version.firmware >> 16) & 0xFF;
-            uint patch = (version.firmware >> 8) & 0xFF;
-
-            return $"{major}.{minor}.{patch}";
+            return version.FirmwareVersion;
         }
 
         public void Disconnect() {
             // first: a status read failing during the close must not start a removal check that disconnects again
+            var wasConnected = Connected;
+            Interlocked.Increment(ref disconnects);
             Connected = false;
+            if (wasConnected) {
+                // closing the connection does not stop the motor, and nobody could stop it any more
+                Halt();
+                lock (positionLock) {
+                    if (latestMove is { Ended.Task.IsCompleted: false }) {
+                        // the move may have started the motor just after that; from now on it does not
+                        Halt();
+                    }
+                }
+            }
             try {
                 var err = RotatorClose(_uniqueId);
                 if (err != NC_ERROR_TYPE.NC_SUCCESS) {
@@ -325,6 +521,7 @@ namespace NINA.Equipment.Equipment.MyRotator {
         // Also runs from RotatorVM's cancellation callback, where an exception would escape into Cancel(): only logged,
         // without the removal check (a scan) that would hold up the cancellation
         public void Halt() {
+            lastPositionIsCurrent = false;
             try {
                 var err = RotatorStopMove(_uniqueId);
                 if (err != NC_ERROR_TYPE.NC_SUCCESS) {
@@ -338,41 +535,192 @@ namespace NINA.Equipment.Equipment.MyRotator {
         // a rotator that keeps reporting a move without its position changing for this long is blocked
         private static readonly TimeSpan MoveStallTimeout = TimeSpan.FromMinutes(3);
 
-        public async Task<bool> Move(float angle, CancellationToken ct) {
-            if(!Connected) {
-                return false;
-            }
+        // how far from the target the rotator may stop, and how often it may stand still elsewhere before the move failed
+        private const double MoveTolerance = 0.5;
+        private const int MaxStopsOffTarget = 3;
 
-            if (angle >= 360) {
-                angle = AstroUtil.EuclidianModulus(angle, 360);
-            }
-            if (angle <= -360) {
-                angle = AstroUtil.EuclidianModulus(angle, -360);
-            }
+        public Task<bool> Move(float angle, CancellationToken ct) {
+            return MoveToMechanical(() => lastMechanicalPosition + angle, false, ct, isRelative: true);
+        }
 
-            Logger.Debug($"Move relative by {angle}° - Mechanical Position reported by rotator {MechanicalPosition}° and offset {offset}");
+        public Task<bool> MoveAbsoluteMechanical(float targetPosition, CancellationToken ct) {
+            return MoveToMechanical(() => targetPosition, false, ct);
+        }
 
-            var err = RotatorMove(_uniqueId, angle);
-            if (err != NC_ERROR_TYPE.NC_SUCCESS) {
-                Logger.Error($"Nitecrawler failed to issue move command {err}");
-                throw new Exception($"Failed to move Rotator {err}");
+        public Task<bool> MoveAbsolute(float targetPosition, CancellationToken ct) {
+            return MoveToMechanical(() => targetPosition - offset, true, ct);
+        }
+
+        private sealed class RotatorMove {
+            public CancellationToken Token;
+            public bool ToSkyAngle;
+            public int Disconnects;
+            public int DirectionChanges;
+            public double Offset;
+            public readonly TaskCompletionSource Ended = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        }
+
+        // The latest move that was called, and the one the rotator was started for. A move may be called before the one it
+        // replaces has ended.
+        private RotatorMove latestMove;
+        private RotatorMove startedMove;
+
+        // Held to start a move, and to stop the rotator for one. Halt itself does not take it.
+        private readonly object moveLock = new();
+
+        /// <summary>
+        /// Moves to a mechanical angle and waits until the rotator stands there. Throws in every other case: RotatorVM does
+        /// not look at the result and would wait for the target without end.
+        /// </summary>
+        private async Task<bool> MoveToMechanical(Func<double> getTarget, bool toSkyAngle, CancellationToken ct, bool isRelative = false) {
+            var move = new RotatorMove { Token = ct, ToSkyAngle = toSkyAngle, Disconnects = Volatile.Read(ref disconnects) };
+            var earlier = Interlocked.Exchange(ref latestMove, move);
+            try {
+                if (!Connected) {
+                    throw new InvalidOperationException("The Nitecrawler rotator is not connected");
+                }
+
+                await WaitForEarlierMove(earlier, ct);
+
+                if (isRelative) {
+                    ReadPositionForMove();
+                }
+                var target = StartMove(move, getTarget);
+                await WaitUntilAt(move, target, ct);
+                return true;
+            } catch (OperationCanceledException) {
+                await StopMove(move);
+                throw;
+            } finally {
+                Interlocked.CompareExchange(ref startedMove, null, move);
+                move.Ended.SetResult();
             }
+        }
 
-            await CoreUtil.Wait(TimeSpan.FromMilliseconds(100), ct);
-            var (result, last) = await NativeMoveWait.WaitAsync(ReadMoveStatus, TimeSpan.FromMilliseconds(100), MoveStallTimeout, () => DateTime.UtcNow, ct);
-            if (result == MoveWaitResult.Stalled) {
+        /// <summary>
+        /// A cancelled move still stops the rotator, and one that has just arrived may yet be cancelled. That must not hit the
+        /// next move, so it goes first. One that still turns is not waited for: the SDK refuses the next move then.
+        /// </summary>
+        private async Task WaitForEarlierMove(RotatorMove earlier, CancellationToken ct) {
+            while (earlier is { Ended.Task.IsCompleted: false }) {
+                if (!earlier.Token.IsCancellationRequested && ReadStatus(out var status) == NC_ERROR_TYPE.NC_SUCCESS && status.moving != 0) {
+                    return;
+                }
+                await Task.WhenAny(earlier.Ended.Task, Task.Delay(100, ct));
+                ct.ThrowIfCancellationRequested();
+            }
+        }
+
+        private float StartMove(RotatorMove move, Func<double> getTarget) {
+            lock (moveLock) {
+                float target;
+                lock (positionLock) {
+                    if (!Connected || move.Disconnects != disconnects) {
+                        throw new InvalidOperationException("The Nitecrawler rotator was disconnected");
+                    }
+
+                    var angle = RoundAngle(getTarget());
+                    target = ToAngle(angle);
+                    givenPosition = angle;
+                    move.DirectionChanges = directionChanges;
+                    move.Offset = offset;
+                    lastPositionIsCurrent = false;
+                    Logger.Debug($"Move to mechanical position {target}° - last mechanical position {lastMechanicalPosition}° and offset {offset}");
+
+                    // RotatorVM calls Halt when the token is cancelled, but that may come before the move started, or not
+                    // at all if this method returns first
+                    move.Token.ThrowIfCancellationRequested();
+                    var err = RotatorMoveTo(_uniqueId, target);
+                    if (err == NC_ERROR_TYPE.NC_SUCCESS) {
+                        startedMove = move;
+                    }
+                    move.Token.ThrowIfCancellationRequested();
+                    if (err != NC_ERROR_TYPE.NC_SUCCESS) {
+                        Logger.Error($"Nitecrawler failed to issue move command {err}");
+                        throw new Exception($"Failed to move Rotator {err}");
+                    }
+                }
+                return target;
+            }
+        }
+
+        /// <summary>
+        /// Stops the rotator for a move that ends early, unless it already turns for another one, and waits until it
+        /// stands still: only then it takes the next move.
+        /// </summary>
+        private async Task StopMove(RotatorMove move) {
+            lock (moveLock) {
+                if (startedMove != move) {
+                    return;
+                }
                 Halt();
-                throw new Exception($"Nitecrawler rotator stopped: it reported moving for {MoveStallTimeout.TotalMinutes:F0} min without leaving {last.Position:F2}°");
             }
 
-            return true;
+            for (var polls = 0; polls < 20 && startedMove == move; polls++) {
+                if (ReadStatus(out var status) != NC_ERROR_TYPE.NC_SUCCESS || status.moving == 0) {
+                    return;
+                }
+                await Task.Delay(100);
+            }
+        }
+
+        private async Task WaitUntilAt(RotatorMove move, float target, CancellationToken ct) {
+            for (var stops = 1; ; stops++) {
+                await CoreUtil.Wait(TimeSpan.FromMilliseconds(100), ct);
+                MoveWaitResult result;
+                MoveStatus last;
+                try {
+                    (result, last) = await NativeMoveWait.WaitAsync(() => {
+                        ThrowIfTargetMoved(move);
+                        return ReadMoveStatus();
+                    }, TimeSpan.FromMilliseconds(100), MoveStallTimeout, () => DateTime.UtcNow, ct);
+                    ThrowIfTargetMoved(move);
+                } catch (TargetMovedException) {
+                    await StopMove(move);
+                    throw;
+                }
+
+                if (result == MoveWaitResult.Stalled) {
+                    await StopMove(move);
+                    throw new Exception($"Nitecrawler rotator stopped: it reported moving for {MoveStallTimeout.TotalMinutes:F0} min without leaving {last.Position:F2}°");
+                }
+
+                ct.ThrowIfCancellationRequested();
+                if (Math.Abs(Math.IEEERemainder(last.Position - target, 360)) <= MoveTolerance) {
+                    return;
+                }
+
+                if (stops >= MaxStopsOffTarget) {
+                    throw new Exception($"Nitecrawler rotator stopped at {last.Position:F2}° before it reached {target:F2}°");
+                }
+
+                // it may not have started yet
+                await CoreUtil.Wait(TimeSpan.FromSeconds(1), ct);
+            }
+        }
+
+        private sealed class TargetMovedException : Exception {
+            public TargetMovedException() : base("The Nitecrawler rotator was synced or reversed during the move") { }
+        }
+
+        /// <summary>
+        /// The motor goes where the target was when the move started. After a sync or Reverse that is another angle, which
+        /// RotatorVM would wait for without end.
+        /// </summary>
+        private void ThrowIfTargetMoved(RotatorMove move) {
+            lock (positionLock) {
+                if (move.DirectionChanges != directionChanges ||
+                    (move.ToSkyAngle && offset != move.Offset)) {
+                    throw new TargetMovedException();
+                }
+            }
         }
 
         private MoveStatus ReadMoveStatus() {
-            var err = GetRotatorStatus(_uniqueId, out var status);
+            var err = ReadStatus(out var status);
             if (err == NC_ERROR_TYPE.NC_SUCCESS) {
                 System.Threading.Interlocked.Exchange(ref _consecutiveCommErrors, 0);
-                return new MoveStatus(true, status.moving == 1, status.position);
+                return new MoveStatus(true, status.moving != 0, status.position);
             }
 
             if (err == NC_ERROR_TYPE.NC_ERROR_COMMUNICATION && HandleCommunicationError("move status poll")) {
@@ -385,24 +733,6 @@ namespace NINA.Equipment.Equipment.MyRotator {
             }
 
             throw new Exception($"Rotator error {err}");
-        }
-
-        public async Task<bool> MoveAbsoluteMechanical(float targetPosition, CancellationToken ct) {
-            if (!Connected) {
-                return false;
-            }
-
-            var movement = targetPosition - ReadMechanicalPositionForMove();
-            return await Move(movement, ct);
-        }
-
-        public async Task<bool> MoveAbsolute(float targetPosition, CancellationToken ct) {
-            if (!Connected) {
-                return false;
-            }
-
-            var position = AstroUtil.EuclidianModulus(ReadMechanicalPositionForMove() + offset, 360);
-            return await Move(targetPosition - position, ct);
         }
 
         #region Unsupported
