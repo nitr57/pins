@@ -16,6 +16,7 @@ Build shape from `NINA.Test.csproj`:
 The folder structure mirrors the production code areas being tested:
 
 - `AstrometryTest/`
+- `Benchmark/` (the star-field generator of `NINA.Benchmark`, whose sources `NINA.Test.csproj` links in)
 - `Autofocus/`
 - `Converters/`
 - `Database/`
@@ -62,6 +63,19 @@ The general pattern in this project is:
 - instantiate real production objects when the behavior under test is inside the object itself
 
 `INDI/FakeIndiServer.cs` is a loopback stand-in for `indiserver`: it records what the client sends and sends raw INDI XML, so INDI device adapters can be tested on the wire. `INDI/INDITelescopePulseGuideTest.cs` shows the setup and teardown; see the `NINA.INDI` architecture notes for why the test client must never be swapped back to null. A test client never writes driver start/stop commands to the machine's FIFO; `INDIClientDriverSharingTest.cs` receives them through `FifoCommandsForTests` and answers like indiserver.
+
+### Image Pipeline Equivalence
+
+`Image/Pipeline/` runs every image pipeline entry point (exposure data, statistics, render, debayer, stretch, star detection, the built-in autofocus, FITS/XISF/TIFF save and load) once under `ImagePipeline.Use(false)` (the upstream code) and once under `ImagePipeline.Use(true)` (the pins pipeline) and requires identical results: pixel bytes, every statistic, every detected star and the saved file bytes with only the write timestamps masked. The deviations are the upstream bugs that pins fixes, listed in `KnownUpstreamBugs`.
+
+- Each case names the pins stages it reaches (`PipelineStage`). `Equivalence` fails it if one of them did not run, so a silent fallback to the upstream code cannot pass as equivalent. Cases where the pins code hands the input to the upstream code on purpose name no stage.
+- Of the file formats, the legacy FITS writer and the TIFF writer, through `RenderBitmapSource`, run pins code. Saving with cfitsio or as XISF, loading, and turning flat arrays or bitmaps into image data have no hook yet: those cases compare upstream with upstream and stay as tripwires for future hooks.
+- A scenario builds its `PipelineTestEnvironment`, image data and rendered images inside the scope and returns a plain snapshot. Instances cache results and keep the pipeline they were created with, so sharing one between the two runs compares a cache with itself.
+- Inputs come from `SyntheticFrames`, a seeded star field and Bayer mosaic generator. Most star detection frames are wider than 1552 px, because only then does the detection resize, reduce noise and read the image scale; the 1280 px frames cover the path without these steps. The 1922 x 1202 frames leave tails in vectorised loops.
+- Tests that call `StarDetection.Detect` directly, as the built-in autofocus does, use `PerformanceModule.CreateStarDetection()`, the detection the application registers. A plain `new StarDetection()` runs the upstream code under both settings.
+- Star detection is compared through `StarDetectionTolerance.Current`, which is exact. Relax a named tolerance there only for an intended algorithm change, with the justification next to it.
+- `PerformanceModuleSetup` registers the pins pipeline for the whole suite, as `NINA/Program.cs` does for the application. `EquivalenceHarnessTest` changes the input on the pins side and checks that every snapshot reports it.
+- The 24 MP cases carry `[Category("Slow")]`; skip them with `--filter "FullyQualifiedName~NINA.Test.Image.Pipeline&TestCategory!=Slow"`.
 
 ## Test Performance
 

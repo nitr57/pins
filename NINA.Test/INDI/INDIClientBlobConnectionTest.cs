@@ -106,6 +106,88 @@ namespace NINA.Test.INDI {
         }
 
         [Test]
+        public async Task AnImage_ArrivesWithTheSameBytesOnBothConnections() {
+            var camera = await RegisterCameraAsync();
+            client.EnableBLOB(Camera);
+            var images = await server.NextConnectionAsync(Timeout);
+            var image = new byte[5_000_000];
+            new Random(1).NextBytes(image);
+
+            // The main connection reads it as XML, the image connection decodes it from the received bytes
+            main.Send(SetBlob(image));
+            await WaitUntilAsync(() => ImageOf(camera)?.Length == image.Length, "the image is applied from the main connection");
+            var fromMain = ImageOf(camera);
+
+            images.Send(SetBlob(image));
+            await WaitUntilAsync(() => ImageOf(camera) != fromMain, "the image is applied from the image connection");
+
+            Assert.That(fromMain.AsSpan().SequenceEqual(image), Is.True);
+            Assert.That(ImageOf(camera).AsSpan().SequenceEqual(image), Is.True);
+        }
+
+        [Test]
+        public async Task AnImageConnection_DecodesImagesWithoutReadingThemAsText() {
+            var camera = await RegisterCameraAsync();
+            client.EnableBLOB(Camera);
+            var images = await server.NextConnectionAsync(Timeout);
+            var image = new byte[5_000_000];
+            var xml = SetBlob(image);
+
+            long before = GC.GetTotalAllocatedBytes(precise: true);
+            images.Send(xml);
+            await WaitUntilAsync(() => ImageOf(camera)?.Length == image.Length, "the image is applied");
+            long allocated = GC.GetTotalAllocatedBytes(precise: true) - before;
+
+            // The image and the bytes sent here take 2.4 times its size, reading it as text takes more than 15 times
+            Assert.That(allocated, Is.LessThan(4 * image.Length));
+        }
+
+        [Test]
+        public async Task ImagesWithAWrongSize_StillArrive_AndSoDoesTheNextOne() {
+            var camera = await RegisterCameraAsync();
+            client.EnableBLOB(Camera);
+            var images = await server.NextConnectionAsync(Timeout);
+            var image = new byte[3_000_000];
+            var random = new Random(1);
+
+            foreach (int error in new[] { -1000, 1000, 0 }) {
+                random.NextBytes(image);
+                images.Send(SetBlob(image).Replace($"size=\"{image.Length}\"", $"size=\"{image.Length + error}\""));
+                await WaitUntilAsync(() => ImageOf(camera).AsSpan().SequenceEqual(image), $"the image with a size {error} bytes off is applied");
+            }
+        }
+
+        [Test]
+        public async Task AnImageItsDeviceFailsOn_DoesNotEndTheConnection() {
+            var camera = await RegisterCameraAsync(info => new FailingCamera(info));
+            client.EnableBLOB(Camera);
+            var images = await server.NextConnectionAsync(Timeout);
+
+            images.Send(SetBlob([1]) + SetBlob([1, 2]));
+
+            await WaitUntilAsync(() => ImageOf(camera)?.Length == 2, "the second image is applied");
+            Assert.That(images.Closed.IsCompleted, Is.False);
+        }
+
+        [Test]
+        public async Task ConnectionLostInTheMiddleOfAnImage_DropsIt_AndTheNextOneArrives() {
+            client.BlobConnectionMinLifetime = TimeSpan.Zero;
+            var camera = await RegisterCameraAsync();
+            client.EnableBLOB(Camera);
+            var images = await server.NextConnectionAsync(Timeout);
+            var xml = SetBlob(new byte[3_000_000]);
+
+            images.Send(xml[..(xml.Length / 2)]);
+            images.Close();
+
+            var reopened = await server.NextConnectionAsync(Timeout);
+            Assert.That(ImageOf(camera), Is.Empty, "half an image is not applied");
+            reopened.Send(SetBlob([1, 2, 3]));
+            await WaitUntilAsync(() => ImageOf(camera)?.Length > 0, "the next image is applied");
+            Assert.That(ImageOf(camera), Is.EqualTo(new byte[] { 1, 2, 3 }));
+        }
+
+        [Test]
         public async Task UpdatesOnTheMainConnection_DoNotWaitForAnImageStillArriving() {
             var camera = await RegisterCameraAsync();
             main.Send(DefGuideNs());
@@ -221,8 +303,17 @@ namespace NINA.Test.INDI {
             return count;
         }
 
-        private async Task<INDIDevice> RegisterCameraAsync() {
-            var create = Task.Run(() => new INDIDevice(new INDIDeviceInfo { Id = Camera, Name = Camera, Interface = DeviceInterface.CCD_INTERFACE }));
+        private sealed class FailingCamera(INDIDeviceInfo info) : INDIDevice(info) {
+            public override void OnBlobPropertyUpdated(INDIBlobProperty p) {
+                if (p.Blobs[0].Data.Length == 1) {
+                    throw new Exception("not this one");
+                }
+            }
+        }
+
+        private async Task<INDIDevice> RegisterCameraAsync(Func<INDIDeviceInfo, INDIDevice>? newCamera = null) {
+            newCamera ??= info => new INDIDevice(info);
+            var create = Task.Run(() => newCamera(new INDIDeviceInfo { Id = Camera, Name = Camera, Interface = DeviceInterface.CCD_INTERFACE }));
             // The new device asks for its properties and waits for CONNECTION.
             await main.WaitForAsync($"<getProperties version=\"1.7\" device=\"{Camera}\" />", Timeout);
             main.Send(

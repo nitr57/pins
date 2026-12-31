@@ -58,6 +58,7 @@ When a task touches "UI", confirm whether it means the WPF layer (usually not th
 - [`NINA.INDI/ARCHITECTURE.md`](NINA.INDI/ARCHITECTURE.md)
 - [`NINA.Mcp/ARCHITECTURE.md`](NINA.Mcp/ARCHITECTURE.md)
 - [`NINA.MGEN/ARCHITECTURE.md`](NINA.MGEN/ARCHITECTURE.md)
+- [`NINA.Performance/ARCHITECTURE.md`](NINA.Performance/ARCHITECTURE.md)
 - [`NINA.Platesolving/ARCHITECTURE.md`](NINA.Platesolving/ARCHITECTURE.md)
 - [`NINA.Plugin/ARCHITECTURE.md`](NINA.Plugin/ARCHITECTURE.md)
 - [`NINA.Profile/ARCHITECTURE.md`](NINA.Profile/ARCHITECTURE.md)
@@ -97,6 +98,8 @@ When a task touches "UI", confirm whether it means the WPF layer (usually not th
 
 - `NINA.Image`
   Image model, file formats, analysis, star detection, rendering helpers.
+- `NINA.Performance`
+  pins performance optimizations of the image pipeline, registered at startup into hooks in `NINA.Image`; the upstream code stays as the reference. (Not present in upstream NINA.)
 - `NINA.MGEN`
   Standalone MGEN2/MGEN3 transport/protocol library.
 - `NINA.Equipment`

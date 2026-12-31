@@ -463,6 +463,12 @@ namespace NINA.Equipment.Equipment.MyRotator {
                     }
                     var openErr = RotatorOpen(_uniqueId);
                     if (openErr == WR_ERROR_TYPE.WR_SUCCESS) {
+                        if (!RestoreReverse(_profileService.ActiveProfile.RotatorSettings.Reverse2)) {
+                            Notification.ShowError("WandererRotator connection error: the rotator did not accept the reverse direction of the profile");
+                            _ = RotatorClose(_uniqueId);
+                            return false;
+                        }
+
                         DriverInfo = $"SDK: {DriverVersion}; FW: {GetFwVersionString()}";
 
                         // Set overshoot settings from profile
@@ -483,6 +489,29 @@ namespace NINA.Equipment.Equipment.MyRotator {
                     return false;
                 }
             }, token);
+        }
+
+        // RotatorVM sets the profile's direction after connecting, too, but doesn't notice when the rotator refuses it:
+        // it then saves the direction the rotator kept to the profile, and every later move would turn the wrong way.
+        private bool RestoreReverse(bool reverse) {
+            WR_ERROR_TYPE err = WR_ERROR_TYPE.WR_SUCCESS;
+            for (int attempt = 0; attempt < 2; attempt++) {
+                if (RotatorGetConfig(_uniqueId, out var current) == WR_ERROR_TYPE.WR_SUCCESS && (current.reverseDirection != 0) == reverse) {
+                    return true;
+                }
+
+                WR_ROTATOR_CONFIG config = new() {
+                    mask = (uint)MASK_ROTATOR_REVERSE_DIRECTION,
+                    reverseDirection = reverse ? 1 : 0
+                };
+                err = RotatorSetConfig(_uniqueId, config);
+                if (err == WR_ERROR_TYPE.WR_SUCCESS) {
+                    return true;
+                }
+            }
+
+            Logger.Error($"WandererRotator not connected: it did not accept the profile's reverse direction ({reverse}): {err}");
+            return false;
         }
 
         // React to runtime changes of the active profile's rotator settings
@@ -557,15 +586,13 @@ namespace NINA.Equipment.Equipment.MyRotator {
 
         public void Halt() {
             try {
-                bool wasMoving = RotatorGetStatus(_uniqueId, out var status) == WR_ERROR_TYPE.WR_SUCCESS && status.moving == 1;
-
                 var err = RotatorStopMove(_uniqueId);
                 if (err != WR_ERROR_TYPE.WR_SUCCESS) {
                     Logger.Error($"WandererRotator failed to stop the rotator: {err}");
-                } else if (wasMoving) {
-                    // timed from after the stop was sent, when the SDK's own wait for the reply starts
-                    haltedMove = new HaltedMove(DateTime.UtcNow, status.position);
                 }
+
+                // timed from after the stop was sent, when the SDK's own wait for the reply starts
+                lastHalt = new HaltTime(DateTime.UtcNow);
             } catch (Exception ex) {
                 Logger.Error($"WandererRotator Halt crashed: {ex}");
                 OnCommunicationError();
@@ -575,30 +602,44 @@ namespace NINA.Equipment.Equipment.MyRotator {
         // How far the end of a move may be from start + angle (RotatorVM waits for 1° of the target)
         private const double MoveEndToleranceDegrees = 1.0;
 
-        // A running move Halt stopped: the SDK reports the rotator stopped at once, but updates its position only when
-        // its listener reads the stop reply (WandererRotatorProtocol.cpp, kStopReplyTimeoutMs). A move started right
-        // after (ninaAPI cancels the running move and starts the next) would otherwise read the position from before
-        // the stop. The SDK waits 3 s for the reply, then stops and queries the rotator again, hence the margin; a halt
-        // before the motor moved leaves the position unchanged and costs the whole wait.
-        private sealed record HaltedMove(DateTime At, float Position);
+        // After a stop the SDK (1.7.0 and newer) reports the rotator as moving until it knows where it stopped. A move
+        // started right after (ninaAPI cancels the running move and starts the next) must wait for that: calculated from
+        // the position before the stop, it would end in the wrong place.
+        private sealed record HaltTime(DateTime At);
 
-        private static readonly TimeSpan StopReplyTimeout = TimeSpan.FromSeconds(5);
-        private volatile HaltedMove haltedMove;
+        // The SDK waits 3 s for the rotator to answer the stop, then stops and queries it again (about 6 s)
+        private static readonly TimeSpan StopPositionTimeout = TimeSpan.FromSeconds(15);
+        private HaltTime lastHalt;
 
         private async Task WaitForStopPositionAsync(CancellationToken ct) {
-            if (haltedMove is not { } halted) {
+            if (Volatile.Read(ref lastHalt) is not { } halt) {
                 return;
             }
 
-            while (DateTime.UtcNow - halted.At < StopReplyTimeout) {
-                if (RotatorGetStatus(_uniqueId, out var status) == WR_ERROR_TYPE.WR_SUCCESS && status.position != halted.Position) {
-                    break;
-                }
-
-                await CoreUtil.Wait(TimeSpan.FromMilliseconds(100), ct);
+            if (!await WaitUntilStoppedAsync(ReadMoveStatus, halt.At + StopPositionTimeout, TimeSpan.FromMilliseconds(100), () => DateTime.UtcNow, ct)) {
+                Logger.Error("WandererRotator did not report where it stopped, not moving it");
+                throw new RotatorErrorException("Rotator did not report where it stopped");
             }
 
-            haltedMove = null;
+            // unless it was halted once more in the meantime
+            Interlocked.CompareExchange(ref lastHalt, null, halt);
+        }
+
+        /// <summary>Waits until the rotator reports that it stopped. Reads the status at least once; false after <paramref name="deadline"/>.</summary>
+        internal static async Task<bool> WaitUntilStoppedAsync(Func<MoveStatus> readStatus, DateTime deadline, TimeSpan pollInterval, Func<DateTime> utcNow, CancellationToken ct) {
+            while (true) {
+                ct.ThrowIfCancellationRequested();
+
+                if (readStatus() is { Read: true, Moving: false }) {
+                    return true;
+                }
+
+                if (utcNow() >= deadline) {
+                    return false;
+                }
+
+                await CoreUtil.Wait(pollInterval, ct);
+            }
         }
 
         /// <summary>How far <paramref name="end"/> is from <paramref name="start"/> + <paramref name="angle"/>, in degrees (0..180).</summary>
@@ -628,6 +669,7 @@ namespace NINA.Equipment.Equipment.MyRotator {
                 Logger.Debug($"Move relative by {angle}° - Mechanical Position reported by rotator {MechanicalPosition}° and offset {offset}");
 
                 await WaitForStopPositionAsync(ct);
+                ct.ThrowIfCancellationRequested();
 
                 // the SDK's position of the same frame as the one the move ends at (null when it can't be read)
                 float? startPosition = RotatorGetStatus(_uniqueId, out var before) == WR_ERROR_TYPE.WR_SUCCESS ? before.position : null;
@@ -637,6 +679,12 @@ namespace NINA.Equipment.Equipment.MyRotator {
                     Logger.Error($"WandererRotator failed to issue move command {err}");
                     if (err == WR_ERROR_TYPE.WR_ERROR_COMMUNICATION) {
                         OnCommunicationError();
+                    }
+
+                    // Halted while the SDK was about to start the move. No Halt here, nothing was started
+                    if (err == WR_ERROR_TYPE.WR_ERROR_CANCELLED && ct.IsCancellationRequested) {
+                        Logger.Info("WandererRotator Move cancelled by user before it started");
+                        return false;
                     }
 
                     throw new RotatorErrorException($"Failed to move Rotator {err}");

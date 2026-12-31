@@ -24,6 +24,7 @@ using NINA.Equipment.Model;
 using NINA.Equipment.Utility;
 using NINA.Image.ImageData;
 using NINA.Image.Interfaces;
+using NINA.Image.Pipeline;
 using NINA.Profile.Interfaces;
 using System;
 using System.Collections.Generic;
@@ -676,7 +677,8 @@ namespace NINA.Equipment.Equipment.MyCamera {
                             metaData.Image.ExposureTime = LastExposureDuration ?? double.NaN;
                         }
 
-                        return exposureDataFactory.CreateFlipped2DExposureData(
+                        return ImagePipeline.CreateFlipped2DExposureData(
+                            exposureDataFactory,
                             flipped2DArray: (Array)ImageArray,
                             bitDepth: BitDepth,
                             isBayered: SensorType != SensorType.Monochrome,
