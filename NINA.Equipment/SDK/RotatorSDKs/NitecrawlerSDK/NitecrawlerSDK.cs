@@ -42,7 +42,7 @@ namespace Nitecrawler {
         public const int MASK_DEVICE_VOLTAGE_OFFSET = 1 << 2;
         public const int MASK_DEVICE_ENCODERS = 1 << 3;
         public const int MASK_DEVICE_FLIP_DISPLAY = 1 << 4;
-        public const int MASK_DEVICE_ALL = 1 << 8;
+        public const int MASK_DEVICE_ALL = 0x1F;
 
         // Configuration masks for focuser
         public const int MASK_FOCUSER_MAX_STEP = 1 << 0;
@@ -51,12 +51,12 @@ namespace Nitecrawler {
         public const int MASK_FOCUSER_REVERSE_DIRECTION = 1 << 3;
         public const int MASK_FOCUSER_STEP_RATE = 1 << 4;
         public const int MASK_FOCUSER_TEMPERATURE_OFFSET = 1 << 5;
-        public const int MASK_FOCUSER_ALL = 1 << 8;
+        public const int MASK_FOCUSER_ALL = 0x3F;
 
         // Configuration masks for rotator
         public const int MASK_ROTATOR_REVERSE_DIRECTION = 1 << 0;
         public const int MASK_ROTATOR_STEP_RATE = 1 << 1;
-        public const int MASK_ROTATOR_ALL = 1 << 8;
+        public const int MASK_ROTATOR_ALL = 0x03;
 
         /// <summary>
         /// Error types returned by SDK functions
@@ -75,8 +75,10 @@ namespace Nitecrawler {
         /// </summary>
         [StructLayout(LayoutKind.Sequential)]
         public struct NC_VERSION {
-            public uint firmware;   // Nitecrawler firmware version
+            public uint firmware;   // Nitecrawler firmware version, major * 100 + minor
             public uint serial;     // Nitecrawler serial
+
+            public readonly string FirmwareVersion => $"{firmware / 100}.{firmware % 100}";
         }
 
         /// <summary>
@@ -97,7 +99,7 @@ namespace Nitecrawler {
         /// </summary>
         [StructLayout(LayoutKind.Sequential)]
         public struct NC_DEVICE_STATUS {
-            public int dcPower;                 // Current DC power in 0.1V unit
+            public float voltage;               // Current DC voltage in V
         }
 
         /// <summary>
@@ -223,7 +225,7 @@ namespace Nitecrawler {
         private static extern NC_ERROR_TYPE NCRotatorFindHome(int id);
 
         [DllImport(DLLNAME, SetLastError = true)]
-        private static extern NC_ERROR_TYPE NCRotatorSyncPosition(int id, int position);
+        private static extern NC_ERROR_TYPE NCRotatorSyncPosition(int id, float angle);
 
         [DllImport(DLLNAME, SetLastError = true)]
         private static extern NC_ERROR_TYPE NCRotatorMove(int id, float angle);
@@ -310,7 +312,7 @@ namespace Nitecrawler {
         }
 
         public static NC_ERROR_TYPE RotatorFindHome(int id) => NCRotatorFindHome(id);
-        public static NC_ERROR_TYPE RotatorSyncPosition(int id, int position) => NCRotatorSyncPosition(id, position);
+        public static NC_ERROR_TYPE RotatorSyncPosition(int id, float angle) => NCRotatorSyncPosition(id, angle);
         public static NC_ERROR_TYPE RotatorMove(int id, float angle) => NCRotatorMove(id, angle);
         public static NC_ERROR_TYPE RotatorMoveTo(int id, float angle) => NCRotatorMoveTo(id, angle);
         public static NC_ERROR_TYPE RotatorStopMove(int id) => NCRotatorStopMove(id);

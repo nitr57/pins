@@ -32,6 +32,12 @@ namespace NINA.Equipment.Equipment.MyFocuser {
     public partial class NitecrawlerFocuser : BaseINPC, IFocuser, IFocuserReportsMoveEnd {
         private readonly IProfileService _profileService;
         private readonly int _uniqueId;
+
+        // Texts of this pins-only driver, kept here so that upstream's Locale.resx stays unchanged
+        private const string NotAvailableError = "Selected Nitecrawler focuser is not available. Please check connection and rescan for devices.";
+        private const string SyncPositionPrompt = "Set current position to sync position?";
+        private const string SyncFailedError = "The Nitecrawler did not take over the new position";
+
         // a move that ends without progress is sent again for this long; also how long a move may report moving without
         // the position changing before it counts as blocked (the Nitecrawler moves slowly over long distances)
         private readonly static TimeSpan _sameFocuserPositionTimeout = TimeSpan.FromMinutes(3);
@@ -52,7 +58,7 @@ namespace NINA.Equipment.Equipment.MyFocuser {
                 if (!TryGetStatus("get moving state", out var status)) {
                     return false;
                 }
-                return status.moving == 1;
+                return status.moving != 0;
             }
         }
 
@@ -90,16 +96,62 @@ namespace NINA.Equipment.Equipment.MyFocuser {
         public bool CanReverse => false;
         public bool Reverse { get => false; set { } }
 
+        // The last position read. For a read that fails while the connection is kept it is only good if the focuser has not
+        // moved since: FocuserVM calculates relative and temperature moves from Position, and an outdated one, or the -1 of
+        // a failed read, would move the focuser to a wrong place.
+        private int lastPosition = -1;
+        private bool lastPositionIsCurrent = false;
+
+        // Reads the status and remembers the position. Moves and syncs hold the lock as well, so that a status read before
+        // them does not count as current after them. Nothing else than calls into the SDK is done with it.
+        private readonly object positionLock = new();
+
+        private NC_ERROR_TYPE ReadStatus(out NC_FOCUSER_STATUS status) {
+            lock (positionLock) {
+                var err = GetFocuserStatus(_uniqueId, out status);
+                if (err == NC_ERROR_TYPE.NC_SUCCESS) {
+                    lastPosition = status.position;
+                    lastPositionIsCurrent = status.moving == 0;
+                }
+                return err;
+            }
+        }
+
         public int Position {
             get {
-                if (!Connected) {
-                    return -1;
+                // Without a position that still holds, it is tried again until it succeeds or the failures end the
+                // connection
+                for (var attempt = 0; attempt <= _maxConsecutiveCommErrors && Connected; attempt++) {
+                    if (TryGetStatus("get Position", out var status)) {
+                        return status.position;
+                    }
+                    lock (positionLock) {
+                        if (Connected && lastPositionIsCurrent) {
+                            return lastPosition;
+                        }
+                    }
+
+                    Thread.Sleep(100);
                 }
-                if (!TryGetStatus("get Position", out var status)) {
-                    return -1;
-                }
-                return status.position;
+
+                return -1;
             }
+        }
+
+        /// <summary>
+        /// The status a move is based on: tried once more if the read fails, then the move is refused.
+        /// </summary>
+        private async Task<NC_FOCUSER_STATUS> ReadStatusForMove(CancellationToken ct) {
+            if (Connected && TryGetStatus("get Position", out var status)) {
+                return status;
+            }
+
+            await CoreUtil.Wait(TimeSpan.FromMilliseconds(200), ct);
+            if (Connected && TryGetStatus("get Position", out status)) {
+                return status;
+            }
+
+            throw new InvalidOperationException("Could not read the position of the Nitecrawler focuser");
         }
 
         private void DisconnectOnRemovedError() {
@@ -125,7 +177,7 @@ namespace NINA.Equipment.Equipment.MyFocuser {
         /// should fall back to a safe value and the connection is only dropped on a confirmed removal.
         /// </summary>
         private bool TryGetStatus(string context, out NC_FOCUSER_STATUS status) {
-            var err = GetFocuserStatus(_uniqueId, out status);
+            var err = ReadStatus(out status);
             if (err == NC_ERROR_TYPE.NC_SUCCESS) {
                 System.Threading.Interlocked.Exchange(ref _consecutiveCommErrors, 0);
                 return true;
@@ -232,9 +284,34 @@ namespace NINA.Equipment.Equipment.MyFocuser {
         public void ResetPosition() {
             if (MyMessageBox.Show(Loc.Instance["LblZwoResetZeroPositionPrompt"], "", System.Windows.MessageBoxButton.YesNo, System.Windows.MessageBoxResult.No) == System.Windows.MessageBoxResult.Yes) {
                 if (Position > 0) {
-                    FocuserSyncPosition(_uniqueId, 0);
+                    var err = Sync(0);
+                    if (err != NC_ERROR_TYPE.NC_SUCCESS) {
+                        Logger.Error($"Nitecrawler failed to sync the focuser to 0: {err}");
+                        Notification.ShowError(SyncFailedError);
+                    }
+
                     RaisePropertyChanged(nameof(Position));
                 }
+            }
+        }
+
+        /// <summary>
+        /// Gives the position the focuser stands at a new value. Refused during a move, also when it is just about to end:
+        /// the move would start again for its target, which is another place after the sync.
+        /// </summary>
+        private NC_ERROR_TYPE Sync(int position) {
+            lock (positionLock) {
+                if (movesRunning > 0) {
+                    return NC_ERROR_TYPE.NC_ERROR_INVALID_STATE;
+                }
+
+                lastPositionIsCurrent = false; // after an error the focuser may have taken it over nevertheless
+                var err = FocuserSyncPosition(_uniqueId, position);
+                if (err == NC_ERROR_TYPE.NC_SUCCESS) {
+                    lastPosition = position;
+                    lastPositionIsCurrent = true;
+                }
+                return err;
             }
         }
 
@@ -251,9 +328,14 @@ namespace NINA.Equipment.Equipment.MyFocuser {
 
         [RelayCommand]
         public void SyncToPosition() {
-            if (MyMessageBox.Show(Loc.Instance["LblNitecrawlerSyncPositionPrompt"], "", System.Windows.MessageBoxButton.YesNo, System.Windows.MessageBoxResult.No) == System.Windows.MessageBoxResult.Yes) {
+            if (MyMessageBox.Show(SyncPositionPrompt, "", System.Windows.MessageBoxButton.YesNo, System.Windows.MessageBoxResult.No) == System.Windows.MessageBoxResult.Yes) {
                 if (Position != SyncPosition) {
-                    FocuserSyncPosition(_uniqueId, SyncPosition);
+                    var err = Sync(SyncPosition);
+                    if (err != NC_ERROR_TYPE.NC_SUCCESS) {
+                        Logger.Error($"Nitecrawler failed to sync the focuser to {SyncPosition}: {err}");
+                        Notification.ShowError(SyncFailedError);
+                    }
+
                     RaisePropertyChanged(nameof(Position));
                 }
             }
@@ -282,7 +364,7 @@ namespace NINA.Equipment.Equipment.MyFocuser {
             int[] ids = new int[NC_MAX_NUM];
             var scanErr = ScanFocusers(out var count, ids);
             if (scanErr != NC_ERROR_TYPE.NC_SUCCESS || !ids.Take(count).Contains(_uniqueId)) {
-                Notification.ShowError(Loc.Instance["LblNitecrawlerFocuserNotAvailableError"]);
+                Notification.ShowError(NotAvailableError);
                 Logger.Error($"Selected Nitecrawler focuser not available (disconnected?), scan result {scanErr}");
                 return false;
             }
@@ -306,6 +388,15 @@ namespace NINA.Equipment.Equipment.MyFocuser {
 
                 RaisePropertyChanged(nameof(MaxStep));
 
+                // Position needs a first value, and a focuser that does not answer is not connected
+                System.Threading.Interlocked.Exchange(ref _consecutiveCommErrors, 0);
+                var statusErr = ReadStatus(out _);
+                if (statusErr != NC_ERROR_TYPE.NC_SUCCESS) {
+                    Logger.Error($"Failed to read the position of the Nitecrawler focuser: {statusErr}");
+                    FocuserClose(_uniqueId);
+                    return false;
+                }
+
                 Connected = true;
                 return true;
             } else {
@@ -322,16 +413,23 @@ namespace NINA.Equipment.Equipment.MyFocuser {
                 return "Unknown";
             }
 
-            uint major = (version.firmware >> 24) & 0xFF;
-            uint minor = (version.firmware >> 16) & 0xFF;
-            uint patch = (version.firmware >> 8) & 0xFF;
-
-            return $"{major}.{minor}.{patch}";
+            return version.FirmwareVersion;
         }
 
         public void Disconnect() {
             // first: a status read failing during the close must not start a removal check that disconnects again
+            var wasConnected = Connected;
             Connected = false;
+            if (wasConnected) {
+                // closing the connection does not stop the motor, and nobody could stop it any more
+                Halt();
+                lock (positionLock) {
+                    if (movesRunning > 0) {
+                        // the move may have started the motor just after that; from now on it does not
+                        Halt();
+                    }
+                }
+            }
             try {
                 var err = FocuserClose(_uniqueId);
                 if (err != NC_ERROR_TYPE.NC_SUCCESS) {
@@ -345,6 +443,9 @@ namespace NINA.Equipment.Equipment.MyFocuser {
         // Also runs from FocuserVM's cancellation callback, where an exception would escape into Cancel(): only logged,
         // without the removal check (a scan) that would hold up the cancellation
         public void Halt() {
+            Interlocked.Increment(ref haltsRunning);
+            Interlocked.Increment(ref haltCount);
+            lastPositionIsCurrent = false;
             try {
                 var err = FocuserStopMove(_uniqueId);
                 if (err != NC_ERROR_TYPE.NC_SUCCESS) {
@@ -352,16 +453,88 @@ namespace NINA.Equipment.Equipment.MyFocuser {
                 }
             } catch (Exception ex) {
                 Logger.Error($"Nitecrawler focuser Halt crashed: {ex}");
+            } finally {
+                Interlocked.Decrement(ref haltsRunning);
             }
         }
 
+        // A move ends once Halt was called after it: it must not start the motor again. Disconnect calls Halt as well, so
+        // that a move from before does not go on after connecting again.
+        private int haltCount = 0;
+        private int haltsRunning = 0;
+
+        /// <summary>
+        /// Ends a move after a Halt. FocuserVM calls Halt from the callback of its token, a moment before the token given to
+        /// the move is cancelled: that is waited for, as only a cancelled move is no error.
+        /// </summary>
+        private async Task ThrowIfHalted(int haltsBefore, CancellationToken ct) {
+            if (Volatile.Read(ref haltCount) == haltsBefore) {
+                return;
+            }
+
+            while (Volatile.Read(ref haltsRunning) > 0) {
+                await CoreUtil.Wait(TimeSpan.FromMilliseconds(50), ct);
+            }
+            await CoreUtil.Wait(TimeSpan.FromMilliseconds(500), ct);
+            throw new Exception("The Nitecrawler focuser was stopped during the move");
+        }
+
+        // guarded by positionLock
+        private int movesRunning = 0;
+
         public async Task Move(int position, CancellationToken ct, int waitInMs = 1000) {
-            var lastPosition = int.MinValue;
-            int samePositionCount = 0;
+            var haltsBefore = Volatile.Read(ref haltCount);
+            lock (positionLock) {
+                movesRunning++;
+            }
+            try {
+                await MoveCore(position, haltsBefore, ct);
+            } catch (OperationCanceledException) when (Volatile.Read(ref haltCount) == haltsBefore) {
+                // FocuserVM does not call Halt when a move takes longer than its limit of 10 minutes
+                Halt();
+                throw;
+            } finally {
+                lock (positionLock) {
+                    movesRunning--;
+                }
+            }
+        }
+
+        private async Task MoveCore(int position, int haltsBefore, CancellationToken ct) {
+            var previousPosition = int.MinValue;
             var lastMovementTime = DateTime.Now;
-            while (position != Position && !ct.IsCancellationRequested) {
-                // Issue move command
-                var err = FocuserMoveTo(_uniqueId, position);
+            while (!ct.IsCancellationRequested) {
+                // At the target only when it stands still there, it may just be passing
+                var current = await ReadStatusForMove(ct);
+                await ThrowIfHalted(haltsBefore, ct);
+                if (current.position == position && current.moving == 0) {
+                    return;
+                }
+
+                // Issue move command. FocuserVM calls Halt when the token is cancelled. If that happened before the move
+                // started, it stopped nothing.
+                ct.ThrowIfCancellationRequested();
+                NC_ERROR_TYPE err;
+                bool halted;
+                lock (positionLock) {
+                    if (!Connected) {
+                        throw new Exception("The Nitecrawler focuser is not connected");
+                    }
+                    if (Volatile.Read(ref haltCount) != haltsBefore) {
+                        continue; // ends above
+                    }
+
+                    lastPositionIsCurrent = false;
+                    err = FocuserMoveTo(_uniqueId, position);
+                    halted = Volatile.Read(ref haltCount) != haltsBefore;
+                    if (halted || ct.IsCancellationRequested) {
+                        Halt(); // the one before may have come too early
+                    }
+                }
+                ct.ThrowIfCancellationRequested();
+                if (halted) {
+                    await ThrowIfHalted(haltsBefore, ct);
+                }
                 if (err != NC_ERROR_TYPE.NC_SUCCESS) {
                     Logger.Error($"Nitecrawler failed to issue move command {err}");
                     throw new Exception($"Failed to move focuser {err}");
@@ -376,11 +549,10 @@ namespace NINA.Equipment.Equipment.MyFocuser {
 
                 await CoreUtil.Wait(TimeSpan.FromMilliseconds(100), ct);
 
-                if (lastPosition == Position) {
-                    ++samePositionCount;
+                if (previousPosition == Position) {
                     var samePositionTime = DateTime.Now - lastMovementTime;
                     if (samePositionTime >= _sameFocuserPositionTimeout) {
-                        throw new Exception($"Focuser stuck at position {lastPosition} beyond {_sameFocuserPositionTimeout} timeout");
+                        throw new Exception($"Focuser stuck at position {previousPosition} beyond {_sameFocuserPositionTimeout} timeout");
                     }
 
                     // Make sure we wait in between Move requests when no progress is being made
@@ -390,15 +562,15 @@ namespace NINA.Equipment.Equipment.MyFocuser {
                     lastMovementTime = DateTime.Now;
                 }
 
-                lastPosition = (int)last.Position;
+                previousPosition = (int)last.Position;
             }
         }
 
         private MoveStatus ReadMoveStatus() {
-            var err = GetFocuserStatus(_uniqueId, out var status);
+            var err = ReadStatus(out var status);
             if (err == NC_ERROR_TYPE.NC_SUCCESS) {
                 System.Threading.Interlocked.Exchange(ref _consecutiveCommErrors, 0);
-                return new MoveStatus(true, status.moving == 1, status.position);
+                return new MoveStatus(true, status.moving != 0, status.position);
             }
 
             if (err == NC_ERROR_TYPE.NC_ERROR_COMMUNICATION && HandleCommunicationError("move status poll")) {
