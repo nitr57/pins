@@ -413,6 +413,23 @@ namespace NINA.Test.Equipment.OnStepX {
         }
 
         [Test]
+        public async Task SlewToCoordinates_Arrived_LogsHowFarFromTheTarget() {
+            var port = FakeOnStepXPort.Umi17S()
+                .On(":Sr05:00:00.0000#", "1")
+                .On(":Sd+20*00:00.000#", "1")
+                .On(":MS#", "0")
+                .On(":GRH#", "05:00:00.0000#")
+                .On(":GDH#", "+20*00:12.500#");
+            var (telescope, _) = await Connected(port);
+            port.On(":GU#", Tracking, TrackingAndSlewing, Tracking);
+
+            var log = await CaptureLog(() =>
+                telescope.SlewToCoordinates(new Coordinates(Angle.ByHours(5), Angle.ByDegree(20), Epoch.JNOW), CancellationToken.None));
+
+            Assert.That(log, Has.Some.Contains("goto ended 12.5\" from the target"));
+        }
+
+        [Test]
         public async Task SlewToCoordinates_UnansweredGotoThatRuns_GoesOn() {
             // a lost :MS# reply (USB hang) while the controller started the goto: the status decides, as for :hP#
             var port = FakeOnStepXPort.Umi17S()
@@ -461,6 +478,120 @@ namespace NINA.Test.Equipment.OnStepX {
                 Throws.InvalidOperationException.With.Message.Contains("no reply to :MS#"));
             Assert.That(port.Written.Skip(port.Written.IndexOf(":MS#")), Does.Contain(":Q#"), "a goto that starts late is stopped");
             Assert.That(telescope.TargetCoordinates, Is.Null);
+        }
+
+        [Test]
+        public async Task SlewToCoordinates_UnansweredGotoNearTheTarget_DoesNotCountAsArrived() {
+            // half a degree away, as before a centering correction: a lost :MS# must not pass for an arrival
+            var port = FakeOnStepXPort.Umi17S()
+                .On(":Sr05:00:00.0000#", "1")
+                .On(":Sd+20*00:00.000#", "1")
+                .On(":MS#", (string?)null)
+                .On(":GR#", "05:00:00#")
+                .On(":GD#", "+20*30:00#");
+            var (telescope, _) = await Connected(port);
+            port.On(":GU#", Tracking);
+            telescope.UnansweredGotoStartTimeout = TimeSpan.FromSeconds(1);
+
+            Assert.That(async () => await telescope.SlewToCoordinates(new Coordinates(Angle.ByHours(5), Angle.ByDegree(20), Epoch.JNOW), CancellationToken.None),
+                Throws.InvalidOperationException.With.Message.Contains("no reply to :MS#"));
+            Assert.That(port.Written, Does.Contain(":Q#"));
+        }
+
+        [Test]
+        public async Task SlewToCoordinates_WhileAPulseRuns_WaitsAndTriesAgain() {
+            // Goto::validate answers 8 during any guide motion; a pulse or a braking move ends by itself
+            var port = FakeOnStepXPort.Umi17S()
+                .On(":Sr05:00:00.0000#", "1")
+                .On(":Sd+20*00:00.000#", "1")
+                .On(":MS#", "8", "8", "0")
+                .On(":GR#", "05:00:00#")
+                .On(":GD#", "+20*00:00#");
+            var (telescope, _) = await Connected(port);
+            port.On(":GU#", Tracking, "NpGEW260#", "NpGEW260#", Tracking);
+
+            bool done = await telescope.SlewToCoordinates(new Coordinates(Angle.ByHours(5), Angle.ByDegree(20), Epoch.JNOW), CancellationToken.None);
+
+            Assert.That(done, Is.True);
+            Assert.That(port.Written.Count(c => c == ":MS#"), Is.EqualTo(3), "the second refusal is a brake that no flag shows");
+            Assert.That(port.Written, Has.None.EqualTo(":Q#"));
+        }
+
+        [Test]
+        public async Task SlewToCoordinates_MotionThatDoesNotEnd_Throws() {
+            var port = FakeOnStepXPort.Umi17S()
+                .On(":Sr05:00:00.0000#", "1")
+                .On(":Sd+20*00:00.000#", "1")
+                .On(":MS#", "8");
+            var (telescope, _) = await Connected(port);
+            port.On(":GU#", ManualMove);
+            telescope.GotoStandstillTimeout = TimeSpan.FromSeconds(0.5);
+
+            Assert.That(async () => await telescope.SlewToCoordinates(new Coordinates(Angle.ByHours(5), Angle.ByDegree(20), Epoch.JNOW), CancellationToken.None),
+                Throws.InvalidOperationException.With.Message.Contains("already in motion"));
+        }
+
+        [Test]
+        public async Task SlewToCoordinates_CancelledWhileWaitingForStandstill_StopsTheMount() {
+            var port = FakeOnStepXPort.Umi17S()
+                .On(":Sr05:00:00.0000#", "1")
+                .On(":Sd+20*00:00.000#", "1")
+                .On(":MS#", "8");
+            var (telescope, _) = await Connected(port);
+            port.On(":GU#", ManualMove);
+            using var cancel = new CancellationTokenSource(TimeSpan.FromMilliseconds(500));
+
+            Assert.That(async () => await telescope.SlewToCoordinates(new Coordinates(Angle.ByHours(5), Angle.ByDegree(20), Epoch.JNOW), cancel.Token),
+                Throws.InstanceOf<OperationCanceledException>());
+            Assert.That(port.Written, Does.Contain(":Q#"));
+        }
+
+        [TestCase(":MS#")]
+        [TestCase(":hP#")]
+        [TestCase(":hC#")]
+        public async Task PulseGuide_WhileAMotionCommandWaitsForItsReply_IsRefused(string command) {
+            // the controller may have started already, and a pulse would abort the motion (Guide::validate)
+            var port = FakeOnStepXPort.Umi17S()
+                .On(":Sr05:00:00.0000#", "1")
+                .On(":Sd+20*00:00.000#", "1")
+                .On(":MS#", "0")
+                .On(":GR#", "05:00:00#")
+                .On(":GD#", "+20*00:00#");
+            var (telescope, _) = await Connected(port);
+            port.On(":GU#", Tracking);
+            Exception? refusal = null;
+            port.AfterWrite = written => {
+                if (written == command) {
+                    port.AfterWrite = null;
+                    refusal = Assert.Catch(() => telescope.PulseGuideForGuider(GuideDirections.guideNorth, 100));
+                    port.On(":GU#", command == ":hP#" ? "nNPEW260#" : command == ":hC#" ? "nNpHEW260#" : Tracking);
+                }
+            };
+
+            await (command switch {
+                ":hP#" => telescope.Park(CancellationToken.None),
+                ":hC#" => telescope.FindHome(CancellationToken.None),
+                _ => telescope.SlewToCoordinates(new Coordinates(Angle.ByHours(5), Angle.ByDegree(20), Epoch.JNOW), CancellationToken.None),
+            });
+
+            Assert.That(refusal, Is.InstanceOf<InvalidOperationException>().With.Message.Contains("just been started"));
+            Assert.That(port.Written.Any(c => c.StartsWith(":Mg")), Is.False);
+        }
+
+        [Test]
+        public async Task PulseGuide_AfterARefusedGoto_IsSent() {
+            var port = FakeOnStepXPort.Umi17S()
+                .On(":GU#", Tracking)
+                .On(":Sr05:00:00.0000#", "1")
+                .On(":Sd+20*00:00.000#", "1")
+                .On(":MS#", "6");
+            var (telescope, _) = await Connected(port);
+
+            Assert.That(async () => await telescope.SlewToCoordinates(new Coordinates(Angle.ByHours(5), Angle.ByDegree(20), Epoch.JNOW), CancellationToken.None),
+                Throws.InvalidOperationException);
+            telescope.PulseGuideForGuider(GuideDirections.guideNorth, 100);
+
+            Assert.That(port.Written, Does.Contain(":Mgn0100#"));
         }
 
         [Test]
@@ -1252,6 +1383,29 @@ namespace NINA.Test.Equipment.OnStepX {
         }
 
         [Test]
+        public async Task Unpark_ReadsTheRateOffsetsAgain() {
+            // Park::restore resets the home state without absolute encoders, which clears them
+            var (telescope, port) = await Connected(FakeOnStepXPort.Umi17S().On(":hR#", "1").On(":GXTR#", "15.00000000#", "0.00000000#"));
+            port.On(":GU#", Tracking);
+            Assert.That(telescope.TrackingRate.TrackingMode, Is.EqualTo(TrackingMode.Custom));
+
+            await telescope.Unpark(CancellationToken.None);
+
+            Assert.That(telescope.TrackingRate.TrackingMode, Is.EqualTo(TrackingMode.Sidereal));
+        }
+
+        [Test]
+        public async Task Unpark_OffsetsThatSurvive_StayCustom() {
+            // with absolute encoders the controller keeps them
+            var (telescope, port) = await Connected(FakeOnStepXPort.Umi17S().On(":hR#", "1").On(":GXTR#", "15.00000000#"));
+            port.On(":GU#", Tracking);
+
+            await telescope.Unpark(CancellationToken.None);
+
+            Assert.That(telescope.TrackingRate.TrackingMode, Is.EqualTo(TrackingMode.Custom));
+        }
+
+        [Test]
         public async Task SetCustomTrackingRate_BeyondTheFirmwareLimit_Throws() {
             var (telescope, port) = await Connected(FakeOnStepXPort.Umi17S());
 
@@ -1552,6 +1706,45 @@ namespace NINA.Test.Equipment.OnStepX {
 
             Assert.That(port.Written, Is.EqualTo(new[] { ":Sv+512.5#" }));
             Assert.That(telescope.SiteElevation, Is.EqualTo(512.5));
+        }
+
+        [Test]
+        public async Task PulseGuide_LongerThanTheControllerTakes_IsCutWithAWarning() {
+            var (telescope, port) = await Connected(FakeOnStepXPort.Umi17S().On(":GU#", Tracking));
+
+            var log = await CaptureLog(() => {
+                telescope.PulseGuideForGuider(GuideDirections.guideNorth, 12000);
+                telescope.PulseGuideForGuider(GuideDirections.guideSouth, 40000);
+                return Task.CompletedTask;
+            });
+
+            Assert.That(port.Written, Is.SupersetOf(new[] { ":Mgn12000#", ":Mgs32767#" }));
+            Assert.That(log.Where(m => m.Contains("cut to")), Has.Exactly(1).Contains("40000 ms"));
+        }
+
+        /// <summary>The messages logged while <paramref name="action"/> runs.</summary>
+        private static async Task<string[]> CaptureLog(Func<Task> action) {
+            var sink = new LogSink();
+            // NINA's Logger sets Serilog's Log.Logger in its static constructor: run it before the swap
+            System.Runtime.CompilerServices.RuntimeHelpers.RunClassConstructor(typeof(NINA.Core.Utility.Logger).TypeHandle);
+            var previous = Serilog.Log.Logger;
+            Serilog.Log.Logger = new Serilog.LoggerConfiguration().MinimumLevel.Verbose().WriteTo.Sink(sink).CreateLogger();
+            try {
+                await action();
+            } finally {
+                Serilog.Log.Logger = previous;
+            }
+            return sink.Messages.ToArray();
+        }
+
+        private sealed class LogSink : Serilog.Core.ILogEventSink {
+            public System.Collections.Concurrent.ConcurrentQueue<string> Messages { get; } = new();
+
+            public void Emit(Serilog.Events.LogEvent logEvent) {
+                if (logEvent.Properties.TryGetValue("message", out var message) && message is Serilog.Events.ScalarValue { Value: string text }) {
+                    Messages.Enqueue(text);
+                }
+            }
         }
 
         private static async Task WaitUntil(Func<bool> condition) {

@@ -27,6 +27,7 @@ using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Collections.Immutable;
 using System.ComponentModel;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Threading;
@@ -66,8 +67,8 @@ namespace NINA.Equipment.Equipment.MyTelescope {
         private const double CoordinateMotionDegreesPerSecond = 0.05;
 
         /// <summary>
-        /// The shortest span the coordinate rate is taken over: :GR# has whole seconds, and a tick of 15" between two
-        /// reads 50 ms apart would look like motion.
+        /// The shortest span the coordinate rate is taken over: without :GRH# the position has whole seconds, and a tick
+        /// of 15" between two reads 50 ms apart would look like motion.
         /// </summary>
         private static readonly TimeSpan CoordinateMotionSpan = TimeSpan.FromSeconds(0.5);
 
@@ -107,11 +108,21 @@ namespace NINA.Equipment.Equipment.MyTelescope {
         /// <summary>How long a goto whose :MS# got no answer may take to show as started; internal so tests can shorten it.</summary>
         internal TimeSpan UnansweredGotoStartTimeout { get; set; } = MotionStartTimeout;
 
+        /// <summary>How long a goto refused as "already in motion" waits for the motion to end; internal so tests can shorten it.</summary>
+        internal TimeSpan GotoStandstillTimeout { get; set; } = StopTimeout;
+
         /// <summary>
         /// How far from the target a finished goto may end before it counts as stopped on the way: well above the 1 s
         /// resolution of :GR# and the refraction near the horizon.
         /// </summary>
         private const double GotoArrivalToleranceDegrees = 1.0;
+
+        /// <summary>
+        /// How close to the target the mount has to be for a goto without an answer to count as done although it never
+        /// showed as running. Far below <see cref="GotoArrivalToleranceDegrees"/>: a centering correction starts within
+        /// that, so a lost :MS# would pass for an arrival. Above the 15" steps of :GR#, used without :GRH#.
+        /// </summary>
+        private const double UnansweredGotoArrivalToleranceDegrees = 2.0 / 60.0;
 
         /// <summary>For a firmware without the homing flag: how long the mount stands still before homing counts as done.</summary>
         private static readonly TimeSpan HomeStandstillTimeout = TimeSpan.FromSeconds(3);
@@ -152,7 +163,7 @@ namespace NINA.Equipment.Equipment.MyTelescope {
         private OnStepXCompensation? compensationBeforeRateChange;
 
         // The tracking rate offsets in OnStepX's units (arc-seconds per sidereal second), as last set or read: the
-        // controller changes them only on request and when homing.
+        // controller changes them only on request, when homing and, without absolute encoders, when unparking.
         private double raRateOffset;
         private double decRateOffset;
         private DateTime firstStateFailureAt;
@@ -160,6 +171,8 @@ namespace NINA.Equipment.Equipment.MyTelescope {
         private bool coordinatesMoving;
         private readonly object pulseLock = new();
         private DateTime motionCommandAt = DateTime.MinValue;
+        // Gotos, parks and homes being sent, answer included: the controller may already move
+        private int motionCommandsPending;
         private DateTime raPulseEnd = DateTime.MinValue;
         private DateTime decPulseEnd = DateTime.MinValue;
         private bool pulseEndConfirmed = true;
@@ -484,8 +497,7 @@ namespace NINA.Equipment.Equipment.MyTelescope {
                 Logger.Info($"OnStepX: mount UTC {mountTime:u} / system UTC {systemTime:u}; difference {Math.Abs(clockOffset.TotalSeconds):0.0##} s");
 
                 if (profileService.ActiveProfile.TelescopeSettings.TimeSync) {
-                    var now = DateTime.UtcNow;
-                    d.SetUtcDate(now, TimeZoneInfo.Local.GetUtcOffset(now));
+                    d.SetUtcDate(() => DateTime.UtcNow, TimeZoneInfo.Local.GetUtcOffset(DateTime.UtcNow));
                     clockOffset = d.GetUtcDate() - DateTime.UtcNow;
                     Logger.Info("OnStepX: system time has been synced to the mount");
                 }
@@ -643,6 +655,33 @@ namespace NINA.Equipment.Equipment.MyTelescope {
                 Logger.Warning($"OnStepX: stopping the mount after a cancel failed: {ex.Message}");
             }
             InvalidateState();
+        }
+
+        /// <summary>
+        /// A goto, park or home is about to be sent: no pulse until <see cref="EndMotionCommand"/>. A pulse does not wait
+        /// for the answer of another command, so it could abort the motion the controller has just started.
+        /// </summary>
+        private void BeginMotionCommand() {
+            lock (pulseLock) {
+                motionCommandsPending++;
+            }
+        }
+
+        private void EndMotionCommand() {
+            lock (pulseLock) {
+                motionCommandsPending--;
+            }
+        }
+
+        /// <summary>Sends a park or home, without pulses from before the command until a status read after it.</summary>
+        private void RunMotionCommand(string action, Action<OnStepXDevice> command) {
+            BeginMotionCommand();
+            try {
+                RunOrThrow(action, command);
+                MotionCommandSent();
+            } finally {
+                EndMotionCommand();
+            }
         }
 
         /// <summary>A goto, park or home was started: no pulse until a status read after it shows what the mount does.</summary>
@@ -1023,6 +1062,22 @@ namespace NINA.Equipment.Equipment.MyTelescope {
             }
         }
 
+        /// <summary>Reads the offsets again after a command that may have cleared them; a lost port does not fail the command.</summary>
+        private void RereadRateOffsets(string after) {
+            if (!Connected || device is not { } d) {
+                return;
+            }
+
+            try {
+                ReadRateOffsets(d);
+            } catch (Exception ex) when (IsPortFailure(ex)) {
+                Logger.Debug($"OnStepX: reading the tracking rate offsets after {after} failed: {ex.Message}");
+            }
+
+            RaisePropertyChanged(nameof(TrackingMode));
+            RaisePropertyChanged(nameof(TrackingRate));
+        }
+
         #endregion Tracking
 
         #region Mount settings
@@ -1186,8 +1241,7 @@ namespace NINA.Equipment.Equipment.MyTelescope {
             // a refusal throws, so TelescopeVM reports "failed to park" with the reason instead of "Mount has parked";
             // a lost reply leaves it to the status, like Unpark
             bool acknowledged = false;
-            RunOrThrow("park", d => acknowledged = d.Park());
-            MotionCommandSent();
+            RunMotionCommand("park", d => acknowledged = d.Park());
             if (!acknowledged) {
                 Logger.Warning("OnStepX: :hP# not acknowledged, checking the park state");
             }
@@ -1256,6 +1310,9 @@ namespace NINA.Equipment.Equipment.MyTelescope {
             if (outcome is null) {
                 throw Failure(Connected ? "the mount is still parked" : "the connection was lost while unparking");
             }
+
+            // Park::restore resets the home state (Home::reset) unless the mount has absolute encoders
+            RereadRateOffsets("unparking");
         }
 
         /// <summary>
@@ -1274,8 +1331,7 @@ namespace NINA.Equipment.Equipment.MyTelescope {
             }
 
             // :hC# has no reply; a refusal (standby, date and time not set, in motion) comes from :GE# and throws
-            RunOrThrow("find home", d => d.FindHome());
-            MotionCommandSent();
+            RunMotionCommand("find home", d => d.FindHome());
             try {
                 await WaitForHome(start, token);
             } catch (OperationCanceledException) {
@@ -1283,13 +1339,7 @@ namespace NINA.Equipment.Equipment.MyTelescope {
                 throw;
             } finally {
                 // Home::reset clears the tracking rate offsets
-                if (Connected && device is { } d) {
-                    try {
-                        ReadRateOffsets(d);
-                    } catch (Exception ex) when (IsPortFailure(ex)) {
-                        Logger.Debug($"OnStepX: reading the tracking rate offsets after homing failed: {ex.Message}");
-                    }
-                }
+                RereadRateOffsets("homing");
             }
         }
 
@@ -1465,16 +1515,23 @@ namespace NINA.Equipment.Equipment.MyTelescope {
                 var target = coordinates.Transform(Epoch.JNOW);
                 TargetCoordinates = target;
 
-                var error = StartGoto(target);
-                if (error == OnStepXGotoError.BelowHorizon && trackingJustEnabled) {
-                    Logger.Info("OnStepX: goto refused as below the horizon right after tracking was switched on, retrying once");
-                    await Task.Delay(TrackingSettleTime, token);
-                    error = StartGoto(target);
+                OnStepXGotoError? error;
+                BeginMotionCommand();
+                try {
+                    error = await StartGotoAtStandstill(target, token);
+                    if (error == OnStepXGotoError.BelowHorizon && trackingJustEnabled) {
+                        Logger.Info("OnStepX: goto refused as below the horizon right after tracking was switched on, retrying once");
+                        await Task.Delay(TrackingSettleTime, token);
+                        error = await StartGotoAtStandstill(target, token);
+                    }
+                    if (error is { } refusal && refusal != OnStepXGotoError.None) {
+                        throw Failure($"the mount refused the goto to {target}: {refusal.Describe()}");
+                    }
+                    MotionCommandSent();
+                } finally {
+                    EndMotionCommand();
                 }
-                if (error is { } refusal && refusal != OnStepXGotoError.None) {
-                    throw Failure($"the mount refused the goto to {target}: {refusal.Describe()}");
-                }
-                MotionCommandSent();
+
                 if (error is null) {
                     await ConfirmUnansweredGoto(target, token);
                 }
@@ -1502,6 +1559,9 @@ namespace NINA.Equipment.Equipment.MyTelescope {
                 if (stopped.Status.Error != OnStepXError.None) {
                     Logger.Warning($"OnStepX: goto ended with controller error {stopped.Status.Error}");
                 }
+
+                // by the controller's own position, not the sky: real values for the tolerances above
+                Logger.Info(string.Create(CultureInfo.InvariantCulture, $"OnStepX: goto ended {offTarget * 3600:F1}\" from the target {target} ({stopped.Status.Raw})"));
                 return true;
             } catch (OperationCanceledException) {
                 AbortQuietly();
@@ -1516,6 +1576,27 @@ namespace NINA.Equipment.Equipment.MyTelescope {
             OnStepXGotoError? result = OnStepXGotoError.Unspecified;
             RunOrThrow("start the goto", d => result = d.Goto(target.RA, target.Dec));
             return result;
+        }
+
+        /// <summary>
+        /// <see cref="StartGoto"/>, repeated while the controller refuses it as already in motion (Goto::validate): a
+        /// guide pulse or a braking move ends by itself. The brake shows in no flag, so standing still by the status is no
+        /// proof and the answer to :MS# decides. Gives up after <see cref="GotoStandstillTimeout"/> with that refusal.
+        /// </summary>
+        private async Task<OnStepXGotoError?> StartGotoAtStandstill(Coordinates target, CancellationToken token) {
+            var error = StartGoto(target);
+            if (error != OnStepXGotoError.AlreadyInMotion) {
+                return error;
+            }
+
+            Logger.Info("OnStepX: goto refused, the mount is still in motion; waiting for it to stand still");
+            var deadline = DateTime.UtcNow + GotoStandstillTimeout;
+            while (error == OnStepXGotoError.AlreadyInMotion && DateTime.UtcNow < deadline) {
+                await Task.Delay(PollInterval, token);
+                await WaitFor(s => !Moving(s), deadline - DateTime.UtcNow, token);
+                error = StartGoto(target);
+            }
+            return error;
         }
 
         /// <summary>
@@ -1540,7 +1621,7 @@ namespace NINA.Equipment.Equipment.MyTelescope {
 
         private static bool IsAtTarget(State s, Coordinates target) {
             var position = new Coordinates(Angle.ByHours(s.RightAscension), Angle.ByDegree(s.Declination), Epoch.JNOW);
-            return (position - target).Distance.Degree <= GotoArrivalToleranceDegrees;
+            return (position - target).Distance.Degree <= UnansweredGotoArrivalToleranceDegrees;
         }
 
         public Task<bool> SlewToAltAz(TopocentricCoordinates coordinates, CancellationToken token) => Task.FromResult(false);
@@ -2054,7 +2135,7 @@ namespace NINA.Equipment.Equipment.MyTelescope {
             }
             lock (pulseLock) {
                 // a pulse aborts a goto that may already run (Guide::validate), and the last status predates it
-                if (motionCommandAt > latestStatusAt) {
+                if (motionCommandsPending > 0 || motionCommandAt > latestStatusAt) {
                     const string justStarted = "a goto, park or home has just been started";
                     throw new PulseRefusedException(justStarted, $"OnStepX refuses guide pulses: {justStarted}");
                 }
@@ -2070,6 +2151,10 @@ namespace NINA.Equipment.Equipment.MyTelescope {
                 _ => OnStepXDirection.West,
             };
             int ms = Math.Min(duration, OnStepXDevice.MaxPulseMs);
+            if (ms < duration) {
+                Logger.Warning($"OnStepX: guide pulse of {duration} ms cut to {ms} ms, the longest the controller takes");
+            }
+
             // no notification: the guider that sent the pulse reports the failure itself
             if (device is not { } d) {
                 throw new InvalidOperationException("OnStepX: the guide pulse could not be sent: not connected");

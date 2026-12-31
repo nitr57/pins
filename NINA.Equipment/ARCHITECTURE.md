@@ -107,7 +107,9 @@ scan never replaces a known model with the generic name. `Id` and `Name` stay fi
 reads the mount's state as one set of reads at most every 250 ms (the UI polls about 30 properties at a time); an
 unreadable state is not retried by the rest of that poll, and the connection counts as lost only after three failures
 over at least 2 s. It handles the OnStep behaviours `INDITelescope` documents: a goto right after tracking was switched
-on is refused as below the horizon (one retry).
+on is refused as below the horizon (one retry). A goto refused as already in motion (a guide pulse or a braking move,
+`Goto::validate`) is repeated for up to 15 s. A goto whose `:MS#` got no answer counts as started when `:GU#` shows the
+slew, or as done within 2' of the target.
 Homing ends when the controller clears its homing flag `h` in `:GU#`; `H` only means the axes are within the home
 tolerance, which the UMi misses after a long slew. The `:GU#` flags are decoded as OnStepX 10.20a writes them
 (`src/telescope/mount/status/Status.command.cpp` of hjd1964/OnStepX at 79492e8, the base of the UMi firmware); INDI
@@ -134,10 +136,15 @@ a command sets `numericReply = false`, see `src/libApp/commands/ProcessCmds.cpp`
   (`Home::request`), and a fast move brakes after its stop as `GA_BREAK`, which `Guide::active()` leaves out. The driver
   counts `h` and, like `INDITelescope`, RA/Dec changing faster than 0.05°/s, taken over at least 0.5 s because `:GR#`
   has whole seconds.
+- Position: read with `:GRH#`/`:GDH#` (0.0001 s, 0.001"), as `:GR#` has 15" steps in RA. A controller that answers the
+  first one with the bare `0` of an unknown command is read with `:GR#`/`:GD#` for the rest of the connection.
+- Clock: `:SL` is sent with milliseconds, taken after the exchange for `:SG`, since a second is 15" of pointing until
+  the first sync; whole seconds when the controller refuses them. `:GL#` is read in whole seconds.
 - Custom tracking rates are OnStepX's tracking rate offsets (`:SXTR,n.n#`, `:SXTD,n.n#`, `Mount.command.cpp`), in
   arc-seconds per sidereal second with RA counted in RA: ASCOM's RA rate times 15, its Dec rate (per SI second)
   divided by 1.0027379. `:GU#` does not show them, so the driver keeps what it set and reads `:GXTR#`/`:GXTD#` only at
-  connect and after homing, which clears them (`Home::reset`). INDI's `lx200_OnStep` sends `:RA`/`:RE` for this, which
+  connect, after homing, which clears them (`Home::reset`), and after unparking, which does the same without absolute
+  encoders (`Park::restore`). INDI's `lx200_OnStep` sends `:RA`/`:RE` for this, which
   OnStepX takes as guide rates.
 - Tracking rate and rate compensation come from `:GU#` (`(` lunar, `O` solar, `k` King; `r`/`t` with `s` for one
   axis). `:TL#`, `:TS#` and `:TK#` turn compensation off and `:TQ#` does not restore it, so the driver restores it on
@@ -149,12 +156,13 @@ a command sets `numericReply = false`, see `src/libApp/commands/ProcessCmds.cpp`
 - Guide pulses: `:Mg` has no reply, so `OnStepXTransport.SendBlindNow` writes it past a read in progress (only the
   writing of commands is serialized, and not between a refused command and its `:GE#`) and returns when the command is
   on the line, estimated from the characters queued at the port's baud rate (`TelescopeSettings.SerialBaudRate`,
-  OnStepX's default 9600). A pulse counts as running until then plus its
+  OnStepX's default 9600). Pulses go up to 32767 ms (`Convert::atoi2` reads 16 bits); a longer one is cut with a warning
+  in the log. A pulse counts as running until then plus its
   duration plus 15 ms, and after that until `:GU#` no longer shows `G`, so no guide exposure starts while the mount
   moves: on a UMi17S most pulses ended 0-15 ms after the estimate, but now and then the controller still reports a pulse
   35-90 ms after it (noted together at most every 5 minutes, `LatePulseLog`). Pulses the controller would refuse (`Guide::validate`) throw, judged on the last known status, never on a
-  fresh read that would delay the pulse; so does a pulse after a goto, park or home was sent and before a status read
-  after it, since a pulse aborts a goto.
+  fresh read that would delay the pulse; so does a pulse from before a goto, park or home is sent until a status read
+  after it, since a pulse aborts a goto and does not wait for the answer to `:MS#`.
 - Proxisky vendor settings (`ProxiskyUmiDevice.Settings.cs`, `OnStepXTelescope.GetProxiskySettings` and the
   `SetProxisky…` methods): commands, ranges and replies from INDI's `lx200_proxisky.cpp` and its protocol notes. They
   are read only when asked for, never polled, so they stay off the line while guiding. A feature counts as present

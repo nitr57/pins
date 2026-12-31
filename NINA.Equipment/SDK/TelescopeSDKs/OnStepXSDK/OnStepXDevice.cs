@@ -157,11 +157,18 @@ namespace NINA.Equipment.SDK.TelescopeSDKs.OnStepXSDK {
             throw new OnStepXException($"Invalid reply to :GU#: '{reply}'");
         }
 
-        /// <summary>Right ascension in hours.</summary>
-        public double GetRightAscension() => ReadSexagesimal(":GR#");
+        // Whether the controller answers :GRH# and :GDH#; null until the first reply tells
+        private bool? highPrecisionRa;
+        private bool? highPrecisionDec;
 
-        /// <summary>Declination in degrees.</summary>
-        public double GetDeclination() => ReadSexagesimal(":GD#");
+        /// <summary>
+        /// Right ascension in hours, to 0.0001 s (:GRH#); :GR# has whole seconds, 15" in RA, and is only used for a
+        /// firmware without :GRH#.
+        /// </summary>
+        public double GetRightAscension() => ReadHighPrecision(":GRH#", ":GR#", ref highPrecisionRa);
+
+        /// <summary>Declination in degrees, to 0.001" (:GDH#), or whole arc-seconds (:GD#) for a firmware without it.</summary>
+        public double GetDeclination() => ReadHighPrecision(":GDH#", ":GD#", ref highPrecisionDec);
 
         /// <summary>:Gm#, as INDI reads it (E, W, N or ?).</summary>
         public OnStepXPierSide GetPierSide() {
@@ -214,6 +221,32 @@ namespace NINA.Equipment.SDK.TelescopeSDKs.OnStepXSDK {
                 throw new OnStepXException($"Invalid reply to {command}: '{reply}'");
             }
             return reply.Text;
+        }
+
+        /// <summary>
+        /// Only a bare "0", the answer to an unknown command, as the first answer means the firmware lacks
+        /// <paramref name="precise"/>: it is not asked again on this connection, since every "0" costs the wait for its
+        /// missing '#'. A lost or garbled reply fails the read like any other.
+        /// </summary>
+        private double ReadHighPrecision(string precise, string coarse, ref bool? supported) {
+            if (supported == false) {
+                return ReadSexagesimal(coarse);
+            }
+
+            var reply = Transport.SendForString(precise);
+            if (reply.Terminated && TryParseSexagesimal(reply.Text, out double value)) {
+                supported = true;
+                return value;
+            }
+
+            if (supported is null && !reply.Terminated && reply.Text == "0") {
+                value = ReadSexagesimal(coarse);
+                supported = false;
+                Logger.Info($"OnStepX: no {precise}, reading the position with {coarse}");
+                return value;
+            }
+
+            throw new OnStepXException($"Invalid reply to {precise}: '{reply}'");
         }
 
         private double ReadSexagesimal(string command) {
