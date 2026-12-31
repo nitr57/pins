@@ -507,7 +507,7 @@ jobs:
           rm -rf "$deb_root"
           mkdir -p "$install_root" "$control_dir"
 
-          mapfile -t lib_files < <(find "WandererETASDK/build" -type f \( -name 'lib*.so' -o -name 'lib*.so.*' \))
+          mapfile -t lib_files < <(find "WandererETASDK/build" \( -type f -o -type l \) \( -name 'lib*.so' -o -name 'lib*.so.*' \))
           if [ ${#lib_files[@]} -eq 0 ]; then
             echo "No shared library files found under WandererETASDK/build" >&2
             exit 1
