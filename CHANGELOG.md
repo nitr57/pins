@@ -6,6 +6,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## Unreleased
 ### Added
+- The optional [Predictive Focus plugin](https://github.com/nitr57/pins.PredictiveFocus) learns temperature drift per filter and compares predictions with successful autofocus runs in Touch-N-Stars. Learning mode never moves the focuser or starts autofocus.
 - Image pipeline: `PINS_LEGACY_IMAGE_PIPELINE=1` in the environment makes pins process images with the unchanged NINA code after a restart, as a fallback for the faster code (see Changed). The log names the active code at startup ("Image pipeline: pins …" or "Image pipeline: upstream …"). `NINA.Performance/ARCHITECTURE.md` describes how to set the variable for the service and what it switches back
 - Plugins: `NINA.Performance.Image.CfaLuminance` gives a plugin the luminance of a colour frame exactly as NINA's debayer computes it, without the two 48-bit colour images built on the way. It exists only in pins, so a plugin looks it up at runtime and keeps NINA's debayer as the fallback
 - NINA.Benchmark: compares the image pipeline with the NINA code (time, allocations, peak memory), runs the built-in autofocus over a focus series with both, and generates synthetic star fields for it (see `NINA.Benchmark/README.md`)

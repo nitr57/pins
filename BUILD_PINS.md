@@ -409,6 +409,8 @@ This repository can also produce plugin `.deb` packages. Output files are writte
 
 - `artifacts/plugins/*.deb`
 
+For [Predictive Focus](https://github.com/nitr57/pins.PredictiveFocus), use the separate [ARM64 package workflow](.github/workflows/build-package-plugin-predictivefocus.yml). The workflow clones the plugin’s `main` branch into `NINA.Plugins/pins.PredictiveFocus`, builds and tests it against this PI.N.S. checkout via `PinsRoot`, and ships only `PINS.PredictiveFocus.dll`. The display also requires the matching Touch-N-Stars server and app in their own package.
+
 ### Prepare plugin workspace
 
 ```bash
