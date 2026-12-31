@@ -43,6 +43,12 @@ namespace NINA.Test.Equipment.OnStepX {
         /// <summary>The reply to a command not scripted; the firmware answers an unknown command with a bare "0".</summary>
         public string? DefaultReply { get; set; } = "0";
 
+        /// <summary>
+        /// Answers :GRH# and :GDH# from the script of :GR# and :GD# (with zeros for the decimals) unless they have their
+        /// own, as OnStepX 10.20a does. False is a firmware without them: it answers a bare "0".
+        /// </summary>
+        public bool HighPrecision { get; set; } = true;
+
         private readonly Dictionary<string, Queue<Exception>> writeFailures = new();
 
         /// <summary>
@@ -50,6 +56,9 @@ namespace NINA.Test.Equipment.OnStepX {
         /// unplugged, a <see cref="TimeoutException"/> like a write the stalled process did not get out in time.
         /// </summary>
         public Exception? FailWrites { get; set; }
+
+        /// <summary>Called after each command is written and its reply is waiting, while the driver has not read it yet.</summary>
+        public Action<string>? AfterWrite { get; set; }
 
         /// <summary>The next <paramref name="times"/> writes of <paramref name="command"/> throw <paramref name="failure"/>.</summary>
         public FakeOnStepXPort FailWritesOf(string command, Exception failure, int times = 1) {
@@ -128,12 +137,21 @@ namespace NINA.Test.Equipment.OnStepX {
             WrittenOn[text] = Thread.CurrentThread;
             string? reply = IsBlind(text) ? null : DefaultReply;
             if (replies.TryGetValue(text, out var sequence)) {
-                reply = sequence.Count > 1 ? sequence.Dequeue() : sequence.Peek();
+                reply = Next(sequence);
+            } else if (HighPrecision && text is ":GRH#" or ":GDH#" && replies.TryGetValue(text.Replace("H", ""), out var coarse)) {
+                reply = Next(coarse);
+                if (reply is not null && reply.EndsWith('#')) {
+                    reply = reply.Replace("#", text == ":GRH#" ? ".0000#" : ".000#");
+                }
             }
             if (reply is not null) {
                 Preload(reply);
             }
+
+            AfterWrite?.Invoke(text);
         }
+
+        private static string? Next(Queue<string?> sequence) => sequence.Count > 1 ? sequence.Dequeue() : sequence.Peek();
 
         /// <summary>:Mg pulses, :Mn# moves, :Q stops, :R move rates, :TQ# and the other tracking rates, :hF#: no reply.</summary>
         private static bool IsBlind(string command) =>

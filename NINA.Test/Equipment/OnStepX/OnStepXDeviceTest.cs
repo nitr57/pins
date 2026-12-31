@@ -164,6 +164,55 @@ namespace NINA.Test.Equipment.OnStepX {
             Assert.That(() => device.GetRightAscension(), Throws.InstanceOf<OnStepXException>());
         }
 
+        [Test]
+        public void Position_IsReadInHighPrecision() {
+            // :GR# has whole seconds, 15" in RA
+            var port = FakeOnStepXPort.Umi17S().On(":GRH#", "04:00:15.2500#").On(":GDH#", "-05*30:36.500#");
+            var device = Connect(port);
+            port.Written.Clear();
+
+            Assert.That(device.GetRightAscension(), Is.EqualTo(4 + 15.25 / 3600.0).Within(1e-9));
+            Assert.That(device.GetDeclination(), Is.EqualTo(-(5 + 30 / 60.0 + 36.5 / 3600.0)).Within(1e-9));
+            Assert.That(port.Written, Is.EqualTo(new[] { ":GRH#", ":GDH#" }));
+        }
+
+        [Test]
+        public void Position_WithoutHighPrecision_StaysWithWholeSeconds() {
+            // the bare "0" costs the wait for its missing '#', so it is asked for only once per connection
+            var port = FakeOnStepXPort.Umi17S();
+            port.HighPrecision = false;
+            var device = Connect(port);
+            port.Written.Clear();
+
+            for (int i = 0; i < 2; i++) {
+                Assert.That(device.GetRightAscension(), Is.EqualTo(4 + 15 / 3600.0).Within(1e-9));
+                Assert.That(device.GetDeclination(), Is.EqualTo(90.0).Within(1e-9));
+            }
+
+            Assert.That(port.Written, Is.EqualTo(new[] { ":GRH#", ":GR#", ":GDH#", ":GD#", ":GR#", ":GD#" }));
+        }
+
+        [TestCase("0")]
+        [TestCase(null)]
+        [TestCase("04:0")]
+        public void GetRightAscension_OneBadReply_DoesNotGiveUpHighPrecision(string? bad) {
+            var port = FakeOnStepXPort.Umi17S().On(":GRH#", "04:00:15.2500#", bad, "04:00:15.5000#");
+            var device = Connect(port);
+            device.GetRightAscension();
+
+            Assert.That(() => device.GetRightAscension(), Throws.InstanceOf<OnStepXException>());
+            Assert.That(device.GetRightAscension(), Is.EqualTo(4 + 15.5 / 3600.0).Within(1e-9));
+        }
+
+        [Test]
+        public void GetRightAscension_LostFirstReply_DoesNotGiveUpHighPrecision() {
+            var port = FakeOnStepXPort.Umi17S().On(":GRH#", (string?)null, "04:00:15.5000#");
+            var device = Connect(port);
+
+            Assert.That(() => device.GetRightAscension(), Throws.InstanceOf<OnStepXException>());
+            Assert.That(device.GetRightAscension(), Is.EqualTo(4 + 15.5 / 3600.0).Within(1e-9));
+        }
+
         [TestCase("10.20a", 10)]
         [TestCase("3.16", 3)]
         [TestCase("", -1)]

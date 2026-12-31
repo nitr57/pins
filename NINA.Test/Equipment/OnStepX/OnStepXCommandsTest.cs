@@ -143,7 +143,9 @@ namespace NINA.Test.Equipment.OnStepX {
 
         [TestCase(OnStepXDirection.North, 150, ":Mgn0150#")]
         [TestCase(OnStepXDirection.East, 1, ":Mge0001#")]
-        [TestCase(OnStepXDirection.West, 20000, ":Mgw9999#")]
+        [TestCase(OnStepXDirection.South, 9999, ":Mgs9999#")]
+        [TestCase(OnStepXDirection.West, 20000, ":Mgw20000#")]
+        [TestCase(OnStepXDirection.West, 40000, ":Mgw32767#")]
         public void PulseGuide(OnStepXDirection direction, int ms, string expected) {
             var (device, port) = Connect();
 
@@ -520,12 +522,43 @@ namespace NINA.Test.Equipment.OnStepX {
         public void SetUtcDate_OffsetTimeDate() {
             var (device, port) = Connect(FakeOnStepXPort.Umi17S()
                 .On(":SG-02:00#", "1")
-                .On(":SL00:30:05#", "1")
+                .On(":SL00:30:05.678#", "1")
                 .On(":SC10/10/26#", "1"));
 
-            device.SetUtcDate(new DateTime(2026, 10, 9, 22, 30, 5, DateTimeKind.Utc), TimeSpan.FromHours(2));
+            device.SetUtcDate(() => new DateTime(2026, 10, 9, 22, 30, 5, 678, DateTimeKind.Utc), TimeSpan.FromHours(2));
 
-            Assert.That(port.Written, Is.EqualTo(new[] { ":SG-02:00#", ":SL00:30:05#", ":SC10/10/26#" }));
+            Assert.That(port.Written, Is.EqualTo(new[] { ":SG-02:00#", ":SL00:30:05.678#", ":SC10/10/26#" }));
+        }
+
+        [Test]
+        public void SetUtcDate_ReadsTheClockOnceRightBeforeTheTime() {
+            // the exchange for the offset takes time, and the date has to belong to the time across midnight
+            var (device, port) = Connect(FakeOnStepXPort.Umi17S()
+                .On(":SG000:00#", "1")
+                .On(":SL23:59:59.900#", "1")
+                .On(":SC10/09/26#", "1"));
+            var writtenAtRead = new System.Collections.Generic.List<int>();
+
+            device.SetUtcDate(() => {
+                writtenAtRead.Add(port.Written.Count);
+                return new DateTime(2026, 10, 9, 23, 59, 59, 900, DateTimeKind.Utc);
+            }, TimeSpan.Zero);
+
+            Assert.That(writtenAtRead, Is.EqualTo(new[] { 1 }));
+        }
+
+        [Test]
+        public void SetUtcDate_DecimalsRefused_SendsWholeSeconds() {
+            var (device, port) = Connect(FakeOnStepXPort.Umi17S()
+                .On(":SG000:00#", "1")
+                .On(":SL22:30:05.678#", "0")
+                .On(":GE#", "03#")
+                .On(":SL22:30:05#", "1")
+                .On(":SC10/09/26#", "1"));
+
+            device.SetUtcDate(() => new DateTime(2026, 10, 9, 22, 30, 5, 678, DateTimeKind.Utc), TimeSpan.Zero);
+
+            Assert.That(port.Written, Is.EqualTo(new[] { ":SG000:00#", ":SL22:30:05.678#", ":GE#", ":SL22:30:05#", ":SC10/09/26#" }));
         }
 
         [Test]

@@ -14,6 +14,7 @@
 
 #nullable enable
 
+using NINA.Core.Utility;
 using System;
 using System.Collections.Generic;
 using System.Globalization;
@@ -23,8 +24,11 @@ namespace NINA.Equipment.SDK.TelescopeSDKs.OnStepXSDK {
     /// <summary>Motion, tracking, site and time commands, formatted and answered as in INDI's LX200_OnStep and lx200driver.</summary>
     public partial class OnStepXDevice {
 
-        /// <summary>Longest pulse :Mg takes, from INDI's "%04d".</summary>
-        public const int MaxPulseMs = 9999;
+        /// <summary>
+        /// Longest pulse :Mg takes: OnStepX reads the time as a signed 16-bit number of any length (Guide.command.cpp,
+        /// Convert::atoi2) and ignores a pulse beyond it. INDI's "%04d" stops at 9999.
+        /// </summary>
+        public const int MaxPulseMs = short.MaxValue;
 
         /// <summary>
         /// The move rates :R0# to :R7# as multiples of sidereal (INDI initSlewRates); :R8# is half the slew speed, :R9#
@@ -382,18 +386,27 @@ namespace NINA.Equipment.SDK.TelescopeSDKs.OnStepXSDK {
                 || !TryParseSexagesimal(offset, out double offsetHours)) {
                 throw new OnStepXException($"Invalid controller time: date '{date}', time '{time}', offset '{offset}'");
             }
-            // the controller's clock has whole seconds; summing hours as doubles would land a tick off
+            // :GL# has whole seconds; summing hours as doubles would land a tick off
             return DateTime.SpecifyKind(day.AddSeconds(Math.Round((hours + offsetHours) * 3600)), DateTimeKind.Utc);
         }
 
         /// <summary>
         /// INDI LX200Telescope::updateTime: the UTC offset (:SG), local time (:SL) and local date (:SC), with
-        /// <paramref name="utcOffset"/> the local time zone's offset from UTC (+2 h for CEST).
+        /// <paramref name="utcOffset"/> the local time zone's offset from UTC (+2 h for CEST). The time goes out with
+        /// milliseconds, since a second is 15" of pointing until the first sync; INDI sends whole seconds, as this does
+        /// when the controller refuses the decimals. <paramref name="utcNow"/> is read once, right before the time is sent.
         /// </summary>
-        public void SetUtcDate(DateTime utc, TimeSpan utcOffset) {
-            var local = utc.ToUniversalTime() + utcOffset;
+        public void SetUtcDate(Func<DateTime> utcNow, TimeSpan utcOffset) {
             SendExpectingAcceptance($":SG{FormatUtcOffset(utcOffset.TotalHours)}#");
-            SendExpectingAcceptance(string.Create(Inv, $":SL{local:HH:mm:ss}#"));
+
+            var local = utcNow().ToUniversalTime() + utcOffset;
+            try {
+                SendExpectingAcceptance(string.Create(Inv, $":SL{local:HH:mm:ss.fff}#"));
+            } catch (OnStepXCommandRefusedException ex) {
+                Logger.Info($"OnStepX: local time with milliseconds refused ({ex.Reason}), sending whole seconds");
+                SendExpectingAcceptance(string.Create(Inv, $":SL{local:HH:mm:ss}#"));
+            }
+
             SendExpectingAcceptance(string.Create(Inv, $":SC{local:MM/dd/yy}#"));
         }
 
