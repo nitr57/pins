@@ -510,6 +510,9 @@ jobs:
               plugin-touch-n-stars)
                 git clone --branch develop --single-branch https://github.com/nitr57/N.I.N.A-Plugin-for-Touch-N-Stars NINA.Plugins/Touch-N-Stars
                 ;;
+              plugin-predictivefocus)
+                git clone --branch main --single-branch https://github.com/nitr57/pins.PredictiveFocus.git NINA.Plugins/pins.PredictiveFocus
+                ;;
               plugin-luckycapture)
                 git clone --branch main --single-branch https://github.com/acocalypso/pins.LuckyCapture NINA.Plugins/pins.LuckyCapture
                 ;;
@@ -598,7 +601,7 @@ jobs:
             local needs_pins_sdks="$6"
             local runtime_dependencies="${7:-}"
             local source_args=()
-            if [ "$deb_package" = "pins-plugin-luckycapture" ]; then
+            if [[ "$deb_package" == "pins-plugin-luckycapture" || "$deb_package" == "pins-plugin-predictivefocus" ]]; then
               source_args=(-p:PinsRoot="$(pwd)")
             fi
 
@@ -670,7 +673,9 @@ jobs:
             mkdir -p "$install_root"
 
             core_publish_dir="${PUBLISH_DIRECTORY}/${TARGET_RUNTIME}"
-            if [ -d "$core_publish_dir" ]; then
+            if [ "$deb_package" = "pins-plugin-predictivefocus" ]; then
+              install -m 0644 "$tfm_dir/PINS.PredictiveFocus.dll" "$install_root/"
+            elif [ -d "$core_publish_dir" ]; then
               exclude_list="$(pwd)/core_excludes.txt"
               (cd "$core_publish_dir" && find . -type f -printf '%P\n') > "$exclude_list"
               rsync -a --exclude-from="$exclude_list" "$tfm_dir/" "$install_root/"
@@ -786,6 +791,14 @@ jobs:
             plugin-alpaca)
               clone_selected_plugin_repo
               build_plugin_package "NINA.Plugins/nina.plugin.alpaca/nina.plugin.alpaca.csproj" "Alpaca" "pins-plugin-alpaca" "" "no" "no"
+              ;;
+            plugin-predictivefocus)
+              clone_selected_plugin_repo
+              plugin_root="NINA.Plugins/pins.PredictiveFocus"
+              dotnet test "$plugin_root/tests/PINS.PredictiveFocus.Tests" -c "${BUILD_CONFIGURATION}" -m:1 \
+                -p:PinsRoot="$(pwd)" -p:GeneratePackageOnBuild=false
+              build_plugin_package "$plugin_root/src/PINS.PredictiveFocus/PINS.PredictiveFocus.csproj" \
+                "PredictiveFocus" "pins-plugin-predictivefocus" "" "no" "no" "pins (>= 3.3.0.0)"
               ;;
             plugin-nightsummary)
               clone_selected_plugin_repo

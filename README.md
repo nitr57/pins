@@ -40,6 +40,8 @@ PI.N.S. supports a wide range of astronomy equipment. Here is a list of tested d
 - ToupTek
 - ZWO
 
+The optional [Predictive Focus plugin](https://github.com/nitr57/pins.PredictiveFocus) learns focus drift from temperature readings and autofocus results. Touch-N-Stars shows its predictions and measured errors.
+
 ### 🔄 **Rotators**
 - Nitecrawler
 - Wanderer

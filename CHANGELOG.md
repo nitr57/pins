@@ -5,6 +5,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## Unreleased
+### Added
+- The optional [Predictive Focus plugin](https://github.com/nitr57/pins.PredictiveFocus) learns temperature drift per filter and compares predictions with successful autofocus runs in Touch-N-Stars. Learning mode never moves the focuser or starts autofocus.
+
 ### Fixed
 - INDI: the indiserver FIFO moved from `/tmp/indiFIFO` to `~/.local/share/NINA/indiFIFO`. On new Debian 13 based installs `systemd-tmpfiles` deletes files in `/tmp` older than 10 days, and a Pi without RTC that boots with an old date and then gets the time by NTP made the FIFO look that old: it was deleted while indiserver ran, and drivers could no longer be started until pins was restarted, or indiserver ended.
 
