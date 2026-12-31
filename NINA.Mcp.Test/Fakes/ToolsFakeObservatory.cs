@@ -413,7 +413,8 @@ internal sealed class ToolsFakeObservatory : IPinsObservatory {
         return Templates.ToList();
     }
 
-    public Task<OperationResult> LoadSequenceAsync(string name, CancellationToken cancellationToken) {
+    public Task<OperationResult> LoadSequenceAsync(string name, string? confirmedRevision, CancellationToken cancellationToken) {
+        LastConfirmedRevision = confirmedRevision;
         LastLoadedSequence = name;
 
         return OperateAsync("LoadSequence", cancellationToken);
@@ -425,7 +426,9 @@ internal sealed class ToolsFakeObservatory : IPinsObservatory {
         return OperateAsync("AddTarget", cancellationToken);
     }
 
-    public Task<OperationResult> ClearTargetsAsync(CancellationToken cancellationToken) {
+    public Task<OperationResult> ClearTargetsAsync(string? confirmedRevision, CancellationToken cancellationToken) {
+        LastConfirmedRevision = confirmedRevision;
+
         return OperateAsync("ClearTargets", cancellationToken);
     }
 

@@ -235,8 +235,8 @@ public sealed partial class NinaObservatory : IPinsObservatory {
         return sequence.ListTargetTemplates();
     }
 
-    public Task<OperationResult> LoadSequenceAsync(string name, CancellationToken cancellationToken) {
-        return sequence.LoadSequenceAsync(name, cancellationToken);
+    public Task<OperationResult> LoadSequenceAsync(string name, string? confirmedRevision, CancellationToken cancellationToken) {
+        return sequence.LoadSequenceAsync(name, confirmedRevision, cancellationToken);
     }
 
     /// <summary>
@@ -264,8 +264,8 @@ public sealed partial class NinaObservatory : IPinsObservatory {
             + "if it needs one.");
     }
 
-    public Task<OperationResult> ClearTargetsAsync(CancellationToken cancellationToken) {
-        return sequence.ClearTargetsAsync(cancellationToken);
+    public Task<OperationResult> ClearTargetsAsync(string? confirmedRevision, CancellationToken cancellationToken) {
+        return sequence.ClearTargetsAsync(confirmedRevision, cancellationToken);
     }
 
     public Task<OperationResult> SaveSequenceAsync(string name, bool overwrite, CancellationToken cancellationToken) {

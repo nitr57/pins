@@ -202,7 +202,7 @@ internal abstract class ObservatoryTool : McpTool {
         }
 
         if (arguments.GetBool(ConfirmArgument) == true) {
-            return CheckPlanUnchanged(context);
+            return CheckPlanNamed(context) ?? CheckPlanUnchanged(context);
         }
 
         var repeat = context.ConfirmedPlan is null
@@ -249,6 +249,21 @@ internal abstract class ObservatoryTool : McpTool {
         }
 
         return arguments.GetBool(ConfirmArgument) == true ? arguments.GetString(PlanArgument) : Observatory.GetSequenceRevision();
+    }
+
+    /// <summary>
+    /// A yes without the plan it was given for could be one to another sequence. Before the sequencer is ready there is no plan,
+    /// and the call itself says so.
+    /// </summary>
+    private ToolCallResult? CheckPlanNamed(ToolContext context) {
+        if (!ConfirmsPlan || context.ConfirmedPlan is not null || Observatory.GetSequenceRevision() is null) {
+            return null;
+        }
+
+        return ToolCallResult.Error(
+            $"Not done: confirm needs the plan id of the sequence the user agreed to. Call {Name} without confirm first: the refusal "
+            + "names the question and the plan id. Ask the user, then repeat the call with confirm: true and that plan.",
+            ErrorCode.ConfirmationRequired);
     }
 
     /// <summary>A yes to one sequence is no yes to another, or to the same one after an edit.</summary>
@@ -298,7 +313,7 @@ internal abstract class ObservatoryTool : McpTool {
         if (ConfirmsPlan) {
             built.String(
                 PlanArgument,
-                "With confirm: the plan id from the refusal that named the question. The call is then refused if the sequence "
+                "Required with confirm: the plan id from the refusal that named the question. The call is refused if the sequence "
                 + "changed since.",
                 maxLength: 64);
         }

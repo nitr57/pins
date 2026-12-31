@@ -206,6 +206,46 @@ namespace NINA.Test.INDI {
             }
         }
 
+        /// <summary>The server of pins ends, another program's takes over the FIFO, and the same client fails to restart.</summary>
+        [TestCase(Port, TestName = "FifoTakenOverAfterALoss_OnThePortOfPins_StaysUsable")]
+        [TestCase(Port + 1, TestName = "FifoTakenOverAfterALoss_OnAnotherPort_StaysUsable")]
+        public async Task FifoTakenOverAfterALoss_StaysUsable(int port) {
+            Assert.That(await client.WaitForServerReadyAsync(Timeout), Is.True, "indiserver started");
+            string path = Environment.GetEnvironmentVariable("PATH")!;
+            string fifo = System.IO.Path.Combine(NINA.Core.Utility.CoreUtil.APPLICATIONTEMPPATH, "indiFIFO");
+
+            try {
+                Environment.SetEnvironmentVariable("PATH", "/nonexistent");
+                KillAllIndiServers();
+                await WaitUntilAsync(() => client.ServerState == IndiServerState.NotInstalled, "the restart has failed");
+            } finally {
+                Environment.SetEnvironmentVariable("PATH", path);
+            }
+
+            using var foreign = Process.Start(new ProcessStartInfo("indiserver", $"-v -p {port} -m 1000 -f {fifo}") { UseShellExecute = false })!;
+
+            try {
+                await Task.Delay(1000);
+
+                Assert.That(await client.RetryServerStartAsync(), Is.False);
+                Assert.That(client.ServerState, Is.EqualTo(IndiServerState.PortInUse));
+                Assert.That(await client.GetDevices(DeviceInterface.FOCUSER_INTERFACE, FocuserDriver, "Focuser"), Is.Empty);
+                await Task.Delay(1000);
+                Assert.That(CountProcesses(FocuserDriver), Is.Zero, "pins gives the other server no commands");
+
+                client.Dispose();
+
+                await System.IO.File.WriteAllTextAsync(fifo, $"start {CameraDriver}\n");
+                await WaitUntilAsync(() => CountProcesses(CameraDriver) == 1, "the other server still takes commands");
+                await System.IO.File.WriteAllTextAsync(fifo, $"stop {CameraDriver}\n");
+                await WaitUntilAsync(() => CountProcesses(CameraDriver) == 0, "and further ones");
+                Assert.That(foreign.HasExited, Is.False);
+            } finally {
+                foreign.Kill();
+                await foreign.WaitForExitAsync();
+            }
+        }
+
         private async Task ConnectAndExposeAsync(INDIFocuser focuser, INDICamera camera, string when) {
             Assert.That(await focuser.Connect(CancellationToken.None), Is.True, $"the focuser connects {when}");
             Assert.That(await camera.Connect(CancellationToken.None), Is.True, $"the camera connects {when}");

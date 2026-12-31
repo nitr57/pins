@@ -170,7 +170,7 @@ internal sealed class LoadSequenceTool : ObservatoryTool {
             return ToolCallResult.Error($"No saved sequence named \"{requested}\". {available}", ErrorCode.NotFound);
         }
 
-        var result = await Observatory.LoadSequenceAsync(match.Name, cancellationToken).ConfigureAwait(false);
+        var result = await Observatory.LoadSequenceAsync(match.Name, context.ConfirmedPlan, cancellationToken).ConfigureAwait(false);
 
         return FromOperation(result);
     }
@@ -340,7 +340,7 @@ internal sealed class ClearTargetsTool : ObservatoryTool {
     }
 
     protected override async Task<ToolCallResult> ExecuteAsync(ToolArguments arguments, ToolContext context, CancellationToken cancellationToken) {
-        return FromOperation(await Observatory.ClearTargetsAsync(cancellationToken).ConfigureAwait(false));
+        return FromOperation(await Observatory.ClearTargetsAsync(context.ConfirmedPlan, cancellationToken).ConfigureAwait(false));
     }
 }
 

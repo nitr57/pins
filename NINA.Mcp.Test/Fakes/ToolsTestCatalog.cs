@@ -64,6 +64,10 @@ internal sealed class ToolsTestCatalog : IDisposable {
 
         if (ConfirmCalls && ConfirmationRules.Applies(name) && !json.ContainsKey(ObservatoryTool.ConfirmArgument)) {
             json[ObservatoryTool.ConfirmArgument] = true;
+
+            if (Tool(name).InputSchema["properties"]!.AsObject().ContainsKey(ObservatoryTool.PlanArgument)) {
+                json[ObservatoryTool.PlanArgument] = Observatory.SequenceRevision;
+            }
         }
 
         var arguments = new ToolArguments(JsonSerializer.SerializeToElement(json));

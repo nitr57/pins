@@ -71,7 +71,8 @@ public class ToolsConfirmationTests {
         Assert.That(catalog.Observatory.Calls.Where(call => call != "GetStatus"), Is.Empty);
         Assert.That(catalog.Jobs.List(), Is.Empty);
 
-        var confirmed = await catalog.CallAsync(tool, With(json, "\"confirm\":true"));
+        var plan = PlanCalls.Cast<object[]>().Any(call => (string)call[0] == tool) ? ",\"plan\":\"plan-a\"" : "";
+        var confirmed = await catalog.CallAsync(tool, With(json, "\"confirm\":true" + plan));
 
         Assert.That(confirmed.IsError, Is.False, confirmed.Text);
     }
@@ -244,14 +245,23 @@ public class ToolsConfirmationTests {
         Assert.That(current.IsError, Is.False, current.Text);
     }
 
-    /// <summary>The start compares it once more under its own lock: the sequence can still change while it is prepared.</summary>
-    [Test]
-    public async Task Start_PassesTheConfirmedPlanOn() {
-        await catalog.Tool("start_sequence").InvokeAsync(
-            new ToolArguments(null),
+    [TestCaseSource(nameof(PlanCalls))]
+    public async Task ConfirmWithoutAPlan_IsRefused(string tool, string json, string call) {
+        var refused = await catalog.CallAsync(tool, With(json, "\"confirm\":true"));
+
+        Assert.That(refused.Text, Does.Contain("plan id").And.Contain("[confirmation_required]"));
+        Assert.That(catalog.Observatory.Calls, Does.Not.Contain(call));
+    }
+
+    /// <summary>Compared once more under the edit lock: the sequence can still change while the call waits for it.</summary>
+    [TestCaseSource(nameof(PlanCalls))]
+    public async Task TheConfirmedPlan_IsPassedOn(string tool, string json, string call) {
+        await catalog.Tool(tool).InvokeAsync(
+            new ToolArguments(JsonSerializer.SerializeToElement(JsonNode.Parse(json))),
             new ToolContext(catalog.Jobs, catalog.Options) { AskUser = (_, _) => Task.FromResult(UserAnswer.Accepted) },
             CancellationToken.None);
 
+        Assert.That(catalog.Observatory.Calls, Does.Contain(call));
         Assert.That(catalog.Observatory.LastConfirmedRevision, Is.EqualTo("plan-a"));
     }
 

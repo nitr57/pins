@@ -120,14 +120,17 @@ public interface IPinsObservatory {
     /// <summary>Names of the saved target (deep sky object container) templates.</summary>
     IReadOnlyList<string> ListTargetTemplates();
 
-    /// <summary>Loads a saved sequence (by <see cref="SavedSequenceInfo.Name"/>) into the advanced sequencer, replacing the current one.</summary>
-    Task<OperationResult> LoadSequenceAsync(string name, CancellationToken cancellationToken);
+    /// <summary>Loads a saved sequence (by <see cref="SavedSequenceInfo.Name"/>) into the advanced sequencer, replacing the current one. With
+    /// <paramref name="confirmedRevision"/> only the sequence of that <see cref="GetSequenceRevision"/> is replaced, else the
+    /// call is refused with ErrorCode.ConfirmationRequired.</summary>
+    Task<OperationResult> LoadSequenceAsync(string name, string? confirmedRevision, CancellationToken cancellationToken);
 
     /// <summary>Adds a target to the advanced sequence, from a template or built from an exposure plan.</summary>
     Task<OperationResult> AddTargetAsync(TargetRequest request, CancellationToken cancellationToken);
 
-    /// <summary>Removes all targets from the advanced sequence (start and end areas stay).</summary>
-    Task<OperationResult> ClearTargetsAsync(CancellationToken cancellationToken);
+    /// <summary>Removes all targets from the advanced sequence (start and end areas stay), with
+    /// <paramref name="confirmedRevision"/> as in <see cref="LoadSequenceAsync"/>.</summary>
+    Task<OperationResult> ClearTargetsAsync(string? confirmedRevision, CancellationToken cancellationToken);
 
     /// <summary>Saves the current advanced sequence under <paramref name="name"/> in the sequence folder.</summary>
     Task<OperationResult> SaveSequenceAsync(string name, bool overwrite, CancellationToken cancellationToken);

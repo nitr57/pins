@@ -93,6 +93,74 @@ namespace NINA.Test.Mcp {
             AssertNotStarted(await StartAsync(confirmed));
         }
 
+        /// <summary>
+        /// The user agreed for plan A. While the call waits, another client that already holds the edit lock puts plan B in place.
+        /// </summary>
+        [TestCase("clear")]
+        [TestCase("load")]
+        public async Task PlanReplacedWhileTheEditWaitsForTheLock_StaysUntouched(string edit) {
+            string folder = System.IO.Path.Combine(TestContext.CurrentContext.WorkDirectory, System.IO.Path.GetRandomFileName());
+            System.IO.Directory.CreateDirectory(folder);
+            await System.IO.File.WriteAllTextAsync(System.IO.Path.Combine(folder, "C.json"), "{}");
+            var profile = Mock.Of<IProfileService>(p => p.ActiveProfile.SequenceSettings.DefaultSequenceFolder == folder);
+            var root = PlanWithTarget("A");
+            sequencer.SetupGet(s => s.MainContainer).Returns(() => root);
+            using var loadingB = new ManualResetEventSlim();
+            using var finishB = new ManualResetEventSlim();
+            // The first edit reads the sequencer under the lock; it stops there until the second one waits.
+            var hold = false;
+            viewModel.SetupGet(vm => vm.IsRunning).Returns(() => {
+                if (hold) {
+                    hold = false;
+                    loadingB.Set();
+                    finishB.Wait(TimeSpan.FromSeconds(30));
+                    root = PlanWithTarget("B");
+                }
+
+                return false;
+            });
+            var navigation = Mock.Of<ISequenceNavigationVM>(n => n.Initialized && n.Sequence2VM == viewModel.Object);
+            service = new NinaSequenceService(mediator.Object, navigation, profile, Mock.Of<ICameraMediator>(), Mock.Of<IRotatorMediator>());
+
+            try {
+                string? confirmed = service.GetRevision();
+                hold = true;
+                var first = Task.Run(() => service.LoadSequenceAsync("missing", null, CancellationToken.None));
+                Assert.That(loadingB.Wait(TimeSpan.FromSeconds(30)), Is.True);
+
+                var second = edit == "clear"
+                    ? service.ClearTargetsAsync(confirmed, CancellationToken.None)
+                    : service.LoadSequenceAsync("C", confirmed, CancellationToken.None);
+                Assert.That(second.IsCompleted, Is.False, "it waits for the lock");
+                finishB.Set();
+                await first;
+                var result = await second;
+
+                Assert.That(result.Code, Is.EqualTo(ErrorCode.ConfirmationRequired), result.Message);
+                Assert.That(((ISequenceContainer)root.Items[1]).Items.Select(item => item.Name), Is.EqualTo(new[] { "B" }));
+                mediator.Verify(m => m.SetAdvancedSequence(It.IsAny<ISequenceRootContainer>()), Times.Never);
+
+                var cleared = await service.ClearTargetsAsync(service.GetRevision(), CancellationToken.None);
+
+                Assert.That(cleared.Success, Is.True, cleared.Message);
+                Assert.That(((ISequenceContainer)root.Items[1]).Items, Is.Empty);
+            } finally {
+                finishB.Set();
+                System.IO.Directory.Delete(folder, recursive: true);
+            }
+        }
+
+        private static SequenceRootContainer PlanWithTarget(string name) {
+            var targets = new TargetAreaContainer();
+            targets.Add(new SequentialContainer { Name = name });
+            var root = new SequenceRootContainer { Name = "Night" };
+            root.Add(new StartAreaContainer());
+            root.Add(targets);
+            root.Add(new EndAreaContainer());
+
+            return root;
+        }
+
         /// <summary>As Touch-N-Stars does it: on the entities, without a call that MCP would see.</summary>
         [TestCase("value")]
         [TestCase("disable")]

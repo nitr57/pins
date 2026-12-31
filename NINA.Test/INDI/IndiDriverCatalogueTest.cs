@@ -189,6 +189,37 @@ namespace NINA.Test.INDI {
             }));
         }
 
+        // Driver files may name programs that a search for indi_* does not find.
+        [TestCase("indi_vendor.py")]
+        [TestCase("vendor_ccd")]
+        public async Task State_FollowsThePermission_OfAProgramWithAnyName(string program) {
+            if (OperatingSystem.IsWindows()) {
+                Assert.Ignore("there is no execute permission");
+            }
+
+            const UnixFileMode Readable = UnixFileMode.UserRead | UnixFileMode.UserWrite;
+            string other = Path.Combine(root, "other");
+            Directory.CreateDirectory(Path.Combine(other, "bin"));
+            Directory.CreateDirectory(Path.Combine(other, "share", "indi"));
+            Program(program);
+            Program("beside.py", Path.Combine(other, "bin"));
+            File.WriteAllText(Path.Combine(other, "share", "indi", "x.xml"), Group("CCDs", Device("A", "", program), Device("B", "", "beside.py")));
+            var catalogue = Catalogue(Sources() with { IndiPrefix = other });
+
+            async Task ExpectAsync(UnixFileMode mode, IndiDriverState onPath, IndiDriverState beside) {
+                File.SetUnixFileMode(Path.Combine(bin, program), mode);
+                File.SetUnixFileMode(Path.Combine(other, "bin", "beside.py"), mode);
+                var drivers = await catalogue.GetDriversAsync();
+
+                Assert.That(Driver(drivers, program).State, Is.EqualTo(onPath));
+                Assert.That(Driver(drivers, "beside.py").State, Is.EqualTo(beside));
+            }
+
+            await ExpectAsync(Readable, IndiDriverState.NotInstalled, IndiDriverState.NotInstalled);
+            await ExpectAsync(Readable | UnixFileMode.UserExecute, IndiDriverState.Startable, IndiDriverState.NotOnPath);
+            await ExpectAsync(Readable, IndiDriverState.NotInstalled, IndiDriverState.NotInstalled);
+        }
+
         // INDI's driver file names indi_myfocuserpro2, a program that does not exist.
         [Test]
         public async Task MyFocuserPro2_IsAFocuser_WithoutRegistryAndBeforeItsFirstStart() {

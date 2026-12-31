@@ -15,7 +15,19 @@ namespace NINA.Mcp.Adapter.Sequence;
 public sealed partial class NinaSequenceService {
     private const int MaxSequenceNameLength = 100;
 
-    public async Task<OperationResult> LoadSequenceAsync(string name, CancellationToken cancellationToken) {
+    private const string EditedPlanChangedMessage =
+        "Not done: the sequence changed since the user agreed, so nothing was replaced or removed. Show the user the sequence as "
+        + "it is now (get_sequence) and ask again.";
+
+    /// <summary>
+    /// Runs on the dispatcher, directly before the change and in one step with it: while the edit waited for the lock another
+    /// client may have loaded a sequence the user never agreed to replace or clear.
+    /// </summary>
+    private bool IsConfirmedPlan(string? confirmedRevision) {
+        return confirmedRevision == null || GetRevision() == confirmedRevision;
+    }
+
+    public async Task<OperationResult> LoadSequenceAsync(string name, string? confirmedRevision, CancellationToken cancellationToken) {
         try {
             await editLock.WaitAsync(cancellationToken).ConfigureAwait(false);
         } catch (OperationCanceledException) {
@@ -40,8 +52,13 @@ public sealed partial class NinaSequenceService {
             cancellationToken.ThrowIfCancellationRequested();
 
             string title = Path.GetFileNameWithoutExtension(file);
-            string message = await Task.Run(() => RunOnDispatcher(() => LoadFromFile(access, file, title)), CancellationToken.None)
-                .ConfigureAwait(false);
+            string? message = await Task.Run(
+                () => RunOnDispatcher(() => IsConfirmedPlan(confirmedRevision) ? LoadFromFile(access, file, title) : null),
+                CancellationToken.None).ConfigureAwait(false);
+
+            if (message == null) {
+                return OperationResult.Fail(EditedPlanChangedMessage, ErrorCode.ConfirmationRequired);
+            }
 
             Logger.Info($"MCP: loaded sequence {file}");
             return OperationResult.Ok(message);
@@ -101,7 +118,7 @@ public sealed partial class NinaSequenceService {
         }
     }
 
-    public async Task<OperationResult> ClearTargetsAsync(CancellationToken cancellationToken) {
+    public async Task<OperationResult> ClearTargetsAsync(string? confirmedRevision, CancellationToken cancellationToken) {
         try {
             await editLock.WaitAsync(cancellationToken).ConfigureAwait(false);
         } catch (OperationCanceledException) {
@@ -125,8 +142,13 @@ public sealed partial class NinaSequenceService {
 
             cancellationToken.ThrowIfCancellationRequested();
 
-            int removed = await Task.Run(() => RunOnDispatcher(() => ClearContainerItems(targetArea)), CancellationToken.None)
-                .ConfigureAwait(false);
+            int? removed = await Task.Run(
+                () => RunOnDispatcher(() => IsConfirmedPlan(confirmedRevision) ? ClearContainerItems(targetArea) : (int?)null),
+                CancellationToken.None).ConfigureAwait(false);
+
+            if (removed == null) {
+                return OperationResult.Fail(EditedPlanChangedMessage, ErrorCode.ConfirmationRequired);
+            }
 
             Logger.Info($"MCP: removed {removed} entries from the target area");
             if (removed == 0) {

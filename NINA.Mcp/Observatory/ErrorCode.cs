@@ -69,7 +69,7 @@ public static class ErrorCodes {
             ErrorCode.Busy => "Wait until get_status or list_jobs shows it idle, then repeat the call.",
             ErrorCode.Held => "Leave the devices alone while the observatory is being secured; repeat the call only if the user asks for it.",
             ErrorCode.SequenceRunning => "Wait for the sequence, or stop it with stop_sequence if the user wants that.",
-            ErrorCode.ConfirmationRequired => "Ask the user; only after a yes repeat the same call with confirm: true.",
+            ErrorCode.ConfirmationRequired => "Ask the user; only after a yes repeat the same call with confirm: true, and with the plan id if the message names one.",
             ErrorCode.Declined => "Do not repeat the call unless the user asks for it.",
             ErrorCode.Cancelled => "Repeat the call only if the user still wants it.",
             ErrorCode.Internal => "Tell the user; read_log has the details.",

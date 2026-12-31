@@ -557,6 +557,12 @@ namespace NINA.INDI {
                 return true;
             }
 
+            // Another program's server may read the FIFO by now
+            if (!IsServerProcessRunning()) {
+                Logger.Error($"INDI: '{command}' was not sent, the indiserver of pins is not running");
+                return false;
+            }
+
             try {
                 // When the open() blocks past the timeout the task is abandoned but stays
                 // stuck in the syscall. If a reader appears much later (indiserver restart),
@@ -1906,10 +1912,9 @@ namespace NINA.INDI {
         // start then fails, and as indiserver opens the path again after every command, it ends when the path is gone
         // at that moment.
         // Read per instance, not statically: tests point CoreUtil.APPLICATIONTEMPPATH at temporary folders.
+        // Never deleted: when the server of pins has ended, another program's server may have taken the path over, and not every
+        // reader can be seen. Without a server the FIFO is an empty directory entry that the next start uses again.
         private readonly string _fifoPath = Path.Combine(CoreUtil.APPLICATIONTEMPPATH, "indiFIFO");
-
-        // Set once no other server reads the FIFO, so that this client may create and delete it
-        private volatile bool _ownsFifo;
 
         // Starts indiserver and connects to it; true once connected. The caller completes _serverReadyTcs:
         // the initial start, or a recovery once it has started the drivers again too.
@@ -1942,7 +1947,6 @@ namespace NINA.INDI {
                 }
 
                 // First create the FIFO (named pipe) if it doesnt exist
-                _ownsFifo = true;
                 CreateFifo(_fifoPath);
 
                 // In its own session and process group; setsid execs indiserver under the same PID. A Ctrl+C in the
@@ -2398,16 +2402,6 @@ namespace NINA.INDI {
                     _process.Dispose();
                     _process = null;
                     Logger.Info("INDI server shutdown complete");
-                }
-
-                // Clean up the FIFO, unless it belongs to a foreign server this client found and left alone
-                if (_ownsFifo && File.Exists(_fifoPath)) {
-                    try {
-                        File.Delete(_fifoPath);
-                        Logger.Info($"Cleaned up FIFO: {_fifoPath}");
-                    } catch (Exception fifoEx) {
-                        Logger.Warning($"Failed to delete FIFO {_fifoPath}: {fifoEx.Message}");
-                    }
                 }
             } catch (Exception ex) {
                 Logger.Error($"Error shutting down INDI server: {ex.Message}");

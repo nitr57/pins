@@ -71,7 +71,8 @@ namespace NINA.INDI.Catalogue {
         // What a scan of the disk found. Types and USB devices are added per request, since they change without the disk.
         private sealed record Scan(string Fingerprint, IReadOnlyList<ScannedDriver> Drivers);
 
-        private sealed record ScannedDriver(string Name, IndiDriverState State, IReadOnlyList<IndiDriverFileEntry> Devices);
+        // ProgramFolders: the bin folders beside the driver files that name it
+        private sealed record ScannedDriver(string Name, IndiDriverState State, IReadOnlyList<IndiDriverFileEntry> Devices, IReadOnlyList<string> ProgramFolders);
 
         /// <summary>
         /// Whether indiserver can start a driver by this name, for one the catalogue does not list, e.g. from a profile. It
@@ -102,7 +103,7 @@ namespace NINA.INDI.Catalogue {
                     var folders = SearchFolders();
                     string fingerprint = Fingerprint(folders);
 
-                    if (rescan || lastScan?.Fingerprint != fingerprint) {
+                    if (rescan || lastScan?.Fingerprint != fingerprint || lastScan.Drivers.Any(driver => StateOf(driver.Name, driver.ProgramFolders) != driver.State)) {
                         lastScan = new Scan(fingerprint, ScanDisk(folders));
                         Logger.Info($"INDI: the driver catalogue has {lastScan.Drivers.Count} drivers, {lastScan.Drivers.Count(d => d.State == IndiDriverState.Startable)} of them can be started");
                     }
@@ -176,9 +177,9 @@ namespace NINA.INDI.Catalogue {
             }
         }
 
-        // Changes when a package adds, replaces or removes a driver or a driver file, and when a program becomes executable or
-        // stops being so, which leaves every time as it was. Only compared for equality, so a wrong system clock does not
-        // matter.
+        // Changes when a package adds, replaces or removes a driver or a driver file, and when a program no file names becomes
+        // executable or stops being so, which leaves every time as it was; GetDriversAsync compares the state of the known ones
+        // itself, whatever their name. Only compared for equality, so a wrong system clock does not matter.
         private static string Fingerprint(Folders folders) {
             var text = new StringBuilder();
 
@@ -199,7 +200,7 @@ namespace NINA.INDI.Catalogue {
 
         private IReadOnlyList<ScannedDriver> ScanDisk(Folders folders) {
             var devices = new Dictionary<string, List<IndiDriverFileEntry>>(StringComparer.Ordinal);
-            var besideDriverFile = new HashSet<string>(StringComparer.Ordinal);
+            var programFolders = new Dictionary<string, List<string>>(StringComparer.Ordinal);
 
             foreach (string prefix in folders.Prefixes) {
                 foreach (string file in DriverFiles(prefix)) {
@@ -220,12 +221,15 @@ namespace NINA.INDI.Catalogue {
 
                         if (!devices.TryGetValue(entry.Program, out var list)) {
                             devices[entry.Program] = list = [];
+                            programFolders[entry.Program] = [];
                         }
 
                         list.Add(entry);
 
-                        if (INDIClient.IsDriverInstalled(entry.Program, System.IO.Path.Combine(prefix, "bin"))) {
-                            besideDriverFile.Add(entry.Program);
+                        string folder = System.IO.Path.Combine(prefix, "bin");
+
+                        if (!programFolders[entry.Program].Contains(folder)) {
+                            programFolders[entry.Program].Add(folder);
                         }
                     }
                 }
@@ -236,13 +240,18 @@ namespace NINA.INDI.Catalogue {
             }
 
             return devices
-                .Select(pair => new ScannedDriver(
-                    pair.Key,
-                    INDIClient.IsDriverInstalled(pair.Key, sources.Path) ? IndiDriverState.Startable
-                        : besideDriverFile.Contains(pair.Key) ? IndiDriverState.NotOnPath
-                        : IndiDriverState.NotInstalled,
-                    pair.Value))
+                .Select(pair => {
+                    IReadOnlyList<string> beside = programFolders.TryGetValue(pair.Key, out var found) ? found : [];
+
+                    return new ScannedDriver(pair.Key, StateOf(pair.Key, beside), pair.Value, beside);
+                })
                 .ToList();
+        }
+
+        private IndiDriverState StateOf(string program, IReadOnlyList<string> programFolders) {
+            return INDIClient.IsDriverInstalled(program, sources.Path) ? IndiDriverState.Startable
+                : programFolders.Any(folder => INDIClient.IsDriverInstalled(program, folder)) ? IndiDriverState.NotOnPath
+                : IndiDriverState.NotInstalled;
         }
 
         private static IEnumerable<string> DriverPrograms(IReadOnlyList<string> dirs) {
