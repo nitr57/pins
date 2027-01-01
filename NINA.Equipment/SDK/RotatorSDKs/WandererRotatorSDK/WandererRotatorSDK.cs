@@ -94,6 +94,9 @@ namespace Wanderer {
         [DllImport(DLLNAME, SetLastError = true, CallingConvention = CallingConvention.Cdecl)]
         private static extern WR_ERROR_TYPE WRRotatorScan(out int number, [Out] int[] ids);
 
+        [DllImport(DLLNAME, CallingConvention = CallingConvention.Cdecl, CharSet = CharSet.Ansi)]
+        private static extern WR_ERROR_TYPE WRRotatorGetPort(int id, StringBuilder port);
+
         [DllImport(DLLNAME, SetLastError = true, CallingConvention = CallingConvention.Cdecl)]
         private static extern WR_ERROR_TYPE WRRotatorOpen(int id);
 
@@ -139,6 +142,11 @@ namespace Wanderer {
 
         public static WR_ERROR_TYPE RotatorScan(out int number, int[] ids) {
             return WRRotatorScan(out number, ids);
+        }
+
+        internal static string RotatorGetPort(int id) {
+            var port = new StringBuilder(256); // WR_PORT_LEN
+            return WRRotatorGetPort(id, port) == WR_ERROR_TYPE.WR_SUCCESS ? port.ToString() : null;
         }
 
         public static WR_ERROR_TYPE RotatorOpen(int id) {

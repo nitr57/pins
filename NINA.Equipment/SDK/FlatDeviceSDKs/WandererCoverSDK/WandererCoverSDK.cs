@@ -91,6 +91,9 @@ namespace Wanderer {
         [DllImport(DLLNAME, SetLastError = true, CallingConvention = CallingConvention.Cdecl)]
         private static extern WC_ERROR_TYPE WCCoverScan(out int number, [Out] int[] ids);
 
+        [DllImport(DLLNAME, CallingConvention = CallingConvention.Cdecl, CharSet = CharSet.Ansi)]
+        private static extern WC_ERROR_TYPE WCCoverGetPort(int id, StringBuilder port);
+
         [DllImport(DLLNAME, SetLastError = true, CallingConvention = CallingConvention.Cdecl)]
         private static extern WC_ERROR_TYPE WCCoverOpen(int id);
 
@@ -127,6 +130,11 @@ namespace Wanderer {
 
         public static WC_ERROR_TYPE CoverScan(out int number, int[] ids) {
             return WCCoverScan(out number, ids);
+        }
+
+        internal static string CoverGetPort(int id) {
+            var port = new StringBuilder(256); // WC_PORT_LEN
+            return WCCoverGetPort(id, port) == WC_ERROR_TYPE.WC_SUCCESS ? port.ToString() : null;
         }
 
         public static WC_ERROR_TYPE CoverOpen(int id) {

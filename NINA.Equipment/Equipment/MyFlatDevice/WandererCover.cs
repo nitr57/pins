@@ -20,6 +20,7 @@ using System;
 using System.Threading;
 using System.Threading.Tasks;
 using NINA.Equipment.Interfaces;
+using NINA.Equipment.SDK;
 using System.Collections.Generic;
 using CommunityToolkit.Mvvm.ComponentModel;
 using static Wanderer.WandererCoverSDK;
@@ -58,20 +59,12 @@ namespace NINA.Equipment.Equipment.MyFlatDevice {
         public async Task<bool> Connect(CancellationToken token) {
             return await Task.Run(() => {
                 try {
-                    // Verify, the flat panel id actually exists
-                    int[] ids = new int[WC_MAX_NUM];
-                    var scanErr = CoverScan(out var count, ids);
-                    if (scanErr != WC_ERROR_TYPE.WC_SUCCESS) {
+                    var (available, openErr) = OpenOrFind(_uniqueId, DriverVersion, CoverOpen, ScanIds, CoverGetPort);
+                    if (!available) {
                         Notification.ShowError(Loc.Instance["LblWandererCoverNotAvailableError"]);
-                        Logger.Error($"WandererCover scan failed: {scanErr}");
                         return false;
                     }
-                    if (!ids.Take(count).Contains(_uniqueId)) {
-                        Notification.ShowError(Loc.Instance["LblWandererCoverNotAvailableError"]);
-                        Logger.Error("Selected WandererCover FlatDevices not available (disconnected?)");
-                        return false;
-                    }
-                    var openErr = CoverOpen(_uniqueId);
+
                     if (openErr == WC_ERROR_TYPE.WC_SUCCESS) {
                         DriverInfo = $"SDK: {DriverVersion}";
                         communicationErrors.RecordSuccess();
@@ -87,6 +80,25 @@ namespace NINA.Equipment.Equipment.MyFlatDevice {
                     return false;
                 }
             }, token);
+        }
+
+        private static (WC_ERROR_TYPE Error, int[] Ids) ScanIds() {
+            int[] ids = new int[WC_MAX_NUM];
+            var err = CoverScan(out var count, ids);
+            return (err, err == WC_ERROR_TYPE.WC_SUCCESS ? ids.Take(count).ToArray() : []);
+        }
+
+        internal static (bool Available, WC_ERROR_TYPE Error) OpenOrFind(
+            int id,
+            string sdkVersion,
+            Func<int, WC_ERROR_TYPE> open,
+            Func<(WC_ERROR_TYPE Error, int[] Ids)> scan,
+            Func<int, string> getPort) {
+            // Older SDKs need a scan to exclude other USB adapters before opening a cached port.
+            bool canOpenDirectly = Version.TryParse(sdkVersion, out var version) && version >= new Version(1, 6, 1);
+            return WandererConnection.OpenOrFind(
+                id, open, scan, canOpenDirectly ? getPort : null,
+                WC_ERROR_TYPE.WC_SUCCESS, WC_ERROR_TYPE.WC_ERROR_INVALID_ID, WC_ERROR_TYPE.WC_ERROR_COMMUNICATION);
         }
 
         public void Disconnect() {
