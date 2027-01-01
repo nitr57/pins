@@ -66,6 +66,22 @@ public class DecFlipVerifierTests
         return result;
     }
 
+    [Test]
+    public void Discarded_pulses_do_not_extend_the_observation_window()
+    {
+        var verifier = new DecFlipVerifier(new DecFlipVerifierOptions { MaxFrames = 4 });
+        verifier.Start();
+        for (int i = 0; i < 4; i++)
+        {
+            var result = verifier.Observe(1 + i, new PulseCommand(GuideDirection.South, 300), YRate);
+            verifier.DiscardPending();
+            result.CorrectionsEvaluated.Should().Be(0);
+            result.FramesObserved.Should().Be(i + 1);
+        }
+
+        verifier.IsActive.Should().BeFalse();
+    }
+
     [TestCase(3.0)]
     [TestCase(-4.0)]
     [TestCase(1.5)]

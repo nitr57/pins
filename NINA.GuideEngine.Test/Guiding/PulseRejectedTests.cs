@@ -2,6 +2,7 @@
 
 using FluentAssertions;
 using NUnit.Framework;
+using NINA.GuideEngine.Algorithms;
 using NINA.GuideEngine.Core;
 using NINA.GuideEngine.Guiding;
 using NINA.GuideEngine.Simulation;
@@ -105,6 +106,105 @@ public class PulseRejectedTests
         output.Rejected.Should().BeGreaterThan(settings.Safety.NotRespondingPulses * 5);
         guider.LastError?.Code.Should().NotBe(GuideErrorCode.MountNotResponding);
         output.LastRejectedAt.Should().BeGreaterThan(duration - TimeSpan.FromMinutes(1), "guiding went on to the end");
+    }
+
+    [Test]
+    public async Task An_uncertain_first_calibration_pulse_fails_the_start_and_closes_the_calibration()
+    {
+        var clock = new VirtualClock();
+        var sim = new Simulator(SimulatorScenario.GoodMount, clock);
+        var output = new UncertainOutput(GuideAxis.Ra);
+        var settings = new GuiderSettings { FocalLengthMm = SimulatorScenario.GoodMount.Camera.FocalLengthMm, ExposureMs = 2000 };
+        await using var guider = new Guider(sim.Camera, output, sim.Mount, clock, settings, ditherSeed: 5) { AutoStartLoop = false };
+        var failures = new List<CalibrationFailedEvent>();
+        guider.EventRaised += (_, e) =>
+        {
+            if (e is CalibrationFailedEvent failure)
+            {
+                failures.Add(failure);
+            }
+        };
+
+        var start = guider.StartGuidingAsync(Settle, forceCalibration: true);
+        var duration = TimeSpan.FromMinutes(2);
+        guider.StartLooping(clock.CancelAt(clock.Elapsed + duration));
+        await guider.WaitForLoopAsync().Within(duration);
+
+        start.IsCompletedSuccessfully.Should().BeTrue();
+        (await start).Code.Should().Be(GuideErrorCode.PulseOutputFailed);
+        failures.Should().ContainSingle().Which.Code.Should().Be(GuideErrorCode.PulseOutputFailed);
+        output.Calls.Should().Equal(GuideAxis.Ra);
+        guider.Calibration.Should().BeNull();
+    }
+
+    [TestCase(GuideAxis.Dec)]
+    [TestCase(GuideAxis.Ra)]
+    public async Task Unknown_motion_restarts_only_the_attempted_axis_and_counts_once(GuideAxis uncertain)
+    {
+        var clock = new VirtualClock();
+        var sim = new Simulator(SimulatorScenario.GoodMount, clock);
+        var output = new UncertainOutput(uncertain);
+        var settings = new GuiderSettings
+        {
+            RaAlgorithm = new(GuideAlgorithmKind.Predictive),
+            DecAlgorithm = new(GuideAlgorithmKind.Predictive),
+            MaxPulseFailures = 2,
+        };
+        await using var guider = new Guider(sim.Camera, output, sim.Mount, clock, settings);
+        var ra = (PredictiveAlgorithm)guider.RaAlgorithm;
+        var dec = (PredictiveAlgorithm)guider.DecAlgorithm;
+        ra.Result(1, clock.UtcNow);
+        dec.Result(1, clock.UtcNow);
+        ra.IsTracking.Should().BeTrue();
+        dec.IsTracking.Should().BeTrue();
+        PulseCommand[] commands = [new(GuideDirection.West, 300), new(GuideDirection.North, 200)];
+
+        var result = await guider.IssuePulsesAsync(commands, CancellationToken.None);
+        guider.ApplyPulseFeedback(commands, result, (0.75, -0.5));
+
+        // Inspect the input accumulated for the next measurement, before the next filter update consumes it.
+        var pending = typeof(PredictiveAlgorithm).GetField("pendingCorrection",
+            System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!;
+        pending.GetValue(ra).Should().Be(uncertain == GuideAxis.Dec ? 0.75 : 0.0);
+        pending.GetValue(dec).Should().Be(0.0);
+
+        result.RaUnknown.Should().Be(uncertain == GuideAxis.Ra);
+        result.DecUnknown.Should().Be(uncertain == GuideAxis.Dec);
+        if (uncertain == GuideAxis.Dec)
+        {
+            result.Sent.Should().Equal(commands[0]);
+            output.Calls.Should().Equal(GuideAxis.Ra, GuideAxis.Dec);
+        }
+        else
+        {
+            result.Sent.Should().BeEmpty();
+            output.Calls.Should().Equal(GuideAxis.Ra);
+        }
+
+        ra.IsTracking.Should().Be(uncertain != GuideAxis.Ra);
+        dec.IsTracking.Should().Be(uncertain != GuideAxis.Dec);
+        guider.LastError?.Code.Should().Be(GuideErrorCode.PulseOutputFailed);
+        await guider.IssuePulsesAsync(commands, CancellationToken.None);
+        guider.LastError?.Code.Should().Be(GuideErrorCode.MountDisconnected);
+    }
+
+    private sealed class UncertainOutput(GuideAxis uncertain) : IPulseOutput
+    {
+        public List<GuideAxis> Calls { get; } = [];
+
+        public string Name => "Lost reply";
+
+        public bool IsConnected => true;
+
+        public bool SupportsSimultaneousPulses => false;
+
+        public Task PulseAsync(GuideDirection direction, int durationMs, CancellationToken ct)
+        {
+            Calls.Add(direction.Axis());
+            return direction.Axis() == uncertain
+                ? Task.FromException(new PulseOutcomeUnknownException(new IOException("Lost reply")))
+                : Task.CompletedTask;
+        }
     }
 
     /// <summary>While <see cref="Active"/>, every pulse on the axis is rejected without moving the mount.</summary>

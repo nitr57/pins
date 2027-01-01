@@ -930,10 +930,10 @@ namespace NINA.INDI.Devices {
                 _ => throw new ArgumentOutOfRangeException(nameof(direction), direction, null)
             };
 
-            // Mark the axis before sending: the driver's Busy may arrive before SetNumberValues returns.
+            // Mark the axis before sending: the driver's Busy may arrive before SendGuidePulse returns.
             _pulseGuide.PulseSending(property, duration);
             try {
-                SetNumberValues(property, values);
+                SendGuidePulse(property, values);
             } catch (ArgumentException ex) {
                 _pulseGuide.PulseNotSent(property);
                 throw new NotImplementedException(ex.Message, ex);

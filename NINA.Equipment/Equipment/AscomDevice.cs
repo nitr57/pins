@@ -115,6 +115,10 @@ namespace NINA.Equipment.Equipment {
 
         private bool connectedExpectation;
 
+        // A reconnect may reuse both the wrapper and the driver. Odd while the setter is in flight.
+        private long connectionVersion;
+        internal long ConnectionVersion => Interlocked.Read(ref connectionVersion);
+
         private void DisconnectOnConnectionError() {
             try {
                 Notification.ShowWarning(ConnectionLostMessage);
@@ -178,8 +182,13 @@ namespace NINA.Equipment.Equipment {
                 lock (lockObj) {
                     if (device != null) {
                         Logger.Debug($"SET {Name} Connected to {value}");
-                        device.Connected = value;
-                        connectedExpectation = value;
+                        Interlocked.Increment(ref connectionVersion);
+                        try {
+                            device.Connected = value;
+                            connectedExpectation = value;
+                        } finally {
+                            Interlocked.Increment(ref connectionVersion);
+                        }
                         if (propertyGETMemory.TryGetValue(nameof(Connected), out var getmemory)) {
                             getmemory.InvalidateCache();
                         }

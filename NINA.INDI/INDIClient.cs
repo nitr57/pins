@@ -647,7 +647,7 @@ namespace NINA.INDI {
         /// False when the message was not written. True is no proof that it arrived: the system still accepts the first
         /// write after the server is gone.
         /// </returns>
-        private bool SendMessage(XElement element) {
+        private bool SendMessage(XElement element, bool guidePulse = false) {
             if (!IsConnected) {
                 return false;
             }
@@ -669,6 +669,7 @@ namespace NINA.INDI {
                     return false;
                 }
 
+                long started = guidePulse ? Stopwatch.GetTimestamp() : 0;
                 try {
                     stream.Write(bytes, 0, bytes.Length);
                     stream.Flush();
@@ -678,8 +679,22 @@ namespace NINA.INDI {
                     // A failed write is final and may have left half an element on the connection, so nothing more may
                     // follow on it. Closing it ends the receive loop, which reports the lost connection from its own
                     // thread (OnMainConnectionEnded), with its checks for a session that was replaced or closed on purpose.
-                    stream.Close();
-                    tcpClient.Close();
+                    try {
+                        stream.Close();
+                    } catch (Exception closeError) when (guidePulse) {
+                        Logger.Debug($"Error closing INDI stream after failed pulse: {closeError.Message}");
+                    }
+
+                    try {
+                        tcpClient.Close();
+                    } catch (Exception closeError) when (guidePulse) {
+                        Logger.Debug($"Error closing INDI client after failed pulse: {closeError.Message}");
+                    }
+
+                    if (guidePulse) {
+                        throw new INDIPulseWriteException(ex, Stopwatch.GetElapsedTime(started));
+                    }
+
                     return false;
                 }
             }
@@ -690,8 +705,8 @@ namespace NINA.INDI {
         }
 
         // For a property serialized under the property lock (INDIDevice.ChangeAndSend)
-        internal bool SendElement(XElement element) {
-            return SendMessage(element);
+        internal bool SendElement(XElement element, bool guidePulse = false) {
+            return SendMessage(element, guidePulse);
         }
 
         // Every camera receives its images on a connection of its own (enableBLOB Only), so the

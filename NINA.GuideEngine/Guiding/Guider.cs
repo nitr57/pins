@@ -1044,6 +1044,7 @@ public sealed partial class Guider : IAsyncDisposable
             if (MountStateWatcher.Evaluate(SafeSnapshot()) != MountPauseReason.None)
             {
                 coachPulsesDropped = IsCoachMeasuring;
+                decFlip.DiscardPending();
                 pulseModel.Interrupt(mountMoved: true);
 
                 PlayModelPulsesNotSent();
@@ -1055,43 +1056,58 @@ public sealed partial class Guider : IAsyncDisposable
 
             framePulses = pulses;
             cycleTimer.PulsesStarting(clock.UtcNow);
-            var sent = await IssuePulsesAsync(pulses, ct).ConfigureAwait(OnLoopThread);
+            var resultPulses = await IssuePulsesAsync(pulses, ct).ConfigureAwait(OnLoopThread);
             cycleTimer.PulsesDone(clock.UtcNow);
+            ApplyPulseFeedback(pulses, resultPulses, pendingCorrection);
+        }
+    }
 
-            // per axis: a rejected RA pulse leaves the Dec pulse sent, its correction applied and the Dec gear tracked
-            bool raSent = sent.Any(p => p.Direction.Axis() == GuideAxis.Ra);
-            bool decSent = sent.Any(p => p.Direction.Axis() == GuideAxis.Dec);
+    internal void ApplyPulseFeedback(IReadOnlyList<PulseCommand> pulses,
+        (IReadOnlyList<PulseCommand> Sent, bool RaUnknown, bool DecUnknown) result,
+        (double RaPx, double DecPx)? correction)
+    {
+        var (sent, raUnknown, decUnknown) = result;
+        // per axis: a rejected RA pulse leaves the Dec pulse sent, its correction applied and the Dec gear tracked
+        bool raSent = sent.Any(p => p.Direction.Axis() == GuideAxis.Ra);
+        bool decSent = sent.Any(p => p.Direction.Axis() == GuideAxis.Dec);
 
-            // the response monitor judges the RA pulse the frame asked for: only when it went out. The runaway monitor
-            // counted the correction before the send and keeps it: when the mount keeps rejecting RA pulses, a growing
-            // error still ends guiding there, rather than only an alert every 5 minutes while the star drifts away
-            if (!raSent)
+        // the response monitor judges the RA pulse the frame asked for: only when it went out. The runaway monitor
+        // counted the correction before the send and keeps it: when the mount keeps rejecting RA pulses, a growing
+        // error still ends guiding there, rather than only an alert every 5 minutes while the star drifts away
+        if (!raSent)
+        {
+            response.NoPulse();
+        }
+
+        if (correction is { } applied && sent.Count > 0)
+        {
+            if (!raUnknown)
             {
-                response.NoPulse();
+                corrector.RaAlgorithm.CorrectionApplied(raSent ? applied.RaPx : 0);
+                correctionEffect.CorrectionApplied(raSent ? applied.RaPx : 0);
             }
 
-            if (pendingCorrection is { } applied && sent.Count > 0)
+            if (!decUnknown)
             {
-                corrector.CorrectionsApplied(raSent ? applied.RaPx : 0, decSent ? applied.DecPx : 0);
-                correctionEffect.CorrectionApplied(raSent ? applied.RaPx : 0);
+                corrector.DecAlgorithm.CorrectionApplied(decSent ? applied.DecPx : 0);
                 if (decSent)
                 {
                     decDrift.CorrectionApplied(applied.DecPx);
                 }
             }
+        }
 
-            if (sent.Count == pulses.Count)
+        if (sent.Count == pulses.Count)
+        {
+            PulseModelPulsesSent(pulses);
+        }
+        else
+        {
+            // a Dec pulse the pulse model does not see moved the gear: its last Dec direction is no longer known
+            pulseModel.Interrupt(mountMoved: decSent || decUnknown);
+            if (pulses.Any(p => p.Direction.Axis() == GuideAxis.Dec && !sent.Contains(p)))
             {
-                PulseModelPulsesSent(pulses);
-            }
-            else
-            {
-                // a Dec pulse the pulse model does not see moved the gear: its last Dec direction is no longer known
-                pulseModel.Interrupt(mountMoved: decSent);
-                if (pulses.Any(p => p.Direction.Axis() == GuideAxis.Dec && !sent.Contains(p)))
-                {
-                    PlayModelPulsesNotSent();
-                }
+                PlayModelPulsesNotSent();
             }
         }
     }
@@ -2256,8 +2272,10 @@ public sealed partial class Guider : IAsyncDisposable
     /// Sends the pulses and returns those the mount carried out: a pulse the mount rejected is left out and the other axis
     /// still gets its pulse; after a failed guide output no further pulse is sent.
     /// </summary>
-    private async Task<IReadOnlyList<PulseCommand>> IssuePulsesAsync(IReadOnlyList<PulseCommand> pulses, CancellationToken ct)
+    internal async Task<(IReadOnlyList<PulseCommand> Sent, bool RaUnknown, bool DecUnknown)> IssuePulsesAsync(
+        IReadOnlyList<PulseCommand> pulses, CancellationToken ct)
     {
+        int attempted = pulses.Count;
         var errors = new Exception?[pulses.Count];
         if (settings.SimultaneousPulses && output.SupportsSimultaneousPulses && pulses.Count > 1)
         {
@@ -2270,8 +2288,8 @@ public sealed partial class Guider : IAsyncDisposable
                 errors[i] = await TryPulseAsync(pulses[i], ct).ConfigureAwait(OnLoopThread);
                 if (errors[i] is { } error && error is not PulseRejectedException)
                 {
-                    // the output failed: the pulses after it are not sent either
-                    errors.AsSpan(i + 1).Fill(error);
+                    // A skipped axis never entered the driver. Do not copy an unknown result to it.
+                    attempted = i + 1;
                     break;
                 }
             }
@@ -2279,7 +2297,8 @@ public sealed partial class Guider : IAsyncDisposable
 
         var sent = new List<PulseCommand>(pulses.Count);
         Exception? failure = null;
-        for (int i = 0; i < pulses.Count; i++)
+        bool raUnknown = false, decUnknown = false;
+        for (int i = 0; i < attempted; i++)
         {
             if (errors[i] is null)
             {
@@ -2293,6 +2312,40 @@ public sealed partial class Guider : IAsyncDisposable
             else
             {
                 failure ??= errors[i];
+                if (errors[i] is PulseOutcomeUnknownException)
+                {
+                    raUnknown |= pulses[i].Direction.Axis() == GuideAxis.Ra;
+                    decUnknown |= pulses[i].Direction.Axis() == GuideAxis.Dec;
+                }
+            }
+        }
+
+        if (decUnknown || !sent.Any(p => p.Direction.Axis() == GuideAxis.Dec))
+        {
+            decFlip.DiscardPending();
+        }
+
+        if (raUnknown || decUnknown)
+        {
+            // A calibration step needs a known displacement. Never fit a rate across a lost reply.
+            if (state == GuiderState.Calibrating)
+            {
+                FailCalibration(GuideErrorCode.PulseOutputFailed, failure!.Message, clock.UtcNow);
+                return (sent, raUnknown, decUnknown);
+            }
+
+            coachPulsesDropped = IsCoachMeasuring;
+            if (raUnknown)
+            {
+                correctionEffect.Break();
+                RestartAxis(corrector.RaAlgorithm);
+            }
+
+            if (decUnknown)
+            {
+                decDrift.Break();
+                corrector.Backlash.ResetState();
+                RestartAxis(corrector.DecAlgorithm);
             }
         }
 
@@ -2309,7 +2362,20 @@ public sealed partial class Guider : IAsyncDisposable
             pulseFailures = 0;
         }
 
-        return sent;
+        return (sent, raUnknown, decUnknown);
+    }
+
+    private static void RestartAxis(IGuideAlgorithm algorithm)
+    {
+        if (algorithm is PredictiveAlgorithm predictive)
+        {
+            // Restart the position and periodic segment without discarding the learned curve.
+            predictive.GuidingStarted();
+        }
+        else
+        {
+            algorithm.GuidingResumed();
+        }
     }
 
     // one pulse; the error when it was not carried out
