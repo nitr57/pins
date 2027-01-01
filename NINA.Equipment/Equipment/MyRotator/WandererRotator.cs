@@ -448,20 +448,12 @@ namespace NINA.Equipment.Equipment.MyRotator {
         public Task<bool> Connect(CancellationToken token) {
             return Task.Run(() => {
                 try {
-                    // Verify, the Rotator _uniqueId actually exists
-                    int[] ids = new int[WR_MAX_NUM];
-                    var scanErr = RotatorScan(out var count, ids);
-                    if (scanErr != WR_ERROR_TYPE.WR_SUCCESS) {
+                    var (available, openErr) = OpenOrFind(_uniqueId, RotatorOpen, ScanIds);
+                    if (!available) {
                         Notification.ShowError(Loc.Instance["LblWandererRotatorNotAvailableError"]);
-                        Logger.Error($"WandererRotator scan failed: {scanErr}");
                         return false;
                     }
-                    if (!ids.Take(count).Contains(_uniqueId)) {
-                        Notification.ShowError(Loc.Instance["LblWandererRotatorNotAvailableError"]);
-                        Logger.Error("Selected WandererRotator Rotator not available (disconnected?)");
-                        return false;
-                    }
-                    var openErr = RotatorOpen(_uniqueId);
+
                     if (openErr == WR_ERROR_TYPE.WR_SUCCESS) {
                         if (!RestoreReverse(_profileService.ActiveProfile.RotatorSettings.Reverse2)) {
                             Notification.ShowError("WandererRotator connection error: the rotator did not accept the reverse direction of the profile");
@@ -489,6 +481,42 @@ namespace NINA.Equipment.Equipment.MyRotator {
                     return false;
                 }
             }, token);
+        }
+
+        private static (WR_ERROR_TYPE Error, int[] Ids) ScanIds() {
+            int[] ids = new int[WR_MAX_NUM];
+            var err = RotatorScan(out var count, ids);
+            return (err, err == WR_ERROR_TYPE.WR_SUCCESS ? ids.Take(count).ToArray() : []);
+        }
+
+        /// <summary>
+        /// Opens the rotator and scans for it only when that fails: the SDK still knows the port an earlier scan found it
+        /// on, while a scan probes every free CH340 port, which takes about 2 to 3 s. After the scan it is opened once
+        /// more, as it may have been plugged in at another USB port; the scan lists a port it already knows without asking
+        /// the device. Not available: the scan failed or did not find the rotator.
+        /// </summary>
+        internal static (bool Available, WR_ERROR_TYPE Error) OpenOrFind(
+            int id,
+            Func<int, WR_ERROR_TYPE> open,
+            Func<(WR_ERROR_TYPE Error, int[] Ids)> scan) {
+            var openErr = open(id);
+            if (openErr != WR_ERROR_TYPE.WR_ERROR_INVALID_ID && openErr != WR_ERROR_TYPE.WR_ERROR_COMMUNICATION) {
+                return (true, openErr);
+            }
+
+            Logger.Info($"WandererRotator {id} could not be opened ({openErr}), scanning for it");
+            var (scanErr, ids) = scan();
+            if (scanErr != WR_ERROR_TYPE.WR_SUCCESS) {
+                Logger.Error($"WandererRotator scan failed: {scanErr}");
+                return (false, scanErr);
+            }
+
+            if (!ids.Contains(id)) {
+                Logger.Error("Selected WandererRotator Rotator not available (disconnected?)");
+                return (false, openErr);
+            }
+
+            return (true, open(id));
         }
 
         // RotatorVM sets the profile's direction after connecting, too, but doesn't notice when the rotator refuses it:

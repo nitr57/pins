@@ -41,6 +41,48 @@ namespace NINA.Test.FlatDevice {
         private static readonly TimeSpan StopConfirm = TimeSpan.FromMilliseconds(100);
 
         [Test]
+        public void Connect_OpensWithoutAScanWhenTheSdkKnowsTheDevice() {
+            var scans = 0;
+            var result = WandererCover.OpenOrFind(0, _ => WC_ERROR_TYPE.WC_SUCCESS, () => { scans++; return (WC_ERROR_TYPE.WC_SUCCESS, [0]); });
+
+            Assert.That(result, Is.EqualTo((true, WC_ERROR_TYPE.WC_SUCCESS)));
+            Assert.That(scans, Is.Zero, "a scan takes seconds");
+        }
+
+        [TestCase(WC_ERROR_TYPE.WC_ERROR_INVALID_ID)]
+        [TestCase(WC_ERROR_TYPE.WC_ERROR_COMMUNICATION)]
+        public void Connect_ScansAndOpensAgainWhenTheFirstOpenFails(WC_ERROR_TYPE firstError) {
+            var opens = 0;
+            var result = WandererCover.OpenOrFind(3, _ => opens++ == 0 ? firstError : WC_ERROR_TYPE.WC_SUCCESS, () => (WC_ERROR_TYPE.WC_SUCCESS, [1, 3]));
+
+            Assert.That(result, Is.EqualTo((true, WC_ERROR_TYPE.WC_SUCCESS)));
+            Assert.That(opens, Is.EqualTo(2));
+        }
+
+        [Test]
+        public void Connect_IsNotAvailableWhenTheScanDoesNotFindTheDevice() {
+            var opens = 0;
+            var result = WandererCover.OpenOrFind(0, _ => { opens++; return WC_ERROR_TYPE.WC_ERROR_COMMUNICATION; }, () => (WC_ERROR_TYPE.WC_SUCCESS, [1]));
+
+            Assert.That(result.Available, Is.False);
+            Assert.That(opens, Is.EqualTo(1), "another device must not be opened");
+        }
+
+        [Test]
+        public void Connect_IsNotAvailableWhenTheScanFails() {
+            var result = WandererCover.OpenOrFind(0, _ => WC_ERROR_TYPE.WC_ERROR_INVALID_ID, () => (WC_ERROR_TYPE.WC_ERROR_COMMUNICATION, []));
+
+            Assert.That(result, Is.EqualTo((false, WC_ERROR_TYPE.WC_ERROR_COMMUNICATION)));
+        }
+
+        [Test]
+        public void Connect_ReportsTheErrorOfTheSecondOpen() {
+            var result = WandererCover.OpenOrFind(0, _ => WC_ERROR_TYPE.WC_ERROR_COMMUNICATION, () => (WC_ERROR_TYPE.WC_SUCCESS, [0]));
+
+            Assert.That(result, Is.EqualTo((true, WC_ERROR_TYPE.WC_ERROR_COMMUNICATION)));
+        }
+
+        [Test]
         public async Task Open_SucceedsOnlyWhenTheCoverReportsOpen() {
             var (result, _, state) = await WaitAsync(Open, Closed, Moving, Moving, Open);
 
