@@ -20,6 +20,7 @@ using System;
 using System.Threading;
 using System.Threading.Tasks;
 using NINA.Equipment.Interfaces;
+using NINA.Equipment.SDK;
 using System.Collections.Generic;
 using CommunityToolkit.Mvvm.ComponentModel;
 using static Wanderer.WandererCoverSDK;
@@ -58,7 +59,7 @@ namespace NINA.Equipment.Equipment.MyFlatDevice {
         public async Task<bool> Connect(CancellationToken token) {
             return await Task.Run(() => {
                 try {
-                    var (available, openErr) = OpenOrFind(_uniqueId, CoverOpen, ScanIds);
+                    var (available, openErr) = OpenOrFind(_uniqueId, DriverVersion, CoverOpen, ScanIds, CoverGetPort);
                     if (!available) {
                         Notification.ShowError(Loc.Instance["LblWandererCoverNotAvailableError"]);
                         return false;
@@ -87,34 +88,17 @@ namespace NINA.Equipment.Equipment.MyFlatDevice {
             return (err, err == WC_ERROR_TYPE.WC_SUCCESS ? ids.Take(count).ToArray() : []);
         }
 
-        /// <summary>
-        /// Opens the cover and scans for it only when that fails: the SDK still knows the port an earlier scan found it on,
-        /// while a scan probes every free CH340 port, which takes about 3 s. After the scan it is opened once more, as it
-        /// may have been plugged in at another USB port; the scan lists a port it already knows without asking the device.
-        /// Not available: the scan failed or did not find the cover.
-        /// </summary>
         internal static (bool Available, WC_ERROR_TYPE Error) OpenOrFind(
             int id,
+            string sdkVersion,
             Func<int, WC_ERROR_TYPE> open,
-            Func<(WC_ERROR_TYPE Error, int[] Ids)> scan) {
-            var openErr = open(id);
-            if (openErr != WC_ERROR_TYPE.WC_ERROR_INVALID_ID && openErr != WC_ERROR_TYPE.WC_ERROR_COMMUNICATION) {
-                return (true, openErr);
-            }
-
-            Logger.Info($"WandererCover {id} could not be opened ({openErr}), scanning for it");
-            var (scanErr, ids) = scan();
-            if (scanErr != WC_ERROR_TYPE.WC_SUCCESS) {
-                Logger.Error($"WandererCover scan failed: {scanErr}");
-                return (false, scanErr);
-            }
-
-            if (!ids.Contains(id)) {
-                Logger.Error("Selected WandererCover FlatDevices not available (disconnected?)");
-                return (false, openErr);
-            }
-
-            return (true, open(id));
+            Func<(WC_ERROR_TYPE Error, int[] Ids)> scan,
+            Func<int, string> getPort) {
+            // Older SDKs need a scan to exclude other USB adapters before opening a cached port.
+            bool canOpenDirectly = Version.TryParse(sdkVersion, out var version) && version >= new Version(1, 6, 1);
+            return WandererConnection.OpenOrFind(
+                id, open, scan, canOpenDirectly ? getPort : null,
+                WC_ERROR_TYPE.WC_SUCCESS, WC_ERROR_TYPE.WC_ERROR_INVALID_ID, WC_ERROR_TYPE.WC_ERROR_COMMUNICATION);
         }
 
         public void Disconnect() {

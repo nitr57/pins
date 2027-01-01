@@ -25,6 +25,7 @@ using NINA.Core.MyMessageBox;
 using NINA.Core.Utility;
 using NINA.Core.Utility.Notification;
 using NINA.Equipment.Interfaces;
+using NINA.Equipment.SDK;
 using NINA.Profile.Interfaces;
 using static Wanderer.WandererRotatorSDK;
 
@@ -448,7 +449,7 @@ namespace NINA.Equipment.Equipment.MyRotator {
         public Task<bool> Connect(CancellationToken token) {
             return Task.Run(() => {
                 try {
-                    var (available, openErr) = OpenOrFind(_uniqueId, RotatorOpen, ScanIds);
+                    var (available, openErr) = OpenOrFind(_uniqueId, DriverVersion, RotatorOpen, ScanIds, RotatorGetPort);
                     if (!available) {
                         Notification.ShowError(Loc.Instance["LblWandererRotatorNotAvailableError"]);
                         return false;
@@ -489,34 +490,17 @@ namespace NINA.Equipment.Equipment.MyRotator {
             return (err, err == WR_ERROR_TYPE.WR_SUCCESS ? ids.Take(count).ToArray() : []);
         }
 
-        /// <summary>
-        /// Opens the rotator and scans for it only when that fails: the SDK still knows the port an earlier scan found it
-        /// on, while a scan probes every free CH340 port, which takes about 2 to 3 s. After the scan it is opened once
-        /// more, as it may have been plugged in at another USB port; the scan lists a port it already knows without asking
-        /// the device. Not available: the scan failed or did not find the rotator.
-        /// </summary>
         internal static (bool Available, WR_ERROR_TYPE Error) OpenOrFind(
             int id,
+            string sdkVersion,
             Func<int, WR_ERROR_TYPE> open,
-            Func<(WR_ERROR_TYPE Error, int[] Ids)> scan) {
-            var openErr = open(id);
-            if (openErr != WR_ERROR_TYPE.WR_ERROR_INVALID_ID && openErr != WR_ERROR_TYPE.WR_ERROR_COMMUNICATION) {
-                return (true, openErr);
-            }
-
-            Logger.Info($"WandererRotator {id} could not be opened ({openErr}), scanning for it");
-            var (scanErr, ids) = scan();
-            if (scanErr != WR_ERROR_TYPE.WR_SUCCESS) {
-                Logger.Error($"WandererRotator scan failed: {scanErr}");
-                return (false, scanErr);
-            }
-
-            if (!ids.Contains(id)) {
-                Logger.Error("Selected WandererRotator Rotator not available (disconnected?)");
-                return (false, openErr);
-            }
-
-            return (true, open(id));
+            Func<(WR_ERROR_TYPE Error, int[] Ids)> scan,
+            Func<int, string> getPort) {
+            // Older SDKs need a scan to exclude other USB adapters before opening a cached port.
+            bool canOpenDirectly = Version.TryParse(sdkVersion, out var version) && version >= new Version(1, 7, 0);
+            return WandererConnection.OpenOrFind(
+                id, open, scan, canOpenDirectly ? getPort : null,
+                WR_ERROR_TYPE.WR_SUCCESS, WR_ERROR_TYPE.WR_ERROR_INVALID_ID, WR_ERROR_TYPE.WR_ERROR_COMMUNICATION);
         }
 
         // RotatorVM sets the profile's direction after connecting, too, but doesn't notice when the rotator refuses it:

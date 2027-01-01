@@ -40,29 +40,94 @@ namespace NINA.Test.FlatDevice {
         private static readonly TimeSpan StartGrace = TimeSpan.FromSeconds(2);
         private static readonly TimeSpan StopConfirm = TimeSpan.FromMilliseconds(100);
 
+        private const string SdkVersion = "1.6.1";
+
         [Test]
         public void Connect_OpensWithoutAScanWhenTheSdkKnowsTheDevice() {
-            var scans = 0;
-            var result = WandererCover.OpenOrFind(0, _ => WC_ERROR_TYPE.WC_SUCCESS, () => { scans++; return (WC_ERROR_TYPE.WC_SUCCESS, [0]); });
+            var result = WandererCover.OpenOrFind(
+                0, SdkVersion,
+                _ => WC_ERROR_TYPE.WC_SUCCESS,
+                () => throw new AssertionException("Unexpected scan"),
+                _ => throw new AssertionException("Unexpected port lookup"));
 
             Assert.That(result, Is.EqualTo((true, WC_ERROR_TYPE.WC_SUCCESS)));
-            Assert.That(scans, Is.Zero, "a scan takes seconds");
         }
 
         [TestCase(WC_ERROR_TYPE.WC_ERROR_INVALID_ID)]
         [TestCase(WC_ERROR_TYPE.WC_ERROR_COMMUNICATION)]
-        public void Connect_ScansAndOpensAgainWhenTheFirstOpenFails(WC_ERROR_TYPE firstError) {
+        public void Connect_OpensTheDeviceAfterItMoves(WC_ERROR_TYPE firstError) {
             var opens = 0;
-            var result = WandererCover.OpenOrFind(3, _ => opens++ == 0 ? firstError : WC_ERROR_TYPE.WC_SUCCESS, () => (WC_ERROR_TYPE.WC_SUCCESS, [1, 3]));
+            var scanned = false;
+            var result = WandererCover.OpenOrFind(
+                3, SdkVersion,
+                id => {
+                    Assert.That(id, Is.EqualTo(3));
+                    opens++;
+                    return scanned ? WC_ERROR_TYPE.WC_SUCCESS : firstError;
+                },
+                () => {
+                    scanned = true;
+                    return (WC_ERROR_TYPE.WC_SUCCESS, [1, 3]);
+                },
+                _ => scanned ? "/dev/serial/by-path/new" : "/dev/serial/by-path/old");
 
             Assert.That(result, Is.EqualTo((true, WC_ERROR_TYPE.WC_SUCCESS)));
             Assert.That(opens, Is.EqualTo(2));
         }
 
+        [TestCase("/dev/ttyUSB0", "/dev/ttyUSB0")]
+        [TestCase(null, "/dev/ttyUSB0")]
+        [TestCase("/dev/ttyUSB0", null)]
+        public void Connect_DoesNotWaitTwiceUnlessThePortChanged(string? before, string? after) {
+            var opens = 0;
+            var scans = 0;
+            var result = WandererCover.OpenOrFind(
+                0, SdkVersion,
+                _ => {
+                    opens++;
+                    return WC_ERROR_TYPE.WC_ERROR_COMMUNICATION;
+                },
+                () => {
+                    scans++;
+                    return (WC_ERROR_TYPE.WC_SUCCESS, [0]);
+                },
+                _ => (scans == 0 ? before : after)!);
+
+            Assert.That(result, Is.EqualTo((true, WC_ERROR_TYPE.WC_ERROR_COMMUNICATION)));
+            Assert.That(scans, Is.EqualTo(1));
+            Assert.That(opens, Is.EqualTo(1));
+        }
+
+        [TestCase("1.6.0")]
+        [TestCase("unknown")]
+        public void Connect_OlderSdkScansBeforeOpening(string sdkVersion) {
+            var scanned = false;
+            var result = WandererCover.OpenOrFind(
+                0, sdkVersion,
+                _ => {
+                    Assert.That(scanned, Is.True);
+                    return WC_ERROR_TYPE.WC_SUCCESS;
+                },
+                () => {
+                    scanned = true;
+                    return (WC_ERROR_TYPE.WC_SUCCESS, [0]);
+                },
+                _ => throw new AssertionException("Older SDKs may not export GetPort"));
+
+            Assert.That(result, Is.EqualTo((true, WC_ERROR_TYPE.WC_SUCCESS)));
+        }
+
         [Test]
         public void Connect_IsNotAvailableWhenTheScanDoesNotFindTheDevice() {
             var opens = 0;
-            var result = WandererCover.OpenOrFind(0, _ => { opens++; return WC_ERROR_TYPE.WC_ERROR_COMMUNICATION; }, () => (WC_ERROR_TYPE.WC_SUCCESS, [1]));
+            var result = WandererCover.OpenOrFind(
+                0, SdkVersion,
+                _ => {
+                    opens++;
+                    return WC_ERROR_TYPE.WC_ERROR_COMMUNICATION;
+                },
+                () => (WC_ERROR_TYPE.WC_SUCCESS, [1]),
+                _ => "/dev/ttyUSB0");
 
             Assert.That(result.Available, Is.False);
             Assert.That(opens, Is.EqualTo(1), "another device must not be opened");
@@ -70,16 +135,26 @@ namespace NINA.Test.FlatDevice {
 
         [Test]
         public void Connect_IsNotAvailableWhenTheScanFails() {
-            var result = WandererCover.OpenOrFind(0, _ => WC_ERROR_TYPE.WC_ERROR_INVALID_ID, () => (WC_ERROR_TYPE.WC_ERROR_COMMUNICATION, []));
+            var result = WandererCover.OpenOrFind(
+                0, SdkVersion,
+                _ => WC_ERROR_TYPE.WC_ERROR_INVALID_ID,
+                () => (WC_ERROR_TYPE.WC_ERROR_COMMUNICATION, []),
+                _ => throw new AssertionException("Invalid ID has no port"));
 
             Assert.That(result, Is.EqualTo((false, WC_ERROR_TYPE.WC_ERROR_COMMUNICATION)));
         }
 
         [Test]
         public void Connect_ReportsTheErrorOfTheSecondOpen() {
-            var result = WandererCover.OpenOrFind(0, _ => WC_ERROR_TYPE.WC_ERROR_COMMUNICATION, () => (WC_ERROR_TYPE.WC_SUCCESS, [0]));
+            var opens = 0;
+            var result = WandererCover.OpenOrFind(
+                0, SdkVersion,
+                _ => opens++ == 0 ? WC_ERROR_TYPE.WC_ERROR_INVALID_ID : WC_ERROR_TYPE.WC_ERROR_COMMUNICATION,
+                () => (WC_ERROR_TYPE.WC_SUCCESS, [0]),
+                _ => "/dev/ttyUSB0");
 
             Assert.That(result, Is.EqualTo((true, WC_ERROR_TYPE.WC_ERROR_COMMUNICATION)));
+            Assert.That(opens, Is.EqualTo(2));
         }
 
         [Test]
