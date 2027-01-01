@@ -351,7 +351,8 @@ public sealed class GuidingLog
             if (!enabled) return;
             Write(string.Format(
                 Inv,
-                "{0},{1:F3},\"{2}\",{3:F3},{4:F3},{5:F3},{6:F3},{7:F3},{8:F3},",
+                "{0},{1:F3},\"{2}\",{3:F3},{4:F3},{5:F3},{6:F3},{7:F3},{8:F3}," +
+                "{9},{10},{11},{12},,,{13:F0},{14:F2},{15}\n",
                 step.FrameNumber,
                 step.TimeSec,
                 "Mount",
@@ -360,15 +361,14 @@ public sealed class GuidingLog
                 step.RaRawDistance,
                 step.DecRawDistance,
                 step.RaGuideDistance,
-                step.DecGuideDistance));
-            Write(string.Format(
-                Inv,
-                "{0},{1},{2},{3},,,",
+                step.DecGuideDistance,
                 step.RaDurationMs,
                 step.RaDurationMs > 0 ? DirectionChar(step.RaDirection) : "",
                 step.DecDurationMs,
-                step.DecDurationMs > 0 ? DirectionChar(step.DecDirection) : ""));
-            Write(string.Format(Inv, "{0:F0},{1:F2},{2}\n", step.StarMass, step.Snr, step.ErrorCode));
+                step.DecDurationMs > 0 ? DirectionChar(step.DecDirection) : "",
+                step.StarMass,
+                step.Snr,
+                step.ErrorCode));
             Flush();
         }
     }

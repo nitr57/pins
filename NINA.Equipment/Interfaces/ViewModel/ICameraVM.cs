@@ -46,6 +46,7 @@ namespace NINA.Equipment.Interfaces.ViewModel {
 
         void SetCooler(bool onOff);
 
+        // Pass null for progress to skip exposure status messages and the countdown.
         Task Capture(CaptureSequence sequence, CancellationToken token,
             IProgress<ApplicationStatus> progress);
 

@@ -135,7 +135,7 @@ internal sealed class GuideCameraSource(IGuideCameraMediator camera) : ICameraSo
         {
             // these awaits keep the caller's context: on the guider's loop thread the camera's "image ready" continues
             // there and needs no thread pool worker (CameraVM.Capture and the drivers keep it too)
-            await camera.Capture(sequence, timeoutCts.Token, NoProgress.Instance).ConfigureAwait(true);
+            await camera.Capture(sequence, timeoutCts.Token, progress: null).ConfigureAwait(true);
             var exposure = await camera.Download(timeoutCts.Token).ConfigureAwait(true);
             if (exposure is null)
             {

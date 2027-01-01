@@ -27,6 +27,7 @@ namespace NINA.Equipment.Interfaces.Mediator {
 
     public interface ICameraMediator : IDeviceMediator<ICameraVM, ICameraConsumer, CameraInfo> {
 
+        // Pass null for progress to skip exposure status messages and the countdown.
         Task Capture(CaptureSequence sequence, CancellationToken token,
             IProgress<ApplicationStatus> progress);
 
