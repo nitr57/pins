@@ -283,6 +283,22 @@ public class GuidingLogTests
     }
 
     [Test]
+    public void A_guide_step_writes_one_complete_line_and_flushes_once()
+    {
+        var clock = new VirtualClock(Epoch);
+        var writer = new FailingWriter();
+        var log = new GuidingLog(writer, clock, new GuidingLogOptions { TimeZone = TimeZoneInfo.Utc });
+        log.EnableLogging();
+        log.GuidingStarted(Header());
+        int before = writer.Attempts;
+
+        log.GuideStep(new GuideLogStep { FrameNumber = 42, TimeSec = 1.5 });
+
+        (writer.Attempts - before).Should().Be(2, "one Write and one explicit Flush");
+        writer.ToString().Should().EndWith("42,1.500,\"Mount\",0.000,0.000,0.000,0.000,0.000,0.000,0,,0,,,,0,0.00,0\n");
+    }
+
+    [Test]
     public void A_write_failure_is_thrown_once_and_then_nothing_more_is_written()
     {
         var clock = new VirtualClock(Epoch);

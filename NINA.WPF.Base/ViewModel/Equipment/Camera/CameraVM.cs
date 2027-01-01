@@ -763,16 +763,18 @@ namespace NINA.WPF.Base.ViewModel.Equipment.Camera {
                     Cam.EnableSubSample = false;
                 }
 
+                double minimum = ExposureMin;
+                if (sequence.ExposureTime < minimum) {
+                    Logger.Info($"Sequence exposure time {sequence.ExposureTime} is less than the camera minimum. Increasing to {minimum}");
+                    sequence.ExposureTime = minimum;
+                }
+
+                double exposureTime = sequence.ExposureTime;
+                this.exposureTime = exposureTime;
                 CameraInfo.IsExposing = true;
-                CameraInfo.ExposureEndTime = DateTime.Now.AddSeconds(sequence.ExposureTime);
+                CameraInfo.ExposureEndTime = DateTime.Now.AddSeconds(exposureTime);
                 BroadcastCameraInfo();
 
-                if (sequence.ExposureTime < ExposureMin) {
-                    Logger.Info($"Sequence exposure time {sequence.ExposureTime} is less than the camera minimum. Increasing to {ExposureMin}");
-                    sequence.ExposureTime = ExposureMin;
-                }
-                this.exposureTime = sequence.ExposureTime;
-                double exposureTime = sequence.ExposureTime;
                 var startingExposure = $"Starting Exposure - Exposure Time: {exposureTime}s; Filter: {sequence.FilterType?.Name}; Gain: {CameraInfo.Gain}; Offset {CameraInfo.Offset}; Binning: {CameraInfo.BinX}x{CameraInfo.BinY};";
                 if (LogFramesAtDebug) {
                     Logger.Debug(startingExposure);
@@ -784,8 +786,10 @@ namespace NINA.WPF.Base.ViewModel.Equipment.Camera {
 
                 /* Wait for the camera to report image ready and report progress of exposure in remaining seconds */
                 using (var exposureReadyCts = CancellationTokenSource.CreateLinkedTokenSource(token)) {
-                    using var progressCountCts = CancellationTokenSource.CreateLinkedTokenSource(exposureReadyCts.Token);
-                    if (exposureTime >= 1) {
+                    using var progressCountCts = progress != null && exposureTime >= 1
+                        ? CancellationTokenSource.CreateLinkedTokenSource(exposureReadyCts.Token)
+                        : null;
+                    if (progressCountCts != null) {
                         progress.Report(new ApplicationStatus() {
                             Status = Loc.Instance["LblExposing"],
                             Progress = 0,
@@ -795,7 +799,7 @@ namespace NINA.WPF.Base.ViewModel.Equipment.Camera {
                         /* Report progress of exposure in parallel to waiting for exposure ready event.*/
                         _ = CoreUtil.Wait(TimeSpan.FromSeconds(exposureTime), progressCountCts.Token, progress, Loc.Instance["LblExposing"]);
                     } else {
-                        progress.Report(new ApplicationStatus() {
+                        progress?.Report(new ApplicationStatus() {
                             Status = Loc.Instance["LblExposing"]
                         });
                     }
@@ -814,7 +818,7 @@ namespace NINA.WPF.Base.ViewModel.Equipment.Camera {
                         }
                     } finally {
                         try { progressCountCts?.Cancel(); } catch { }
-                        progress.Report(new ApplicationStatus() {
+                        progress?.Report(new ApplicationStatus() {
                             Status = Loc.Instance["LblExposureFinished"]
                         });
                     }
@@ -994,7 +998,8 @@ namespace NINA.WPF.Base.ViewModel.Equipment.Camera {
                     return 0.0;
                 }
                 // Guard against bad values reported by a driver
-                return (double.IsNaN(Cam.ExposureMin) || Cam.ExposureMin > 30) ? 0.0 : Math.Max(0.0, Cam.ExposureMin);
+                double minimum = Cam.ExposureMin;
+                return (double.IsNaN(minimum) || minimum > 30) ? 0.0 : Math.Max(0.0, minimum);
             }
         }
 

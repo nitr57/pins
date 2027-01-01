@@ -68,6 +68,7 @@ public class GuideCameraSourceTests
 
         var frame = await source.CaptureAsync(new CaptureRequest(2500, Binning: 2, Gain: 120, Offset: 30), CancellationToken.None);
 
+        mediator.Verify(m => m.Capture(It.IsAny<CaptureSequence>(), It.IsAny<CancellationToken>(), null), Times.Once);
         captured.Should().NotBeNull();
         captured!.ExposureTime.Should().Be(2.5);
         captured.Binning.X.Should().Be(2);
