@@ -98,6 +98,10 @@ public sealed class DecFlipVerifier
         Verdict = DecFlipVerdict.Observing;
     }
 
+    // A skipped or uncertain pulse supplies no evidence. Keep the original frame limit:
+    // restarting this window would keep the normal Dec runaway monitor disabled.
+    internal void DiscardPending() => pendingError = null;
+
     /// <summary>Stops observing without a verdict.</summary>
     public void Reset()
     {

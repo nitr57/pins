@@ -497,6 +497,44 @@ namespace NINA.Equipment.Equipment.MyTelescope {
             }
         }
 
+        internal object GuidePulseDriver => Volatile.Read(ref device);
+
+        // Only the driver call can have started a pulse. Keep slow property reads outside
+        // its measured duration. A failed park query must not default to "unparked".
+        internal void PulseGuideForGuider(GuideDirections direction, int duration, object expectedDriver,
+            Action beforeSend, CancellationToken ct) {
+            if (!ShouldBeConnected || device is not { } target || !ReferenceEquals(target, expectedDriver)) {
+                throw new System.InvalidOperationException("Mount not connected or driver changed");
+            }
+
+            if (!target.CanPulseGuide) {
+                throw new System.InvalidOperationException("The mount cannot pulse guide");
+            }
+
+            bool parked;
+            try {
+                parked = target.AtPark;
+            } catch (Exception ex) when (ex is ASCOM.PropertyNotImplementedException
+                || ex is ASCOM.NotImplementedException || ex is System.NotImplementedException) {
+                throw new System.InvalidOperationException("Cannot verify park state: driver does not implement AtPark", ex);
+            }
+
+            if (parked) {
+                throw new System.InvalidOperationException("Mount is parked");
+            }
+
+            ct.ThrowIfCancellationRequested();
+            beforeSend();
+            target.PulseGuide((ASCOM.Common.DeviceInterfaces.GuideDirection)direction, duration);
+
+            // A local cache error must not turn a successful driver call into a failed pulse.
+            try {
+                InvalidatePropertyCache();
+            } catch (Exception ex) {
+                Logger.Error(ex);
+            }
+        }
+
         public void PulseGuide(GuideDirections direction, int duration) {
             if (ShouldBeConnected) {
                 if (CanPulseGuide) {

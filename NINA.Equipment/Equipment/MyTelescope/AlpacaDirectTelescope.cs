@@ -238,6 +238,9 @@ namespace NINA.Equipment.Equipment.MyTelescope {
             return ((ITelescope)device).Park(token);
         }
 
+        // Snapshot the inner adapter before queuing work. Connect replaces it in this same wrapper.
+        internal AscomTelescope GuidePulseMount => Volatile.Read(ref device);
+
         public void PulseGuide(GuideDirections direction, int duration) {
             ((ITelescope)device).PulseGuide(direction, duration);
         }

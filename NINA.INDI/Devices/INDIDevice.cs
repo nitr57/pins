@@ -223,13 +223,18 @@ namespace NINA.INDI.Devices
         /// </summary>
         protected static void ChangeAndSend(INDIProperty prop, Action change)
         {
+            TryChangeAndSend(prop, change);
+        }
+
+        private static bool TryChangeAndSend(INDIProperty prop, Action change, bool guidePulse = false)
+        {
             System.Xml.Linq.XElement xml = null;
             INDIClient.RunUnderPropertyLock(() =>
             {
                 change();
                 xml = prop.ToXml();
             });
-            INDIClient.Instance.SendElement(xml);
+            return INDIClient.Instance.SendElement(xml, guidePulse);
         }
 
         /// <summary>
@@ -429,10 +434,32 @@ namespace NINA.INDI.Devices
 
         public void SetNumberValues(string propertyName, params (string elementName, double value)[] values)
         {
+            TrySetNumberValues(propertyName, values);
+        }
+
+        // A failed write must reach the pulse tracker and the guider. A partial write may have
+        // reached the driver, so never retry the command here.
+        internal void SendGuidePulse(string propertyName, (string elementName, double value)[] values)
+        {
+            if (!TrySetNumberValues(propertyName, values, guidePulse: true))
+            {
+                throw new INDICommandException($"Guide pulse on {propertyName}: write to the INDI server failed");
+            }
+        }
+
+        private bool TrySetNumberValues(string propertyName, (string elementName, double value)[] values, bool guidePulse = false)
+        {
             var prop = GetNumberProperty(propertyName) ?? throw new ArgumentException($"Number property '{propertyName}' not found");
 
-            ChangeAndSend(prop, () =>
+            return TryChangeAndSend(prop, () =>
             {
+                // Both directions must exist before changing either one. Otherwise a cached
+                // non-zero value can survive or the requested direction can be silently lost.
+                if (guidePulse && values.Any(v => !prop.Numbers.Any(n => n.Name == v.elementName)))
+                {
+                    throw new INDICommandException($"Incomplete INDI guide vector {propertyName}");
+                }
+
                 foreach (var (elementName, value) in values)
                 {
                     var number = prop.Numbers.FirstOrDefault(n => n.Name == elementName);
@@ -441,7 +468,7 @@ namespace NINA.INDI.Devices
                         number.Value = value;
                     }
                 }
-            });
+            }, guidePulse);
         }
 
         public async Task<bool> SetNumberValuesAsync(string propertyName, TimeSpan timeout, params (string elementName, double value)[] values)

@@ -20,7 +20,10 @@ using NUnit.Framework;
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.IO;
 using System.Linq;
+using System.Net.Sockets;
+using System.Reflection;
 using System.Text.RegularExpressions;
 using System.Threading.Tasks;
 using System.Xml.Linq;
@@ -117,19 +120,131 @@ namespace NINA.Test.INDI {
             Assert.That(telescope.IsPulseGuiding, Is.False, "once the driver reports the end");
         }
 
-        private async Task<INDITelescope> RegisterTelescopeAsync() {
-            var create = Task.Run(() => new INDITelescope(new INDIDeviceInfo { Id = Mount, Name = Mount, Interface = DeviceInterface.TELESCOPE_INTERFACE }));
+        [Test]
+        public async Task MountPulse_WhenTheWriteFails_ThrowsAndClearsTheTracker() {
+            var telescope = await RegisterTelescopeAsync();
+            client.Disconnect();
+            Assert.That(client.IsConnected, Is.False);
+            Assert.That(telescope.GetNumberProperty("TELESCOPE_TIMED_GUIDE_NS"), Is.Not.Null);
+
+            Assert.Throws<INDICommandException>(() => telescope.PulseGuide(GuideDirections.guideNorth, 2000));
+
+            Assert.That(telescope.IsPulseGuiding, Is.False);
+            Assert.That(telescope.TakeRejectedPulse(GuideDirections.guideNorth), Is.Null);
+        }
+
+        [Test]
+        public async Task CameraPulse_WhenTheWriteFails_ThrowsAndClearsTheTracker() {
+            var camera = await RegisterGuideDeviceAsync(info => new INDICamera(info),
+                DeviceInterface.CCD_INTERFACE | DeviceInterface.GUIDER_INTERFACE);
+            client.Disconnect();
+            Assert.That(client.IsConnected, Is.False);
+            Assert.That(camera.GetNumberProperty("TELESCOPE_TIMED_GUIDE_WE"), Is.Not.Null);
+
+            Assert.Throws<INDICommandException>(() => camera.St4PulseGuide(GuideDirections.guideWest, 2000));
+
+            Assert.That(camera.IsSt4PulseGuiding, Is.False);
+            Assert.That(camera.TakeRejectedSt4Pulse(GuideDirections.guideWest), Is.Null);
+        }
+
+        [Test]
+        public async Task CameraPulse_SendsOneVectorWithTheOppositeElementZeroed() {
+            var camera = await RegisterGuideDeviceAsync(info => new INDICamera(info),
+                DeviceInterface.CCD_INTERFACE | DeviceInterface.GUIDER_INTERFACE);
+            const string property = "TELESCOPE_TIMED_GUIDE_WE";
+
+            camera.St4PulseGuide(GuideDirections.guideEast, 300);
+
+            await main.WaitUntilAsync(r => SentVectors(r, property).Count == 1, "the ST4 pulse is sent", Timeout);
+            Assert.That(SentVectors(main.Received, property).Single(),
+                Is.EquivalentTo(new Dictionary<string, double> { ["TIMED_GUIDE_E"] = 300, ["TIMED_GUIDE_W"] = 0 }));
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public async Task ExceptionAfterWrite_IsUncertainAndClearsTheTrackerWithoutRetry(bool st4) {
+            INDIDevice device = st4
+                ? await RegisterGuideDeviceAsync(info => new INDICamera(info),
+                    DeviceInterface.CCD_INTERFACE | DeviceInterface.GUIDER_INTERFACE)
+                : await RegisterTelescopeAsync();
+            // The receive loop retains its original stream. Inject a failing writer on the
+            // fake server socket so delivery is deterministic even on a fast loopback network.
+            client.BeginShutdown(); // Suppress recovery of the deliberately broken test connection.
+            const BindingFlags flags = BindingFlags.Instance | BindingFlags.NonPublic;
+            var tcp = (TcpClient)typeof(INDIClient).GetField("_tcpClient", flags)!.GetValue(client)!;
+            using var stream = new WriteThenFail(tcp.Client);
+            typeof(INDIClient).GetField("_stream", flags)!.SetValue(client, stream);
+
+            INDIPulseWriteException? error;
+            if (device is INDICamera camera) {
+                error = Assert.Throws<INDIPulseWriteException>(() => camera.St4PulseGuide(GuideDirections.guideWest, 300));
+                Assert.That(camera.IsSt4PulseGuiding, Is.False);
+            } else {
+                var telescope = (INDITelescope)device;
+                error = Assert.Throws<INDIPulseWriteException>(() => telescope.PulseGuide(GuideDirections.guideWest, 300));
+                Assert.That(telescope.IsPulseGuiding, Is.False);
+            }
+
+            Assert.That(stream.Writes, Is.EqualTo(1));
+            Assert.That(error!.InnerException, Is.SameAs(stream.WriteError));
+        }
+
+        private sealed class WriteThenFail(Socket socket) : NetworkStream(socket, ownsSocket: false) {
+            public int Writes { get; private set; }
+
+            public IOException WriteError { get; } = new("Connection failed after writing the vector");
+
+            private bool closed;
+
+            protected override void Dispose(bool disposing) {
+                base.Dispose(disposing);
+                if (disposing && !closed) {
+                    closed = true;
+                    throw new IOException("Secondary cleanup failure");
+                }
+            }
+
+            public override void Write(byte[] buffer, int offset, int count) {
+                Writes++;
+                base.Write(buffer, offset, count);
+                throw WriteError;
+            }
+        }
+
+        [Test]
+        public async Task Missing_direction_rejects_the_pulse_before_changing_the_opposite_value() {
+            const string property = "TELESCOPE_TIMED_GUIDE_WE";
+            var telescope = await RegisterGuideDeviceAsync(info => new INDITelescope(info),
+                DeviceInterface.TELESCOPE_INTERFACE, westElement: "MISSING_W");
+            var east = telescope.GetNumberProperty(property).Numbers.Single(n => n.Name == "TIMED_GUIDE_E");
+            east.Value = 200;
+
+            Assert.Throws<INDICommandException>(() => telescope.PulseGuide(GuideDirections.guideWest, 300));
+
+            Assert.That(telescope.IsPulseGuiding, Is.False);
+            Assert.That(east.Value, Is.EqualTo(200));
+            Assert.That(SentVectors(main.Received, property), Is.Empty);
+        }
+
+        private Task<INDITelescope> RegisterTelescopeAsync() {
+            return RegisterGuideDeviceAsync(info => new INDITelescope(info), DeviceInterface.TELESCOPE_INTERFACE);
+        }
+
+        private async Task<T> RegisterGuideDeviceAsync<T>(Func<INDIDeviceInfo, T> factory, DeviceInterface type,
+            string westElement = "TIMED_GUIDE_W")
+            where T : INDIDevice {
+            var create = Task.Run(() => factory(new INDIDeviceInfo { Id = Mount, Name = Mount, Interface = type }));
             // The new device asks for its properties and waits for CONNECTION.
             await main.WaitForAsync($"<getProperties version=\"1.7\" device=\"{Mount}\" />", Timeout);
             main.Send(
                 $"<defSwitchVector device=\"{Mount}\" name=\"CONNECTION\" label=\"Connection\" group=\"Main\" state=\"Idle\" perm=\"rw\" rule=\"OneOfMany\" timeout=\"60\">"
                 + "<defSwitch name=\"CONNECT\" label=\"Connect\">On</defSwitch><defSwitch name=\"DISCONNECT\" label=\"Disconnect\">Off</defSwitch></defSwitchVector>\n"
                 + DefGuideVector("TELESCOPE_TIMED_GUIDE_NS", "TIMED_GUIDE_N", "TIMED_GUIDE_S")
-                + DefGuideVector("TELESCOPE_TIMED_GUIDE_WE", "TIMED_GUIDE_W", "TIMED_GUIDE_E"));
-            Assert.That(await Task.WhenAny(create, Task.Delay(Timeout)), Is.SameAs(create), "the telescope registers");
-            var telescope = await create;
-            Assert.That(telescope.GetNumberProperty("TELESCOPE_TIMED_GUIDE_WE"), Is.Not.Null, "the guide properties are defined");
-            return telescope;
+                + DefGuideVector("TELESCOPE_TIMED_GUIDE_WE", westElement, "TIMED_GUIDE_E"));
+            Assert.That(await Task.WhenAny(create, Task.Delay(Timeout)), Is.SameAs(create), "the device registers");
+            var device = await create;
+            Assert.That(device.GetNumberProperty("TELESCOPE_TIMED_GUIDE_WE"), Is.Not.Null, "the guide properties are defined");
+            return device;
         }
 
         // Elements are processed in wire order, so once the marker property defined after the update

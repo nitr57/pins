@@ -74,6 +74,10 @@ public interface IPulseOutput
 /// </summary>
 public sealed class PulseRejectedException(string message) : Exception(message);
 
+/// <summary>The output may have moved the mount before communication failed. Never replay this command.</summary>
+public sealed class PulseOutcomeUnknownException(Exception cause)
+    : Exception($"Guide pulse outcome unknown: {cause.Message}", cause);
+
 /// <summary>Snapshot of mount state relevant to guiding.</summary>
 public sealed record MountSnapshot
 {

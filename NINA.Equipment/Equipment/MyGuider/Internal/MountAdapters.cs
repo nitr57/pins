@@ -16,6 +16,7 @@ using NINA.Equipment.Interfaces;
 using NINA.Equipment.Interfaces.Mediator;
 using NINA.GuideEngine.Calibration;
 using NINA.GuideEngine.Core;
+using NINA.INDI;
 using NinaPierSide = NINA.Core.Enum.PierSide;
 using PierSide = NINA.GuideEngine.Core.PierSide;
 
@@ -295,23 +296,136 @@ internal sealed class MountPulseOutput(ITelescopeMediator telescope, IClock? clo
 
         ct.ThrowIfCancellationRequested();
 
-        var started = clock.ElapsedMs;
-        if (telescope.GetDevice() is IndiTelescope indiMount)
+        var mount = telescope.GetDevice() ?? throw new InvalidOperationException("mount not connected");
+        long started;
+        if (mount is IndiTelescope indiMount)
         {
             // a driver error reaches the guider (IndiTelescope.PulseGuide only logged it and notified for every pulse)
-            indiMount.PulseGuideForGuider(dir, durationMs);
+            try
+            {
+                indiMount.PulseGuideForGuider(dir, durationMs);
+                // INDI returns after writing, without waiting for motion. Never charge the
+                // driver checks or contention for the transport lock to the pulse duration.
+                started = clock.ElapsedMs;
+            }
+            catch (INDIPulseWriteException error)
+            {
+                await WaitAfterWriteFailureAsync(clock, durationMs, error, ct).ConfigureAwait(true);
+                throw new PulseOutcomeUnknownException(error);
+            }
         }
-        else if (telescope.GetDevice() is OnStepXTelescope onStepX)
+        else if (mount is OnStepXTelescope onStepX)
         {
             // a refused or unsent pulse reaches the guider (OnStepXTelescope.PulseGuide only logs it for other callers)
+            started = clock.ElapsedMs;
             onStepX.PulseGuideForGuider(dir, durationMs);
         }
         else
         {
-            await Task.Run(() => telescope.PulseGuide(dir, durationMs), ct).ConfigureAwait(true);
+            await PulseOnWorkerAsync(mount, dir, durationMs, ct).ConfigureAwait(true);
+            return;
         }
 
-        // wait for the pulse to complete: nominal duration, then the driver's busy flag (bounded)
+        await WaitForEndAsync((ITelescope)mount, started, durationMs, ct).ConfigureAwait(true);
+
+        if (mount is IndiTelescope indi && indi.TakeRejectedPulse(dir) is { } reason)
+        {
+            throw new PulseRejectedException(reason);
+        }
+    }
+
+    private async Task PulseOnWorkerAsync(IDevice mount, GuideDirections direction, int durationMs, CancellationToken ct)
+    {
+        var alpaca = mount as AlpacaDirectTelescope;
+        var ascom = alpaca is null ? mount as AscomTelescope : alpaca.GuidePulseMount;
+        var version = ascom?.ConnectionVersion;
+        var driver = ascom?.GuidePulseDriver;
+        if ((alpaca is not null && ascom is null) || (ascom is not null && (driver is null || (version & 1) != 0)))
+        {
+            throw new InvalidOperationException("Mount not connected or reconnecting");
+        }
+
+        bool Current() => ReferenceEquals(mount, telescope.GetDevice())
+            && (alpaca is null || ReferenceEquals(ascom, alpaca.GuidePulseMount))
+            && (ascom is null || (ReferenceEquals(driver, ascom.GuidePulseDriver) && version == ascom.ConnectionVersion));
+
+        long? started = null;
+        void BeforeSend()
+        {
+            if (telescope.GetInfo()?.Connected != true || !Current())
+            {
+                throw new InvalidOperationException("Mount connection changed before the guide pulse");
+            }
+
+            ct.ThrowIfCancellationRequested();
+            started = clock.ElapsedMs;
+        }
+
+        Exception? uncertain = null;
+        try
+        {
+            await Task.Run(() =>
+            {
+                if (!Current())
+                {
+                    throw new InvalidOperationException("Mount connection changed while waiting for the worker");
+                }
+
+                if (ascom is not null)
+                {
+                    ascom.PulseGuideForGuider(direction, durationMs, driver!, BeforeSend, ct);
+                }
+                else
+                {
+                    BeforeSend();
+                    telescope.PulseGuide(direction, durationMs);
+                }
+            }, ct).ConfigureAwait(true);
+        }
+        catch (Exception) when (ct.IsCancellationRequested)
+        {
+            throw new OperationCanceledException(ct);
+        }
+        catch (Exception ex) when (started.HasValue && ex is not PulseRejectedException)
+        {
+            // The driver may have started motion before its reply was lost.
+            uncertain = ex;
+        }
+
+        ct.ThrowIfCancellationRequested();
+        try
+        {
+            await WaitForEndAsync(mount as ITelescope, started!.Value, durationMs, ct, Current).ConfigureAwait(true);
+            if (!Current() || telescope.GetInfo()?.Connected != true)
+            {
+                uncertain ??= new InvalidOperationException("Mount connection changed during the guide pulse");
+            }
+        }
+        catch (Exception ex)
+        {
+            // Cancellation wins below, even when the session changed during the last busy read.
+            uncertain ??= ex;
+        }
+
+        ct.ThrowIfCancellationRequested();
+        if (uncertain is not null)
+        {
+            throw new PulseOutcomeUnknownException(uncertain);
+        }
+    }
+
+    internal static async Task WaitAfterWriteFailureAsync(IClock clock, int durationMs, INDIPulseWriteException error, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        var remaining = TimeSpan.FromMilliseconds(durationMs - Math.Floor(error.Elapsed.TotalMilliseconds));
+        if (remaining > TimeSpan.Zero)
+        {
+            await clock.Delay(remaining, ct).ConfigureAwait(true);
+        }
+    }
+
+    private async Task WaitForEndAsync(ITelescope? device, long started, int durationMs, CancellationToken ct, Func<bool>? current = null)
+    {
         var remainingMs = durationMs - (clock.ElapsedMs - started);
         if (remainingMs > 0)
         {
@@ -319,10 +433,14 @@ internal sealed class MountPulseOutput(ITelescopeMediator telescope, IClock? clo
         }
 
         var deadline = clock.ElapsedMs + Math.Max(MinCompletionWaitMs, durationMs / 2);
-        var device = telescope.GetDevice() as ITelescope;
         var pollInterval = device is IndiTelescope or OnStepXTelescope ? IndiBusyPollInterval : BusyPollInterval;
         while (device is not null && clock.ElapsedMs < deadline)
         {
+            if (current is not null && !current())
+            {
+                throw new InvalidOperationException("Mount connection changed during the guide pulse");
+            }
+
             bool busy;
             try
             {
@@ -339,11 +457,6 @@ internal sealed class MountPulseOutput(ITelescopeMediator telescope, IClock? clo
             }
 
             await clock.Delay(pollInterval, ct).ConfigureAwait(true);
-        }
-
-        if (device is IndiTelescope indi && indi.TakeRejectedPulse(dir) is { } reason)
-        {
-            throw new PulseRejectedException(reason);
         }
     }
 }
@@ -387,14 +500,18 @@ internal sealed class CameraSt4PulseOutput(Func<IndiCamera?> guideCamera, IClock
 
         ct.ThrowIfCancellationRequested();
 
-        var started = clock.ElapsedMs;
-        camera.St4PulseGuide(dir, durationMs);
-
-        var remainingMs = durationMs - (clock.ElapsedMs - started);
-        if (remainingMs > 0)
+        try
         {
-            await clock.Delay(TimeSpan.FromMilliseconds(remainingMs), ct).ConfigureAwait(true);
+            camera.St4PulseGuide(dir, durationMs);
         }
+        catch (INDIPulseWriteException error)
+        {
+            await MountPulseOutput.WaitAfterWriteFailureAsync(clock, durationMs, error, ct).ConfigureAwait(true);
+            throw new PulseOutcomeUnknownException(error);
+        }
+
+        // The camera's INDI command also returns as soon as the vector has been written.
+        await clock.Delay(TimeSpan.FromMilliseconds(durationMs), ct).ConfigureAwait(true);
 
         var deadline = clock.ElapsedMs + Math.Max(MinCompletionWaitMs, durationMs / 2);
         while (camera.IsSt4PulseGuiding && clock.ElapsedMs < deadline)

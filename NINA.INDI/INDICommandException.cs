@@ -25,4 +25,14 @@ namespace NINA.INDI {
         public INDICommandException(string message) : base(message) {
         }
     }
+
+    /// <summary>The guide vector may have reached the server. No second write is safe.</summary>
+    public sealed class INDIPulseWriteException : System.IO.IOException {
+        public INDIPulseWriteException(Exception cause, TimeSpan elapsed)
+            : base($"INDI guide write failed after transmission started: {cause.Message}", cause) {
+            Elapsed = elapsed;
+        }
+
+        public TimeSpan Elapsed { get; }
+    }
 }

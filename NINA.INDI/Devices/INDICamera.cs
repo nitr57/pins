@@ -106,10 +106,10 @@ namespace NINA.INDI.Devices {
                 _ => throw new ArgumentOutOfRangeException(nameof(direction), direction, null)
             };
 
-            // marked before sending: the driver's Busy may arrive before SetNumberValues returns
+            // marked before sending: the driver's Busy may arrive before SendGuidePulse returns
             _st4.PulseSending(property, duration);
             try {
-                SetNumberValues(property, values);
+                SendGuidePulse(property, values);
             } catch (ArgumentException ex) {
                 _st4.PulseNotSent(property);
                 throw new InvalidOperationException($"the camera has no ST4 port ({property}): {ex.Message}", ex);
